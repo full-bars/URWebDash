@@ -23,7 +23,7 @@ func TestIndexHTML_MarketsWiring(t *testing.T) {
 		`onclick="mkDownload()"`,
 		`id="mk-plot" tabindex="0"`,
 		`onkeydown="mkKey(event)"`,
-		`aria-live="polite"`,
+		`id="mk-readout" aria-live="polite"`,
 		`It is not liquidity, and it is not a size you could trade`,
 		`No TAO history is stored, so there is no TAO chart.`,
 	} {

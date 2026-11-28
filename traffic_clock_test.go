@@ -29,7 +29,7 @@ for(const [mode,hour,next,midnight] of [['12h','3:00 PM','4:00 PM','12:00 AM'],[
  assert(heat.includes('>'+hour+'</span>')&&heat.includes(' '+hour+': '),mode+' heatmap axis/tooltip');
  assert(records.includes(hour+' - ')&&records.includes(next),mode+' records');
  const chart=svChart([iv],'all');
- assert(chart.includes('title="01-01 '+hour+' → 01-01 '+next),mode+' rate chart tooltip');
+ assert(chart.includes('data-tip="01-01 '+hour+' → 01-01 '+next),mode+' rate chart tooltip');
  assert(chart.includes('<span>01-01 '+hour+'</span>')&&chart.includes('<span>01-01 '+next+'</span>'),mode+' rate chart axis');
  assert(tpHour(23)!==tpHour(0),mode+' day boundary');
 }

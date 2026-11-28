@@ -28,7 +28,9 @@ func TestIndexHTML_PayoutReportWiring(t *testing.T) {
 	}
 	/* the section only shows what the data supports, and nothing about one
 	   account or one epoch is baked in */
-	section := sliceBetween(t, indexHTML, `<div id="section-payouts" class="section">`, `<div id="section-webhook" class="section">`)
+	/* the price archive card below the table is a USD price chart with its own
+	   test (TestIndexHTML_PriceArchiveCard), so the payout check stops before it */
+	section := sliceBetween(t, indexHTML, `<div id="section-payouts" class="section">`, `<div class="chart-container pa-card">`)
 	code := sliceBetween(t, indexHTML, "/* ---- payout report ---- */", "/* ---- end payout report ---- */")
 	for name, text := range map[string]string{"section": section, "script": code} {
 		/* the one USD figure allowed is the stored price-when-reported field */

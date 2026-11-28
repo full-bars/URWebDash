@@ -57,6 +57,12 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .pa-chart{display:block;width:100%;height:clamp(120px,22vh,180px);margin-top:8px}
 .pa-chart .pa-line{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .pa-chart .pa-grid{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+.pa-plot{--mk-yw:0px;position:relative;cursor:crosshair;touch-action:pan-y;border-radius:calc(var(--radius) * .5)}
+.pa-plot:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.pa-chart .pa-gap{fill:var(--faint);fill-opacity:.16}
+.pa-chart .pa-cur{stroke:var(--head);stroke-width:1;stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
+.pa-chart .pa-gapon{fill:var(--faint);fill-opacity:.3;stroke:var(--head);stroke-width:1;stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
+.pa-cap{color:var(--muted);font-size:11px;margin-top:2px}
 .pa-axis{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin-top:4px}
 /* markets: one graph style for every theme, colours from the theme tokens */
 .mk-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;margin-bottom:16px}
@@ -82,8 +88,8 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .mk-ranges button:focus-visible,.mk-plot:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .mk-source{margin-bottom:10px;font-size:12px;color:var(--muted)}
 .mk-plot{--mk-yw:68px;position:relative;touch-action:pan-y;border-radius:calc(var(--radius) * .5);cursor:crosshair}
-.mk-pane{position:relative;height:clamp(200px,36vw,340px);margin-right:var(--mk-yw);border-bottom:1px solid var(--line);overflow:hidden}
-.mk-vpane{position:relative;height:64px;margin:6px var(--mk-yw) 0 0;border-bottom:1px solid var(--line);overflow:hidden}
+.mk-pane{position:relative;height:clamp(200px,36vw,340px);margin-right:var(--mk-yw);border-bottom:1px solid var(--line);overflow:visible}
+.mk-vpane{position:relative;height:64px;margin:6px var(--mk-yw) 0 0;border-bottom:1px solid var(--line);overflow:visible}
 .mk-svg{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible}
 .mk-svg .mk-grid{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
 .mk-svg .mk-gap{fill:var(--faint);fill-opacity:.16}
@@ -101,6 +107,17 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .mk-readout > div{background:var(--panel2);padding:8px 10px;min-width:0}
 .mk-readout .mk-rv{display:block;font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:13px;color:var(--head);margin-top:2px;overflow-wrap:anywhere}
 .mk-info{margin-top:10px;font-size:12px;color:var(--muted)}
+.mk-legend{position:absolute;top:4px;left:6px;right:6px;display:flex;flex-wrap:wrap;gap:2px 12px;font-size:10.5px;line-height:1.35;color:var(--muted);pointer-events:none;z-index:1}
+.mk-legend span{background:color-mix(in srgb,var(--panel) 78%,transparent);padding:0 4px;border-radius:3px}
+.mk-sw{display:inline-block;width:10px;height:10px;margin-right:5px;vertical-align:-1px;border-radius:2px}
+.mk-sw-line{height:2px;vertical-align:3px;background:var(--accent)}
+.mk-sw-gap{background:var(--faint);opacity:.45}
+.mk-sw-bar{background:var(--accent3);opacity:.75}
+.mk-svg .mk-gapon{fill:var(--faint);fill-opacity:.3;stroke:var(--head);stroke-width:1;stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
+.mk-xcap{margin:2px var(--mk-yw) 0 0;font-size:11px;color:var(--muted)}
+.mk-tip{position:absolute;top:26px;z-index:2;max-width:min(260px,70%);padding:6px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:calc(var(--radius) * .5);font:11.5px/1.45 var(--mono);font-variant-numeric:tabular-nums;color:var(--head);pointer-events:none;box-shadow:0 2px 10px rgba(0,0,0,.35)}
+.mk-tip b{display:block;font-weight:600;color:var(--head)}
+.mk-tip span{display:block;color:var(--muted)}
 .mk-notes{margin:8px 0 0 18px;color:var(--muted);font-size:12px;line-height:1.55}
 @media (max-width:600px){.mk-plot{--mk-yw:54px}.mk-xl span:nth-child(2),.mk-xl span:nth-child(4){display:none}.mk-v:not(.mk-v-sm):not(.mk-v-xs){font-size:18px}.mk-cell-main .mk-v{font-size:20px}}
 
@@ -222,7 +239,14 @@ details.legacy-hist[open]>summary{color:var(--text)}
 .srvd .srvd-bar2:hover{opacity:1}
 .srvd .srvd-part{opacity:.4!important;background-image:repeating-linear-gradient(45deg,transparent 0 4px,rgba(255,255,255,.25) 4px 6px)}
 .srvd .srvd-gap{position:absolute;top:0;bottom:0;background:var(--muted);opacity:.18}
-.srvd .srvd-axis{display:flex;justify-content:space-between;margin:4px 0 0 70px;font-size:11px;color:var(--muted)}
+.srvd .srvd-axis{display:flex;justify-content:space-between;gap:8px;margin:4px 0 0 70px;font-size:11px;color:var(--muted)}
+.srvd .srvd-legend{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--muted);font-size:11.5px;margin:2px 0 4px 70px}
+.srvd .srvd-sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px;background:var(--accent,#10b981);opacity:.8}
+.srvd .srvd-sw.srvd-sw-gap{background:var(--muted);opacity:.35}.srvd .srvd-sw.srvd-part{opacity:.4}
+.srvd .srvd-bar2:focus,.srvd .srvd-gap:focus{outline:2px solid var(--head);outline-offset:1px;opacity:1}
+.srvd .tp-sw.tp-missing{background:transparent;border:1px solid var(--muted)}.srvd .tp-sw.tp-wedge{opacity:.5}.srvd .tp-sw.tp-heat-lo{opacity:.2}
+.srvd .tp-cap{color:var(--muted);font-size:11.5px;margin:0 0 4px}
+.ct-tip{position:fixed;z-index:60;max-width:min(300px,calc(100vw - 12px));padding:6px 9px;background:var(--panel2,#162032);border:1px solid var(--line,#374151);border-radius:6px;color:var(--head,#f9fafb);font-size:12px;line-height:1.45;pointer-events:none;box-shadow:0 2px 10px rgba(0,0,0,.35)}
 .epr{opacity:.65;font-weight:400;font-size:.82em;white-space:nowrap;margin-left:6px}
 .ep-pend{display:block;opacity:.7;font-weight:400;font-size:.78em;line-height:1.4;margin-top:2px;white-space:normal}
 .srvd.srvd-grow .srvd-bar2{transform-origin:bottom;animation:srvdGrow .8s cubic-bezier(.2,.8,.2,1) both}
@@ -586,19 +610,23 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
         <button class="btn btn-sm" type="button" id="mk-csv" onclick="mkDownload()" disabled>&#11015; CSV</button>
       </div>
       <div class="sub mk-source" id="mk-source">&mdash;</div>
-      <div class="mk-plot" id="mk-plot" tabindex="0" role="group" aria-roledescription="chart" aria-label="SN25 alpha price at interval end. Use the left and right arrow keys, Home and End to move between intervals." aria-describedby="mk-readout" onkeydown="mkKey(event)" onfocus="mkFocusIn()" onpointerdown="mkPointer(event)" onpointermove="mkPointer(event)">
+      <div class="mk-plot" id="mk-plot" tabindex="0" role="group" aria-roledescription="chart" aria-label="SN25 alpha price at interval end, with pool volume in USD below. Use the left and right arrow keys, Home and End to move between intervals and periods with no data." aria-describedby="mk-readout" onkeydown="mkKey(event)" onfocus="mkFocusIn()" onblur="mkLeave(true)" onpointerdown="mkPointer(event)" onpointermove="mkPointer(event)" onpointerleave="mkLeave(false)">
         <div class="mk-pane">
           <svg class="mk-svg" id="mk-chart" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true"></svg>
           <svg class="mk-svg" id="mk-over" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true"></svg>
           <span class="mk-dot" id="mk-dot" hidden></span>
+          <div class="mk-legend" aria-hidden="true"><span><i class="mk-sw mk-sw-line"></i>Price at interval end, USD</span><span id="mk-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No stored interval</span></div>
           <div class="mk-yl" id="mk-yl" aria-hidden="true"></div>
         </div>
         <div class="mk-vpane">
           <svg class="mk-svg" id="mk-vol" viewBox="0 0 1000 80" preserveAspectRatio="none" aria-hidden="true"></svg>
           <svg class="mk-svg" id="mk-vover" viewBox="0 0 1000 80" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <div class="mk-legend" aria-hidden="true"><span><i class="mk-sw mk-sw-bar"></i>Pool volume, USD &middot; reported, not liquidity</span></div>
           <div class="mk-yl" id="mk-vl" aria-hidden="true"></div>
         </div>
         <div class="mk-xl" id="mk-xl" aria-hidden="true"></div>
+        <div class="mk-xcap" id="mk-xcap" aria-hidden="true"></div>
+        <div class="mk-tip" id="mk-tip" hidden aria-hidden="true"></div>
       </div>
       <div class="mk-readout" id="mk-readout" aria-live="polite">&mdash;</div>
       <div class="sub mk-info" id="mk-info">&mdash;</div>
@@ -638,8 +666,14 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
         <button class="btn btn-sm pa-tf" type="button" data-tf="5m" onclick="paSelect('5m')">5 min</button>
         <button class="btn btn-sm" type="button" onclick="paDownload()">&#11015; CSV</button></div>
       <div class="sub" id="pa-info">&mdash;</div>
-      <svg class="pa-chart" id="pa-chart" viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="Alpha price over time"></svg>
+      <div class="pa-plot" id="pa-plot" tabindex="0" role="group" aria-roledescription="chart" aria-label="Alpha price at interval end over the stored history. Use the left and right arrow keys, Home and End to move between intervals and periods with no data." aria-describedby="pa-readout" onkeydown="paKey(event)" onfocus="paFocusIn()" onblur="paLeave(true)" onpointerdown="paPointer(event)" onpointermove="paPointer(event)" onpointerleave="paLeave(false)">
+        <div class="mk-legend" aria-hidden="true"><span><i class="mk-sw mk-sw-line"></i>Price at interval end, USD</span><span id="pa-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No stored interval</span></div>
+        <svg class="pa-chart" id="pa-chart" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div class="mk-tip" id="pa-tip" hidden aria-hidden="true"></div>
+      </div>
       <div class="pa-axis"><span id="pa-first"></span><span id="pa-range"></span><span id="pa-last"></span></div>
+      <div class="pa-cap" id="pa-cap"></div>
+      <div class="mk-readout" id="pa-readout" aria-live="polite">&mdash;</div>
       <div class="sub">Price at the end of each interval. History begins when this dashboard first stored an interval, and older intervals cannot be added. A missing interval stays a gap in the line.</div>
     </div>
   </div>
@@ -3424,18 +3458,22 @@ function svChart(ivs,win){
   if(!pts.length) return '<div class="srvd-sub">No samples in this window.</div>';
   const max=pts.reduce((m,i)=>Math.max(m,i.kind==='interval'?i.bytesPerSec:0),0)||1;
   const pct=ms=>Math.max(0,(ms-from))/(to-from)*100;
-  let bars='';
-  pts.forEach(i=>{
+  let bars='', gaps=0;
+  pts.forEach((i,k)=>{
     const left=pct(Math.max(i.fromMillis,from)), width=Math.max(.3,pct(i.toMillis)-left-.25);
-    const tip=svTime(i.fromMillis)+' → '+svTime(i.toMillis)+': ';
+    const tip=svTime(i.fromMillis)+' → '+svTime(i.toMillis)+': ', ti=k===pts.length-1?'0':'-1';
     if(i.kind==='interval'){
-      bars+='<div class="srvd-bar2" style="left:'+left.toFixed(2)+'%;width:'+width.toFixed(2)+'%;height:'+Math.max(1,i.bytesPerSec/max*100).toFixed(1)+'%" title="'+tip+svBytes(i.bytes)+', '+svRate(i.bytesPerSec)+'"></div>';
+      const t=tip+svBytes(i.bytes)+', '+svRate(i.bytesPerSec);
+      bars+='<div class="srvd-bar2" style="left:'+left.toFixed(2)+'%;width:'+width.toFixed(2)+'%;height:'+Math.max(1,i.bytesPerSec/max*100).toFixed(1)+'%" tabindex="'+ti+'" aria-label="'+t+'" data-tip="'+t+'"></div>';
     } else {
-      bars+='<div class="srvd-gap" style="left:'+left.toFixed(2)+'%;width:'+width.toFixed(2)+'%" title="'+tip+(i.kind==='rollover'?'new week, not measured':'revised by the server')+'"></div>';
+      const t=tip+'no data for this period ('+(i.kind==='rollover'?'new week, not measured':'revised by the server')+')';
+      gaps++;
+      bars+='<div class="srvd-gap" style="left:'+left.toFixed(2)+'%;width:'+width.toFixed(2)+'%" tabindex="'+ti+'" aria-label="'+t+'" data-tip="'+t+'"></div>';
     }
   });
   const grid=[0,.5,1].map(f=>'<div class="srvd-gridline" style="bottom:'+(f*100)+'%"><span>'+(f?svRate(max*f):'0')+'</span></div>').join('');
-  return '<div class="srvd-chart">'+grid+bars+'</div><div class="srvd-axis"><span>'+svTime(from)+'</span><span>'+svTime(to)+'</span></div>';
+  const legend='<div class="srvd-legend"><span><i class="srvd-sw"></i>Transfer rate per measured interval (bar height, per second)</span>'+(gaps?'<span><i class="srvd-sw srvd-sw-gap"></i>Not measured</span>':'')+'</div>';
+  return legend+'<div class="srvd-chart" role="group" aria-label="Transfer rate per measured interval. Use the arrow keys to move between bars." data-ctgroup>'+grid+bars+'</div><div class="srvd-axis"><span>'+svTime(from)+'</span><span>Interval time, '+svTz()+'</span><span>'+svTime(to)+'</span></div>';
 }
 
 /* Served per week: one bar per Sunday-to-Sunday week, the whole history. The
@@ -3450,12 +3488,14 @@ function svWeeksChart(weeks,win){
     const left=i/w.length*100, width=100/w.length-.4;
     const day=new Date(x.startMillis).toLocaleDateString(undefined,{month:'short',day:'numeric'});
     const ep=svEpochOfWeek(x.startMillis);
-    return '<div class="srvd-bar2'+(x.partial?' srvd-part':'')+'" style="left:'+left.toFixed(2)+'%;width:'+width.toFixed(2)+'%;height:'+Math.max(1,x.bytes/max*100).toFixed(1)+'%" title="Week of '+day+': '+svBytes(x.bytes)+(x.partial?' so far':'')+(ep!=null?' \u00b7 counts toward epoch '+ep:'')+'"></div>';
+    const t='Week of '+day+': '+svBytes(x.bytes)+' served'+(x.partial?' so far':'')+(ep!=null?' \u00b7 counts toward epoch '+ep:'');
+    return '<div class="srvd-bar2'+(x.partial?' srvd-part':'')+'" style="left:'+left.toFixed(2)+'%;width:'+width.toFixed(2)+'%;height:'+Math.max(1,x.bytes/max*100).toFixed(1)+'%" tabindex="'+(i===w.length-1?'0':'-1')+'" aria-label="'+t+'" data-tip="'+t+'"></div>';
   }).join('');
+  const legend='<div class="srvd-legend"><span><i class="srvd-sw"></i>Bytes served per week (bar height)</span>'+(w.some(x=>x.partial)?'<span><i class="srvd-sw srvd-part"></i>Running week, so far</span>':'')+'</div>';
   const grid=[0,.5,1].map(f=>'<div class="srvd-gridline" style="bottom:'+(f*100)+'%"><span>'+(f?svBytes(max*f):'0')+'</span></div>').join('');
   const first=new Date(w[0].startMillis).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
   const last=new Date(w[w.length-1].startMillis).toLocaleDateString(undefined,{month:'short',day:'numeric'});
-  return '<div class="srvd-chart">'+grid+bars+'</div><div class="srvd-axis"><span>week of '+first+'</span><span>week of '+last+' (running)</span></div>';
+  return legend+'<div class="srvd-chart" role="group" aria-label="Bytes served per week. Use the arrow keys to move between weeks." data-ctgroup>'+grid+bars+'</div><div class="srvd-axis"><span>week of '+first+'</span><span>week of '+last+' (running)</span></div>';
 }
 function svSetWeeks(w){ window.__srvdWeeks=w; svFill(); }
 
@@ -3529,9 +3569,10 @@ function tpClock(data){
   let wedges='';
   values.forEach((v,h)=>{const a=(h*15-88.5)*Math.PI/180,b=((h+1)*15-91.5)*Math.PI/180,r=v===null?91:91+35*(max?v/max:0), x=data.hours[h];
     const label=tpHour(h)+' - '+tpHour((h+1)%24)+': '+(v===null?'no measured data':svBytes(v*3600)+'/hour average, '+(x.ms/3600e3).toFixed(1)+' hours measured');
-    wedges+=`<path d="M${p(62,a)} L${p(r,a)} A${r},${r} 0 0 1 ${p(r,b)} L${p(62,b)} A62,62 0 0 0 ${p(62,a)} Z" class="${v===null?'tp-missing':h===best?'tp-best':'tp-wedge'}" tabindex="0" aria-label="${label}"><title>${label}</title></path>`;
+    wedges+=`<path d="M${p(62,a)} L${p(r,a)} A${r},${r} 0 0 1 ${p(r,b)} L${p(62,b)} A62,62 0 0 0 ${p(62,a)} Z" class="${v===null?'tp-missing':h===best?'tp-best':'tp-wedge'}" tabindex="0" aria-label="${label}" data-tip="${v===null?label.replace('no measured data','no data for this period'):label}"></path>`;
   });
-  return `<svg class="tp-clock" viewBox="-12 -12 324 324" role="group" aria-label="Average measured traffic by local hour">${wedges}<text x="150" y="139" text-anchor="middle">Busiest</text><text class="tp-clock-strong" x="150" y="161" text-anchor="middle">${tpHour(best)}</text><text x="150" y="5" text-anchor="middle">${tpHour(0)}</text><text x="300" y="154" text-anchor="end">${tpHour(6)}</text><text x="150" y="302" text-anchor="middle">${tpHour(12)}</text><text x="0" y="154">${tpHour(18)}</text></svg><p>Average rate by local hour over the last 7 days. Outlined hours have no measurements. Hover or focus an hour for coverage.</p>`;
+  const legend=`<div class="tp-legend"><span><i class="tp-sw tp-wedge"></i>Rate by local hour (wedge length)</span><span><i class="tp-sw"></i>Busiest hour</span><span><i class="tp-sw tp-missing"></i>No measurements</span></div>`;
+  return legend+`<svg class="tp-clock" viewBox="-12 -12 324 324" role="group" aria-label="Average measured traffic by local hour">${wedges}<text x="150" y="139" text-anchor="middle">Busiest</text><text class="tp-clock-strong" x="150" y="161" text-anchor="middle">${tpHour(best)}</text><text x="150" y="5" text-anchor="middle">${tpHour(0)}</text><text x="300" y="154" text-anchor="end">${tpHour(6)}</text><text x="150" y="302" text-anchor="middle">${tpHour(12)}</text><text x="0" y="154">${tpHour(18)}</text></svg><p>Average rate by local hour over the last 7 days. Outlined hours have no measurements. Hover or focus an hour for coverage.</p>`;
 }
 /* Daily pace bars. A local day adds to both bars only for hours measured in both weeks. */
 function tpSetMode(m){ window.__tpMode=m; svFill(); }
@@ -3566,11 +3607,11 @@ function tpComparison(ivs,end,blockStart){
   if(!measured) return '<p>No matching measured periods yet. A comparison needs interval history from both weeks.</p>';
   const delta=window.__tpMode==='delta', n=days.length, w=360/n, bw=Math.min(22,Math.max(3,w*.32));
   const max=Math.max(1,...days.flatMap(d=>delta?[Math.abs(d.cur-d.prev)]:[d.cur,d.prev]));
-  const rect=(cls,x,y,h,title)=>`<rect class="${cls}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" tabindex="0" aria-label="${title}"><title>${title}</title></rect>`;
+  const rect=(cls,x,y,h,title)=>`<rect class="${cls}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" tabindex="0" aria-label="${title}" data-tip="${title}"></rect>`;
   const bars=days.map((d,i)=>{
     const cx=20+i*w+w/2, label=new Date(d.start).toLocaleDateString(undefined,{weekday:'short'}), hrs=(d.ms/3600e3).toFixed(1);
     let g;
-    if(!d.ms) g=rect('tp-gap',cx-bw/2,delta?70:125,10,`${label}: no hours measured in both weeks`);
+    if(!d.ms) g=rect('tp-gap',cx-bw/2,delta?70:125,10,`${label}: no hours measured in both weeks, no data for this period`);
     else if(delta){
       const diff=d.cur-d.prev, h=Math.abs(diff)/max*60;
       g=rect(diff<0?'tp-delta tp-behind':'tp-delta tp-ahead',cx-bw/2,diff<0?75:75-h,h,`${label}, ${hrs} matched hours: this week ${svBytes(d.cur)}, last week ${svBytes(d.prev)}, difference ${diff<0?'-':'+'}${svBytes(Math.abs(diff))}`);
@@ -3585,7 +3626,8 @@ function tpComparison(ivs,end,blockStart){
   const btn=(m,t)=>`<button class="btn btn-sm${(m==='delta')===delta?' active':''}" aria-pressed="${(m==='delta')===delta}" onclick="tpSetMode('${m}')">${t}</button>`;
   const legend=delta?'<span><i class="tp-sw tp-ahead"></i>This week ahead</span><span><i class="tp-sw tp-behind"></i>This week behind</span>':'<span><i class="tp-sw tp-previous"></i>Last week</span><span><i class="tp-sw tp-current"></i>This week</span>';
   const note=delta?'Bars above the line show local days where this week served more than the same hours last week. Pink bars below the line show days where it served less.':'Local days. Each pair of bars counts only the hours measured in both weeks. Hover or focus a bar for its value.';
-  return `<div class="tp-cmp-bar" role="group" aria-label="Comparison view">${btn('bytes','Served per day')}${btn('delta','Difference vs last week')}</div><div class="tp-legend">${legend}</div><svg class="tp-comparison" data-mode="${delta?'delta':'bytes'}" viewBox="0 0 400 162" role="group" aria-label="${delta?'Difference in served traffic per local day, this week minus last week, in hours measured in both weeks':'Served traffic per local day this week and last week, in hours measured in both weeks'}"><path d="${delta?'M20 75H380':'M20 135H380'}" stroke="var(--line)" fill="none"/>${bars}</svg><p>Week starts ${sd.toLocaleDateString(undefined,{weekday:'short'})} ${localClockTime(sd)} (server week). ${note}</p><p>Matched hours: this week ${svBytes(current)}, last week ${svBytes(previous)}${pace}</p><p>${(measured/3600e3).toFixed(1)} of ${(elapsed/3600e3).toFixed(1)} hours matched. Both bars omit periods missing from either week.</p>`;
+  const cap=delta?'Bar height: difference in bytes served per local day. The line is no difference.':'Bar height: bytes served per local day, in matched hours.';
+  return `<div class="tp-cmp-bar" role="group" aria-label="Comparison view">${btn('bytes','Served per day')}${btn('delta','Difference vs last week')}</div><div class="tp-legend">${legend}<span><i class="tp-sw tp-missing"></i>No matched hours</span></div><p class="tp-cap">${cap}</p><svg class="tp-comparison" data-mode="${delta?'delta':'bytes'}" viewBox="0 0 400 162" role="group" aria-label="${delta?'Difference in served traffic per local day, this week minus last week, in hours measured in both weeks':'Served traffic per local day this week and last week, in hours measured in both weeks'}"><path d="${delta?'M20 75H380':'M20 135H380'}" stroke="var(--line)" fill="none"/>${bars}</svg><p>Week starts ${sd.toLocaleDateString(undefined,{weekday:'short'})} ${localClockTime(sd)} (server week). ${note}</p><p>Matched hours: this week ${svBytes(current)}, last week ${svBytes(previous)}${pace}</p><p>${(measured/3600e3).toFixed(1)} of ${(elapsed/3600e3).toFixed(1)} hours matched. Both bars omit periods missing from either week.</p>`;
 }
 function tpRecords(ivs,data,weeks){
   const valid=ivs.filter(i=>i.kind==='interval'&&Number.isFinite(i.bytes)&&i.bytes>=0&&i.toMillis>i.fromMillis&&i.toMillis-i.fromMillis<=3*3600e3);
@@ -3600,9 +3642,9 @@ function tpRecords(ivs,data,weeks){
 function tpHeatmap(data){
   if(!data.days.some(d=>d.ms)) return '<p>No measured intervals yet.</p>';
   const max=Math.max(0,...data.days.flatMap(d=>d.hours.map(h=>h.ms?h.bytes/(h.ms/1000):0)));
-  let rows='<div></div>'+Array.from({length:24},(_,h)=>`<span>${h%3===0?tpHour(h):''}</span>`).join('');
-  for(const day of data.days){rows+=`<span>${new Date(day.start).toLocaleDateString(undefined,{weekday:'short',month:'numeric',day:'numeric'})}</span>`;day.hours.forEach((x,h)=>{const v=x.ms?x.bytes/(x.ms/1000):null, label=new Date(day.start).toLocaleDateString()+' '+tpHour(h)+': '+(v===null?'no measured data':svBytes(v*3600)+'/hour average; '+(x.ms/60000).toFixed(0)+' minutes measured');rows+=`<div class="tp-cell ${v===null?'tp-empty':''}" style="--strength:${v===null?0:(max?Math.max(.15,v/max):.15)}" tabindex="0" aria-label="${label}" title="${label}"></div>`;});}
-  return `<div class="tp-heat-scroll"><div class="tp-heat">${rows}</div></div><p>Local dates and hours. Brighter cells show higher average rates. Outlined cells have no measurements; partial hours show their coverage on hover or focus.</p>`;
+  let rows='<span>Day / hour</span>'+Array.from({length:24},(_,h)=>`<span>${h%3===0?tpHour(h):''}</span>`).join('');
+  for(const day of data.days){rows+=`<span>${new Date(day.start).toLocaleDateString(undefined,{weekday:'short',month:'numeric',day:'numeric'})}</span>`;day.hours.forEach((x,h)=>{const v=x.ms?x.bytes/(x.ms/1000):null, label=new Date(day.start).toLocaleDateString()+' '+tpHour(h)+': '+(v===null?'no data for this period':svBytes(v*3600)+'/hour average; '+(x.ms/60000).toFixed(0)+' minutes measured');rows+=`<div class="tp-cell ${v===null?'tp-empty':''}" style="--strength:${v===null?0:(max?Math.max(.15,v/max):.15)}" tabindex="0" aria-label="${label}" data-tip="${label}"></div>`;});}
+  return `<div class="tp-legend"><span><i class="tp-sw tp-heat-lo"></i>Lower rate</span><span><i class="tp-sw"></i>Higher rate</span><span><i class="tp-sw tp-missing"></i>No measurements</span></div><div class="tp-heat-scroll"><div class="tp-heat" role="group" aria-label="Rate by local day and hour">${rows}</div></div><p>Local dates and hours. Brighter cells show higher average rates. Outlined cells have no measurements; partial hours show their coverage on hover or focus.</p>`;
 }
 function tpPanels(ivs,weeks,end,blockStart){
   const data=tpBuckets(ivs,end);
@@ -3689,6 +3731,7 @@ function servedTopHTML(D){
 function svFill(){
   const slots=document.querySelectorAll('[data-srvd-slot]');
   if(!slots.length) return;
+  if(typeof ctHide==='function') ctHide();
   const prev=window.__srvdPrev||{};
   const now={};
   const full=servedPanelHTML(D,true), lean=servedPanelHTML(D,false), top=servedTopHTML(D);
@@ -3818,10 +3861,48 @@ function renderPayoutReport(){
 }
 /* ---- end payout report ---- */
 
+/* ---- chart tips ----
+   A mark with data-tip shows its value in one floating tip on hover and on
+   keyboard focus, so no value is behind a mouse. A group with data-ctgroup is
+   one tab stop, and the arrow keys, Home and End move between its marks. */
+function ctTip(){
+  let t=document.getElementById('ct-tip');
+  if(!t){ t=document.createElement('div'); t.id='ct-tip'; t.className='ct-tip'; t.setAttribute('role','tooltip'); t.hidden=true; document.body.appendChild(t); }
+  return t;
+}
+function ctShow(el){
+  const t=ctTip(); t.textContent=el.getAttribute('data-tip'); t.hidden=false;
+  const b=el.getBoundingClientRect(), w=t.offsetWidth, h=t.offsetHeight;
+  t.style.left=Math.max(6,Math.min(window.innerWidth-w-6,b.left+b.width/2-w/2))+'px';
+  t.style.top=(b.top-h-8<6?b.bottom+8:b.top-h-8)+'px';
+}
+function ctHide(){ const t=document.getElementById('ct-tip'); if(t) t.hidden=true; }
+function ctMark(el){ return el&&el.closest?el.closest('[data-tip]'):null; }
+function ctKey(e){
+  const g=e.target&&e.target.closest&&e.target.closest('[data-ctgroup]'); if(!g) return;
+  const ms=Array.from(g.querySelectorAll('[data-tip]')), i=ms.indexOf(e.target); if(i<0) return;
+  const to={ArrowLeft:i-1,ArrowDown:i-1,ArrowRight:i+1,ArrowUp:i+1,Home:0,End:ms.length-1}[e.key];
+  if(to===undefined) return;
+  e.preventDefault();
+  const n=ms[Math.max(0,Math.min(ms.length-1,to))];
+  ms.forEach(m=>m.setAttribute('tabindex',m===n?'0':'-1'));
+  n.focus();
+}
+if(typeof document!=='undefined'&&document.addEventListener){
+  document.addEventListener('focusin',e=>{ const m=ctMark(e.target); if(m) ctShow(m); else ctHide(); });
+  document.addEventListener('focusout',ctHide);
+  document.addEventListener('pointerover',e=>{ const m=ctMark(e.target); if(m) ctShow(m); });
+  document.addEventListener('pointerout',e=>{ if(!ctMark(e.target)||ctMark(e.relatedTarget)) return;
+    const a=ctMark(document.activeElement); if(a) ctShow(a); else ctHide(); });
+  document.addEventListener('keydown',ctKey);
+  window.addEventListener('scroll',ctHide,true);
+}
+/* ---- end chart tips ---- */
+
 /* ---- price archive ---- */
 /* Stored candles from /api/price-archive, oldest first. A missing candle
    breaks the line, so a gap stays visible. Nothing is smoothed or filled. */
-let PA_TF='1d', PA=null;
+let PA_TF='1d', PA=null, PA_SEL={idx:-1,gap:-1}, PA_BASE='';
 const PA_FIELDS=['timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','volume_usd','fetched_at_utc'];
 function paIso(sec){ return sec?new Date(sec*1000).toISOString():''; }
 function paCsv(candles){
@@ -3851,23 +3932,98 @@ function paDate(sec){
   const o=PA_TF==='1d'?{year:'numeric',month:'short',day:'numeric'}:{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'};
   return new Date(sec*1000).toLocaleString(undefined,o);
 }
+/* the closes the chart draws, and the periods between them with no stored interval */
+function paSeries(){
+  const cs=((PA&&PA.candles)||[]).filter(c=>typeof c.close==='number'&&isFinite(c.close));
+  const step=(PA&&PA.stepSeconds)||86400, gaps=[];
+  for(let i=1;i<cs.length;i++) if(cs[i].t-cs[i-1].t>step) gaps.push([cs[i-1].t+step,cs[i].t]);
+  return {cs,step,gaps};
+}
+function paX(cs,t){ const t0=cs[0].t, t1=cs[cs.length-1].t; return t1===t0?300:(t-t0)/(t1-t0)*600; }
+function paExact(v){ return typeof v==='number'&&isFinite(v)?'$'+v.toLocaleString('en-US',{maximumFractionDigits:8}):'—'; }
+function paVol(v){ return typeof v==='number'&&isFinite(v)&&v>=0?'$'+v.toLocaleString('en-US',{maximumFractionDigits:2}):'—'; }
 function paRender(){
   const set=(id,v)=>{ const el=document.getElementById(id); if(el) el.textContent=v; };
   const svg=document.getElementById('pa-chart'); if(!svg) return;
   const cs=(PA&&PA.candles)||[];
+  const lg=document.getElementById('pa-leg-gap');
   if(!cs.length){
-    svg.innerHTML='';
+    svg.innerHTML=''; PA_BASE=''; PA_SEL={idx:-1,gap:-1};
+    if(lg) lg.hidden=true;
     set('pa-info','No intervals stored yet. The archive fills as the dashboard fetches prices.');
-    set('pa-first',''); set('pa-range',''); set('pa-last','');
+    set('pa-first',''); set('pa-range',''); set('pa-last',''); set('pa-cap','');
+    paCursor();
     return;
   }
+  const S=paSeries(), r=n=>Math.round(n*100)/100;
   const closes=cs.map(c=>c.close);
-  svg.innerHTML='<line class="pa-grid" x1="0" y1="159" x2="600" y2="159"/>'+
+  PA_BASE='<line class="pa-grid" x1="0" y1="159" x2="600" y2="159"/>'+
+    S.gaps.map(g=>'<rect class="pa-gap" x="'+r(paX(S.cs,g[0]))+'" y="0" width="'+r(Math.max(paX(S.cs,g[1])-paX(S.cs,g[0]),1))+'" height="160"/>').join('')+
     '<path class="pa-line" d="'+paPath(cs,PA.stepSeconds,600,160)+'"/>';
+  if(lg) lg.hidden=!S.gaps.length;
+  if(PA_SEL.idx>=S.cs.length||!(PA_SEL.gap<S.gaps.length)) PA_SEL={idx:-1,gap:-1};
   set('pa-info',PA.count+' intervals stored since '+paDate(cs[0].t));
   set('pa-first',paDate(cs[0].t));
   set('pa-range','low '+paPrice(Math.min(...closes))+' · high '+paPrice(Math.max(...closes)));
   set('pa-last',paDate(cs[cs.length-1].t)+' · '+paPrice(closes[closes.length-1]));
+  set('pa-cap','Time axis: interval start, oldest on the left. Vertical axis: price in USD, from the low to the high shown above.');
+  paCursor();
+}
+/* the cursor, the tip and the readout; the newest interval when none is chosen */
+function paCursor(){
+  const svg=document.getElementById('pa-chart'), ro=document.getElementById('pa-readout'), tip=document.getElementById('pa-tip');
+  const showTip=(x,html)=>{ if(!tip) return;
+    tip.hidden=html==null; tip.innerHTML=html||'';
+    if(html!=null&&tip.style){ const pct=x/6; tip.style.left=pct<20?'0':pct>80?'auto':pct+'%'; tip.style.right=pct>80?'0':'auto'; tip.style.transform=pct<20||pct>80?'none':'translateX(-50%)'; } };
+  const cell=kv=>'<div><span class="mk-l">'+kv[0]+'</span><span class="mk-rv">'+kv[1]+'</span></div>';
+  const S=paSeries();
+  if(!S.cs.length){ if(ro) ro.innerHTML=cell(['Interval','—']); showTip(0,null); return; }
+  const r=n=>Math.round(n*100)/100, g=PA_SEL.gap>=0?S.gaps[PA_SEL.gap]:null;
+  if(g){
+    const x0=r(paX(S.cs,g[0])), w=r(Math.max(paX(S.cs,g[1])-paX(S.cs,g[0]),1));
+    if(svg) svg.innerHTML=PA_BASE+'<rect class="pa-gapon" x="'+x0+'" y="0" width="'+w+'" height="160"/>';
+    if(ro) ro.innerHTML=[['No stored interval','No data for this period'],['From',paDate(g[0])],['To',paDate(g[1])],
+      ['UTC',paIso(g[0])+' to '+paIso(g[1])],['Interval end','—'],['Pool volume, USD','—']].map(cell).join('');
+    showTip(x0+w/2,'<b>No data for this period</b><span>'+paDate(g[0])+' to '+paDate(g[1])+'</span>');
+    return;
+  }
+  const i=PA_SEL.idx<0?S.cs.length-1:PA_SEL.idx, c=S.cs[i], x=r(paX(S.cs,c.t));
+  if(svg) svg.innerHTML=PA_BASE+'<line class="pa-cur" x1="'+x+'" x2="'+x+'" y1="0" y2="160"/>';
+  if(ro) ro.innerHTML=[[PA_SEL.idx<0?'Newest interval':'Interval '+(i+1)+' of '+S.cs.length,paDate(c.t)],['UTC',paIso(c.t)],
+    ['Interval end',paExact(c.close)],['Pool volume, USD (reported, not liquidity)',paVol(c.volume)]].map(cell).join('');
+  showTip(x,PA_SEL.idx<0?null:'<b>'+paDate(c.t)+'</b><span>Interval end '+paExact(c.close)+'</span><span>Pool volume, USD '+paVol(c.volume)+'</span>');
+}
+function paStops(S){
+  return S.cs.map((c,i)=>({row:i,t:c.t})).concat(S.gaps.map((g,j)=>({gap:j,t:g[0]}))).sort((a,b)=>a.t-b.t);
+}
+function paFocusIn(){ const S=paSeries(); if(PA_SEL.idx<0&&PA_SEL.gap<0&&S.cs.length){ PA_SEL={idx:S.cs.length-1,gap:-1}; paCursor(); } }
+function paLeave(blur){
+  const plot=document.getElementById('pa-plot');
+  if(!blur&&plot&&document.activeElement===plot) return;
+  PA_SEL={idx:-1,gap:-1}; paCursor();
+}
+function paKey(e){
+  const S=paSeries(); if(!S.cs.length) return;
+  const st=paStops(S), n=st.length;
+  let i=st.findIndex(x=>PA_SEL.gap>=0?x.gap===PA_SEL.gap:x.row===(PA_SEL.idx<0?S.cs.length-1:PA_SEL.idx));
+  if(i<0) i=n-1;
+  const to={ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:n-1,PageUp:i-10,PageDown:i+10}[e.key];
+  if(to===undefined) return;
+  e.preventDefault();
+  const x=st[Math.max(0,Math.min(n-1,to))];
+  PA_SEL=x.gap!=null?{idx:-1,gap:x.gap}:{idx:x.row,gap:-1};
+  paCursor();
+}
+/* a period with no data under the pointer, else the nearest stored interval */
+function paPointer(e){
+  const S=paSeries(), svg=document.getElementById('pa-chart');
+  if(!S.cs.length||!svg||!svg.getBoundingClientRect) return;
+  const b=svg.getBoundingClientRect(); if(!b.width) return;
+  const t0=S.cs[0].t, t1=S.cs[S.cs.length-1].t, t=t0+Math.max(0,Math.min(1,(e.clientX-b.left)/b.width))*(t1-t0);
+  const gi=S.gaps.findIndex(g=>t>g[0]&&t<g[1]);
+  if(gi>=0) PA_SEL={idx:-1,gap:gi};
+  else { let best=0; S.cs.forEach((c,i)=>{ if(Math.abs(c.t-t)<Math.abs(S.cs[best].t-t)) best=i; }); PA_SEL={idx:best,gap:-1}; }
+  paCursor();
 }
 function paLoad(){
   return fetch('/api/price-archive?timeframe='+encodeURIComponent(PA_TF),{cache:'no-store'})
@@ -3876,7 +4032,7 @@ function paLoad(){
     .catch(()=>{ const el=document.getElementById('pa-info'); if(el) el.textContent='Could not load the price archive.'; });
 }
 function paSelect(tf){
-  PA_TF=tf; PA=null;
+  PA_TF=tf; PA=null; PA_SEL={idx:-1,gap:-1};
   document.querySelectorAll('.pa-tf').forEach(b=>b.classList.toggle('primary',b.dataset.tf===tf));
   paRender(); paLoad();
 }
@@ -3905,7 +4061,7 @@ const MK_RANGES={
 const MK_W=1000, MK_H=300, MK_VH=80;
 const MK_FIELDS=['source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','volume_usd'];
 let MK_RANGE='24h';
-let MK={arch:{},hist:{},view:null,idx:-1,seq:0,err:'',loadedAt:0,now:0};
+let MK={arch:{},hist:{},view:null,idx:-1,gap:-1,seq:0,err:'',loadedAt:0,now:0};
 function mkNow(){ return MK.now||Math.floor(Date.now()/1000); }
 /* a price is known only when it is a positive finite number */
 function mkPx(v){ return typeof v==='number'&&isFinite(v)&&v>0?v:null; }
@@ -4038,6 +4194,9 @@ function mkRender(){
   const v=mkView(MK_RANGE,mkNow());
   MK.view=v;
   if(MK.idx>=v.rows.length) MK.idx=-1;
+  if(!(MK.gap<v.gaps.length)) MK.gap=-1;
+  const lg=document.getElementById('mk-leg-gap'); if(lg) lg.hidden=!v.gaps.length;
+  mkSet('mk-xcap',v.rows.length?'Time axis: interval start, '+(typeof TZ==='string'&&TZ?TZ:'local time')+'. Right axis: price in USD.':'');
   document.querySelectorAll('.mk-ranges button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.r===MK_RANGE?'true':'false'));
   mkSet('mk-source',mkSourceText(v)+(MK.err&&v.rows.length?' '+MK.err:''));
   const csv=document.getElementById('mk-csv'); if(csv) csv.disabled=!v.rows.length;
@@ -4069,13 +4228,37 @@ function mkRender(){
     mkIso(first.t)+' to '+mkIso(last.t)+'. '+(g?g+' shaded gap'+(g===1?'':'s')+' with no data.':'No gaps.'));
   mkCursor();
 }
-/* the cursor, the dot and the readout; the latest interval when none is chosen */
+/* the cursor, the dot, the on-chart tip and the readout. The latest interval
+   is shown when nothing is chosen. A chosen gap says that no data is stored. */
+function mkTip(x,html){
+  const tip=document.getElementById('mk-tip'); if(!tip) return;
+  if(html==null){ tip.hidden=true; tip.innerHTML=''; return; }
+  tip.innerHTML=html; tip.hidden=false;
+  const pct=x/MK_W*100;
+  tip.style.left=pct<20?'0':pct>80?'auto':'calc((100% - var(--mk-yw)) * '+(pct/100)+')';
+  tip.style.right=pct>80?'var(--mk-yw)':'auto';
+  tip.style.transform=pct<20||pct>80?'none':'translateX(-50%)';
+}
+function mkCell(kv){ return '<div><span class="mk-l">'+esc(kv[0])+'</span><span class="mk-rv">'+esc(kv[1])+'</span></div>'; }
 function mkCursor(){
   const v=MK.view, over=document.getElementById('mk-over'), vover=document.getElementById('mk-vover'), dot=document.getElementById('mk-dot');
   const ro=document.getElementById('mk-readout');
   if(!v||!v.rows.length){
     if(over) over.innerHTML=''; if(vover) vover.innerHTML=''; if(dot) dot.hidden=true;
     if(ro) ro.innerHTML='<div><span class="mk-l">Interval</span><span class="mk-rv">—</span></div>';
+    mkTip(0,null);
+    return;
+  }
+  const g=MK.gap>=0?v.gaps[MK.gap]:null;
+  if(g){
+    const r=n=>Math.round(n*100)/100, x0=r(mkX(v,g[0])), w=r(Math.max(mkX(v,g[1])-mkX(v,g[0]),1));
+    if(over) over.innerHTML='<rect class="mk-gapon" x="'+x0+'" y="0" width="'+w+'" height="'+MK_H+'"/>';
+    if(vover) vover.innerHTML='<rect class="mk-gapon" x="'+x0+'" y="0" width="'+w+'" height="'+MK_VH+'"/>';
+    if(dot) dot.hidden=true;
+    const when=t=>typeof fmtTime==='function'?fmtTime(t*1000):mkIso(t);
+    if(ro) ro.innerHTML=[['No stored interval','No data for this period'],['From',when(g[0])],['To',when(g[1])],
+      ['UTC',mkIso(g[0])+' to '+mkIso(g[1])],['Interval end','—'],['Pool volume, USD','—']].map(mkCell).join('');
+    mkTip(x0+w/2,'<b>No data for this period</b><span>'+esc(when(g[0]))+' to '+esc(when(g[1]))+'</span><span>Price —, pool volume —</span>');
     return;
   }
   const i=MK.idx<0?v.rows.length-1:MK.idx, c=v.rows[i], x=Math.round(mkX(v,c.t)*100)/100, y=mkYScale(v).y(c.close);
@@ -4084,32 +4267,52 @@ function mkCursor(){
   if(dot){ dot.hidden=false; dot.style.left=(x/MK_W*100)+'%'; dot.style.top=(y/MK_H*100)+'%'; }
   const d=mkDetail(v,c);
   if(ro) ro.innerHTML=[[MK.idx<0?'Latest interval':'Interval '+(i+1)+' of '+v.rows.length,d.time],['UTC',d.utc],['Interval start',d.open],['High',d.high],
-    ['Low',d.low],['Interval end',d.close],['Volume',d.volume],['Kind',d.candle]]
-    .map(kv=>'<div><span class="mk-l">'+esc(kv[0])+'</span><span class="mk-rv">'+esc(kv[1])+'</span></div>').join('');
+    ['Low',d.low],['Interval end',d.close],['Pool volume, USD (reported, not liquidity)',d.volume],['Kind',d.candle]]
+    .map(mkCell).join('');
+  mkTip(x,MK.idx<0?null:'<b>'+esc(d.time)+'</b><span>Interval end '+esc(d.close)+'</span><span>Pool volume, USD '+esc(d.volume)+'</span>');
+}
+/* the keyboard and pointer stops: every interval and every period with no data, in time order */
+function mkStops(v){
+  return v.rows.map((c,i)=>({row:i,t:c.t})).concat(v.gaps.map((g,j)=>({gap:j,t:g[0]}))).sort((a,b)=>a.t-b.t);
+}
+function mkGo(st){
+  if(st.gap!=null){ MK.gap=st.gap; mkCursor(); return; }
+  mkFocus(st.row);
 }
 function mkFocus(i){
   const v=MK.view; if(!v||!v.rows.length) return;
-  MK.idx=Math.max(0,Math.min(v.rows.length-1,i));
+  MK.idx=Math.max(0,Math.min(v.rows.length-1,i)); MK.gap=-1;
   mkCursor();
 }
-function mkFocusIn(){ const v=MK.view; if(MK.idx<0&&v&&v.rows.length) mkFocus(v.rows.length-1); }
+function mkFocusIn(){ const v=MK.view; if(MK.idx<0&&!(MK.gap>=0)&&v&&v.rows.length) mkFocus(v.rows.length-1); }
+/* leaving the chart returns the readout to the latest interval, unless the
+   keyboard still holds focus on it */
+function mkLeave(blur){
+  const plot=document.getElementById('mk-plot');
+  if(!blur&&plot&&document.activeElement===plot) return;
+  MK.idx=-1; MK.gap=-1; mkCursor();
+}
 function mkKey(e){
   const v=MK.view; if(!v||!v.rows.length) return;
-  const n=v.rows.length, i=MK.idx<0?n-1:MK.idx;
+  const st=mkStops(v), n=st.length;
+  let i=st.findIndex(x=>MK.gap>=0?x.gap===MK.gap:x.row===(MK.idx<0?v.rows.length-1:MK.idx));
+  if(i<0) i=n-1;
   const to={ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:n-1,PageUp:i-10,PageDown:i+10}[e.key];
   if(to===undefined) return;
   e.preventDefault();
-  mkFocus(to);
+  mkGo(st[Math.max(0,Math.min(n-1,to))]);
 }
-/* the nearest stored candle to the pointer */
+/* a period with no data under the pointer, else the nearest stored interval */
 function mkPointer(e){
   const v=MK.view, chart=document.getElementById('mk-chart');
   if(!v||!v.rows.length||!chart) return;
   const b=chart.getBoundingClientRect(); if(!b.width) return;
   const t=v.x0+Math.max(0,Math.min(1,(e.clientX-b.left)/b.width))*(v.x1-v.x0);
+  const gi=v.gaps.findIndex(g=>t>g[0]&&t<g[1]);
+  if(gi>=0){ if(gi!==MK.gap){ MK.gap=gi; mkCursor(); } return; }
   let best=0;
   v.rows.forEach((c,i)=>{ if(Math.abs(c.t-t)<Math.abs(v.rows[best].t-t)) best=i; });
-  if(best!==MK.idx) mkFocus(best);
+  if(best!==MK.idx||MK.gap>=0) mkFocus(best);
 }
 function mkCsv(v){
   const src=v&&v.source==='archive'?'price-archive':'price-cache';
@@ -4143,7 +4346,7 @@ function mkLoad(){
 }
 function mkSelect(range){
   if(!MK_RANGES[range]) return;
-  MK_RANGE=range; MK.idx=-1;
+  MK_RANGE=range; MK.idx=-1; MK.gap=-1;
   mkRender();
   return mkLoad();
 }

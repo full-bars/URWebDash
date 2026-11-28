@@ -35,15 +35,15 @@ const day=86400000, spread=tpComparison([iv(prev,prev+3600000,100),iv(prev+2*day
 check((spread.match(/class="tp-current"/g)||[]).length===2 && (spread.match(/class="tp-previous"/g)||[]).length===2 && (spread.match(/class="tp-gap"/g)||[]).length===1 && spread.includes('Mon: no hours measured in both weeks'),'day without matched hours is a gap group');
 const pair=tpComparison([iv(prev,prev+3600000,100),iv(start,start+3600000,150)],start+3600000);
 check(pair.includes('data-mode="bytes"') && pair.includes('aria-pressed="true" onclick="tpSetMode(\'bytes\')"') && pair.includes('>Sun</text>'),'default mode with local weekday label');
-check(/<rect class="tp-previous"[^>]*><title>Sun last week: 100 B in 1.0 matched hours<\/title>/.test(pair) && /<rect class="tp-current"[^>]*><title>Sun this week: 150 B in 1.0 matched hours<\/title>/.test(pair),'paired bars carry byte values');
+check(/<rect class="tp-previous"[^>]*data-tip="Sun last week: 100 B in 1.0 matched hours"/.test(pair) && /<rect class="tp-current"[^>]*data-tip="Sun this week: 150 B in 1.0 matched hours"/.test(pair),'paired bars carry byte values');
 check(pair.includes('Both bars omit periods missing from either week.'),'bars wording');
 const unmatched=tpComparison([iv(prev,prev+3600000,100),iv(prev+2*3600000,prev+3*3600000,700),iv(start,start+3600000,100),iv(start+3600000,start+2*3600000,500)],start+3*3600000);
 check(unmatched.includes('Sun this week: 100 B in 1.0 matched hours') && unmatched.includes('Sun last week: 100 B in 1.0 matched hours') && unmatched.includes('this week 100 B, last week 100 B · even'),'unmatched hours do not inflate either bar');
 window.__tpMode='delta';
 const mixed=tpComparison([iv(prev,prev+3600000,100),iv(prev+day,prev+day+3600000,300),iv(start,start+3600000,150),iv(start+day,start+day+3600000,200)],start+day+3600000);
 check(mixed.includes('data-mode="delta"') && mixed.includes('aria-pressed="true" onclick="tpSetMode(\'delta\')"') && mixed.includes('Pink bars below the line'),'delta mode marker');
-check(/<rect class="tp-delta tp-ahead"[^>]*><title>Sun, 1.0 matched hours: this week 150 B, last week 100 B, difference \+50 B<\/title>/.test(mixed),'positive delta uses the accent');
-check(/<rect class="tp-delta tp-behind"[^>]*><title>Mon, 1.0 matched hours: this week 200 B, last week 300 B, difference -100 B<\/title>/.test(mixed),'negative delta bar');
+check(/<rect class="tp-delta tp-ahead"[^>]*data-tip="Sun, 1.0 matched hours: this week 150 B, last week 100 B, difference \+50 B"/.test(mixed),'positive delta uses the accent');
+check(/<rect class="tp-delta tp-behind"[^>]*data-tip="Mon, 1.0 matched hours: this week 200 B, last week 300 B, difference -100 B"/.test(mixed),'negative delta bar');
 check(/\.srvd \.tp-behind\{fill:var\(--tp-pink\)\}/.test(css) && /\.srvd\{--tp-pink:#ED8FFF\}/.test(css),'negative bars use the pink token');
 check(mixed.includes('Matched hours: this week 350 B, last week 400 B · 12.5% behind'),'delta mode keeps matched totals');
 window.__tpMode=undefined;
