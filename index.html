@@ -71,6 +71,7 @@ tbody tr:hover td{filter:brightness(1.08)}
 .text-white{color:var(--head)}.text-gray{color:var(--muted)}
 .text-right{text-align:right}
 .text-mono{font-family:var(--mono);font-size:12px}
+#pr-table td{white-space:nowrap}
 .webhook-warning{background:var(--panel);border:1px solid var(--accent2);color:var(--accent2);border-radius:var(--radius);padding:10px 12px;font-size:12px;line-height:1.5;margin:0 0 16px}
 .note{color:var(--faint);font-size:12px;line-height:1.65;margin-top:10px}
 .section{display:none}.section.active{display:block}
@@ -379,6 +380,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     <a href="#" data-section="wallet" class="active" onclick="return go('wallet')">&#128202; Data Stats</a>
     <a href="#" data-section="payout" onclick="return go('payout')">&#128176; Legacy Payouts</a>
     <a href="#" data-section="bittensor" onclick="return go('bittensor')">&#9935; Bittensor Stats<span class="new">new</span></a>
+    <a href="#" data-section="payouts" onclick="return go('payouts')">&#129534; Payout Report</a>
     <a href="#" data-section="webhook" onclick="return go('webhook')">&#128276; Webhook</a>
   </div>
   <div class="nav-footer">chain 964 &middot; netuid 25<br><span id="theme-name">Legacy</span> theme</div>
@@ -501,6 +503,26 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     </div>
     <div class="theme-meta" id="theme-meta"></div>
     <div class="theme-wrap" id="theme-mount"></div>
+  </div>
+
+  <div id="section-payouts" class="section">
+    <div class="header">
+      <div><h2>&#129534; Payout Report</h2>
+      <p>Points, share and alpha per epoch, as the coordinator reports them</p>
+      <div class="sub">A dash means the coordinator has not reported the value. It does not mean zero.</div></div>
+    </div>
+    <div class="cards">
+      <div class="card"><div class="label">Epochs with alpha</div><div class="value white" id="pr-alpha-epochs">&mdash;</div><div class="sub" id="pr-alpha-epochs-sub">&mdash;</div></div>
+      <div class="card"><div class="label">Reported alpha</div><div class="value green" id="pr-alpha-total">&mdash;</div></div>
+      <div class="card"><div class="label">All-time points</div><div class="value white" id="pr-points">&mdash;</div></div>
+    </div>
+    <div class="toolbar"><span class="info" id="pr-info">&mdash;</span>
+      <button class="btn" type="button" onclick="prDownload('csv')">&#11015; CSV</button>
+      <button class="btn" type="button" onclick="prDownload('json')">&#11015; JSON</button></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Epoch</th><th>Dates</th><th class="text-right">Points</th><th class="text-right">Share</th>
+      <th class="text-right">Served</th><th class="text-right">Alpha</th><th>Settlement</th><th>Status</th></tr></thead>
+      <tbody id="pr-table"></tbody></table></div>
   </div>
 
   <div id="section-webhook" class="section">
@@ -1719,13 +1741,14 @@ function go(name){
   const el=document.getElementById('section-'+name); if(el) el.classList.add('active');
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active', a.dataset.section===name));
   window.scrollTo(0,0);
-  const label={wallet:'Data Stats',payout:'Legacy Payouts',bittensor:'Bittensor Stats',webhook:'Webhook'}[name]||'';
+  const label={wallet:'Data Stats',payout:'Legacy Payouts',bittensor:'Bittensor Stats',payouts:'Payout Report',webhook:'Webhook'}[name]||'';
   const pn=document.getElementById('page-name'); if(pn) pn.textContent=label;
   /* the data table pages over the whole store, so it loads when the section is
      first opened rather than on every page load */
   if(name==='wallet' && !WALLETROWS && typeof loadAllHistory==='function') loadAllHistory();
   /* the webhook card has to show the stored state, not a blank field */
   if(name==='webhook' && typeof loadWebhook==='function') loadWebhook();
+  if(name==='payouts' && typeof renderPayoutReport==='function') renderPayoutReport();
   /* refresh and back should land where you were, not on the first section */
   try{ history.replaceState(null,'','#'+name); }catch(_){}
   try{ localStorage.setItem('section',name); }catch(_){}
@@ -3577,6 +3600,94 @@ function svFill(){
   if(S&&S.block) window.__srvdPrevAsOf=S.block.asOfMillis;
 }
 
+/* ---- payout report ---- */
+/* One row per epoch, newest first. D.epochs holds finalized epochs only, so the
+   closed epoch that is not finalized yet comes from D.served.pending (through
+   EP_PENDING) and is the only row marked finalizing. A null value means the
+   coordinator has not reported it, and it is never shown or exported as zero. */
+function prRows(D_){
+  const num=v=>(typeof v==='number'&&isFinite(v))?v:null;
+  const rows=((D_&&D_.epochs)||[]).map(e=>({
+    epoch:e.epoch, startMillis:e.startMillis||null, endMillis:e.endMillis||null,
+    points:num(e.points), sharePct:num(e.shareBps)==null?null:e.shareBps/100,
+    servedBytes:num(e.servedBytes), alpha:num(e.alpha),
+    settlement:e.settlement||null, status:'finalized'
+  }));
+  const p=EP_PENDING(D_);
+  if(p) rows.push({epoch:p.epoch, startMillis:p.startMillis||null, endMillis:p.endMillis||null,
+    points:null, sharePct:null, servedBytes:num(p.servedBytes), alpha:null,
+    settlement:null, status:'finalizing'});
+  return rows.sort((a,b)=>b.epoch-a.epoch);
+}
+function prSummary(D_,rows){
+  const withAlpha=rows.filter(r=>r.alpha!=null);
+  const pts=D_&&D_.points&&typeof D_.points.total==='number'?D_.points.total:null;
+  return {alphaEpochs:withAlpha.length, epochs:rows.filter(r=>r.status==='finalized').length,
+    alphaTotal:withAlpha.length?withAlpha.reduce((s,r)=>s+r.alpha,0):null, points:pts};
+}
+const PR_FIELDS=['epoch','start','end','points','share_pct','served_bytes','alpha','settlement','status'];
+function prIso(ms){ return ms?new Date(ms).toISOString():null; }
+function prRecord(r){
+  return {epoch:r.epoch, start:prIso(r.startMillis), end:prIso(r.endMillis), points:r.points,
+    share_pct:r.sharePct, served_bytes:r.servedBytes, alpha:r.alpha, settlement:r.settlement, status:r.status};
+}
+/* Standard CSV quoting. Text that a spreadsheet would read as a formula gets a
+   leading quote mark, because the settlement name comes from the coordinator. */
+function prCsvField(v){
+  if(v==null) return '';
+  let s=String(v);
+  if(typeof v==='string' && /^[=+\-@\t\r]/.test(s)) s="'"+s;
+  return /[",\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;
+}
+function prCsv(rows){
+  return [PR_FIELDS.join(',')].concat(rows.map(r=>{
+    const o=prRecord(r); return PR_FIELDS.map(k=>prCsvField(o[k])).join(',');
+  })).join('\r\n')+'\r\n';
+}
+function prJson(rows){ return JSON.stringify({epochs:rows.map(prRecord)},null,2)+'\n'; }
+function prDownload(kind){
+  const rows=prRows(D);
+  const body=kind==='json'?prJson(rows):prCsv(rows);
+  const type=kind==='json'?'application/json':'text/csv';
+  const url=URL.createObjectURL(new Blob([body],{type:type+';charset=utf-8'}));
+  const a=document.createElement('a');
+  a.href=url; a.download='payout-report.'+(kind==='json'?'json':'csv');
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),0);
+}
+function prNum(v,digits){
+  return v==null?'—':Number(v).toLocaleString(undefined,{minimumFractionDigits:digits,maximumFractionDigits:digits});
+}
+function prDates(r){
+  if(!r.startMillis||!r.endMillis) return '—';
+  const d=ms=>new Date(ms).toLocaleDateString(undefined,{month:'short',day:'numeric'});
+  return esc(d(r.startMillis)+' – '+d(r.endMillis));
+}
+function prRowHtml(r){
+  const dash='<span class="text-gray">—</span>';
+  return '<tr><td>'+esc(r.epoch)+'</td>'+
+    '<td class="text-gray">'+prDates(r)+'</td>'+
+    '<td class="text-right">'+(r.points==null?dash:prNum(r.points,2))+'</td>'+
+    '<td class="text-right">'+(r.sharePct==null?dash:prNum(r.sharePct,2)+'%')+'</td>'+
+    '<td class="text-right text-mono">'+(r.servedBytes==null?dash:svBytes(r.servedBytes))+'</td>'+
+    '<td class="text-right text-green">'+(r.alpha==null?dash:prNum(r.alpha,4)+' α')+'</td>'+
+    '<td class="text-gray">'+(r.settlement==null?dash:esc(r.settlement))+'</td>'+
+    '<td class="'+(r.status==='finalizing'?'text-yellow':'text-gray')+'">'+r.status+'</td></tr>';
+}
+function renderPayoutReport(){
+  const tb=document.getElementById('pr-table'); if(!tb) return;
+  const rows=prRows(D), s=prSummary(D,rows);
+  const set=(id,v)=>{ const el=document.getElementById(id); if(el) el.textContent=v; };
+  set('pr-alpha-epochs',String(s.alphaEpochs));
+  set('pr-alpha-epochs-sub','of '+s.epochs+' finalized');
+  set('pr-alpha-total',s.alphaTotal==null?'—':prNum(s.alphaTotal,4)+' α');
+  set('pr-points',prNum(s.points,2));
+  set('pr-info',rows.length?rows.length+' epochs, newest first':'No epochs reported yet.');
+  tb.innerHTML=rows.length?rows.map(prRowHtml).join(''):
+    '<tr><td colspan="8" class="text-gray">No epochs reported yet.</td></tr>';
+}
+/* ---- end payout report ---- */
+
 function renderMountedTheme(){
   const t=(window.URTHEMES||{})[currentTheme]; if(!t) return;
   const mount=document.getElementById('theme-mount'); if(!mount) return;
@@ -3632,6 +3743,7 @@ async function refreshDashData(){
     updateEpochSub();
     renderPrice();
     renderMountedTheme();
+    renderPayoutReport();
     dashRefreshFailed=false;
     showDashRefreshFailed(false);
   }catch(e){
@@ -3650,6 +3762,7 @@ updateEpochSub();
 /* refresh and back land where you were, not on the first section */
 setTimeout(epLiveStats, 1200);
 setTimeout(refreshDashData, 2000);
+renderPayoutReport();
 (function restoreSection(){
   const fromHash=(location.hash||'').replace('#','');
   let want=fromHash;

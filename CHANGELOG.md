@@ -4,6 +4,10 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ## Unreleased
 
+### Added
+
+- A Payout Report page lists each epoch with its points, share, served bytes, alpha and settlement, newest first. The closed epoch shows as finalizing until it settles. A dash means the server has not reported a value. The table downloads as CSV or JSON.
+
 ### Fixed
 
 - The finalized-epochs table now shows the alpha paid per epoch when the server reports it. The dashboard read the wrong field name before, so the amount was always empty.
