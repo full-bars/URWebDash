@@ -21,6 +21,7 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ### Fixed
 
+- Taostats now gets at most 5 requests a minute from each install. When the minute budget is spent, the gap goes to the next source with no wait or retry.
 - Every chart now names what it shows, its axes and its legend on the chart itself. Hovering or focusing a bar, interval, cell or wedge shows its exact value, and the bar charts move between bars with the arrow keys. A shaded period with no stored interval reads "No data for this period". Volume is labelled as reported pool volume, not liquidity. The Markets price axis labels are no longer cut off.
 - The finalized-epochs table now shows the alpha paid per epoch when the server reports it. The dashboard read the wrong field name before, so the amount was always empty.
 

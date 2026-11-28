@@ -10,15 +10,17 @@ package main
 //
 // Requests are made only to fill a stored gap (price_coverage.go). The limits
 // protect the provider's free tier and other users behind the same
-// IP: a daily request budget per source that holds across restarts, the
-// Retry-After of a 429, and a stored "unavailable" state after 401, 403 or a
-// Cloudflare 1010 block, which only an explicit refresh clears.
+// IP: a daily request budget per source that holds across restarts, a rolling
+// one-minute budget at the provider's published rate (Taostats 5, bittensor.ai
+// 10), the Retry-After of a 429, and a stored "unavailable" state after 401,
+// 403 or a Cloudflare 1010 block, which only an explicit refresh clears.
 
 import (
 	"database/sql"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -26,7 +28,15 @@ import (
 )
 
 /* the most requests one keyed source may get from this install in 24 hours */
-const sourceDailyBudget = 4
+var sourceDailyBudget = 4
+
+/*
+sourceMinuteBudget is the most requests one source may get from this install
+
+	in any rolling 60 seconds, from the provider's published limits. A spent
+	minute budget skips the source for the rest of the run, with no wait.
+*/
+var sourceMinuteBudget = map[string]int{sourceTaostats: 5, sourceBittensorAI: 10}
 
 /* used when a 429 has no usable Retry-After */
 const defaultRetryAfter = time.Hour
@@ -116,7 +126,7 @@ func sourceRequestsSince(db *sql.DB, source string, since time.Time) int {
 	if err := db.QueryRow(`SELECT count(*) FROM price_source_requests WHERE source = ? AND at > ?`,
 		source, since.Unix()).Scan(&n); err != nil {
 		/* an unreadable log counts as a spent budget, so a fault never means more requests */
-		return sourceDailyBudget
+		return math.MaxInt32
 	}
 	return n
 }
@@ -159,7 +169,8 @@ func getSourceState(db *sql.DB, source string) (sourceState, bool) {
 sourceGate tells whether one more request to a source is allowed now. A
 
 	stored block stops automatic runs, and only an explicit refresh may try
-	again. A Retry-After wait and the daily budget hold even for a refresh.
+	again. A Retry-After wait and the daily and minute budgets hold even
+	for a refresh.
 */
 func sourceGate(db *sql.DB, source string, refresh bool, now time.Time) (bool, string) {
 	if st, ok := getSourceState(db, source); ok {
@@ -172,6 +183,10 @@ func sourceGate(db *sql.DB, source string, refresh bool, now time.Time) (bool, s
 	}
 	if sourceRequestsSince(db, source, now.Add(-24*time.Hour)) >= sourceDailyBudget {
 		return false, fmt.Sprintf("daily limit of %d requests reached", sourceDailyBudget)
+	}
+	/* a request exactly 60 seconds old no longer counts */
+	if limit, ok := sourceMinuteBudget[source]; ok && sourceRequestsSince(db, source, now.Add(-time.Minute)) >= limit {
+		return false, fmt.Sprintf("per-minute limit of %d requests reached", limit)
 	}
 	return true, ""
 }
