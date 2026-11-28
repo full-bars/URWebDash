@@ -16,6 +16,7 @@ All notable changes. Format loosely follows Keep a Changelog.
 - Both keyed price sources are optional, and each install uses its own `BITTENSOR_AI_API_KEY` and `TAOSTATS_API_KEY`. Each source gets at most four requests a day, and a 429 `Retry-After` is honoured. A refused key or a Cloudflare 1010 block marks the source unavailable until `BITTENSOR_AI_REFRESH=1` or `TAOSTATS_REFRESH=1`.
 
 - The live SN25 quote now comes from the chain first (`bittensor-rpc`), over one short-lived WebSocket per refresh to the healthiest public endpoint, with GeckoTerminal as the fallback. The quote readout and Markets CSV name the endpoint used.
+- Stored price rows are now checked against each other. A stale row or a row more than 5% from the median is kept but not shown, and sources more than 5% apart with no majority mark the interval disputed in the readout and CSV.
 
 ### Changed
 

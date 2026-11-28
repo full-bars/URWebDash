@@ -284,10 +284,10 @@ const c = (t, close) => ({t, timeframe: '1h', open: close, high: close, low: clo
 /* CSV: fixed header, ISO times, one line per candle, final CRLF */
 const rows = [c(t0, 0.25), c(t0 + H, 0.3)];
 const csv = paCsv(rows).split('\r\n');
-assert(csv[0] === 'timeframe,time_utc,open_usd,high_usd,low_usd,close_usd,volume_usd,fetched_at_utc,source,interval_state,source_choice,also_stored,trades,carried', 'header: ' + csv[0]);
+assert(csv[0] === 'timeframe,time_utc,open_usd,high_usd,low_usd,close_usd,volume_usd,fetched_at_utc,source,interval_state,source_choice,also_stored,trades,carried,endpoint,validation_status,sources_agreed', 'header: ' + csv[0]);
 assert(csv.length === 4 && csv[3] === '', 'want 2 lines and a final CRLF: ' + JSON.stringify(csv));
 const iso = s => new Date(s * 1000).toISOString();
-assert(csv[1] === '1h,' + iso(t0) + ',0.25,0.25,0.25,0.25,12.5,' + iso(t0 + H) + ',,traded interval,,,,false', 'line 1: ' + csv[1]);
+assert(csv[1] === '1h,' + iso(t0) + ',0.25,0.25,0.25,0.25,12.5,' + iso(t0 + H) + ',,traded interval,,,,false,,,', 'line 1: ' + csv[1]);
 assert(paCsv([]).split('\r\n').length === 2 && paCsv(null) === paCsv([]), 'empty CSV is the header only');
 
 /* chart: one segment per run of candles, a gap starts a new one, a lone

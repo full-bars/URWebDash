@@ -608,8 +608,10 @@ func TestQuoteSourceReadoutAndCSV(t *testing.T) {
 		funcBody(t, indexHTML, "function mkQuoteSource(") + funcBody(t, indexHTML, "function mkCsv(") +
 		funcBody(t, indexHTML, "function quoteFetchedText(")
 	runNode(t, node, `
-const MK_FIELDS=['source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','volume_usd','price_source','interval_state','source_choice','also_stored','trades'];
+const MK_FIELDS=['source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','volume_usd','price_source','interval_state','source_choice','also_stored','trades','endpoint','validation_status','sources_agreed'];
 function srcState(){ return 'traded interval'; }
+function srcStatus(){ return []; }
+function srcAgreeCsv(){ return ''; }
 function fmtTime(s){ return s; }
 let D={price:{alphaUsd:0.94,taoUsd:233.5,source:'bittensor-rpc (openTensor archive)',sourceFamily:'bittensor-rpc',
   sourceEndpoint:'openTensor archive',block:9608701,alphaTao:0.004027397,taoUsdSource:'coingecko',fetchedAt:'2026-11-28T12:00:00Z'}};
@@ -622,7 +624,7 @@ const v={source:'archive',rows:[{timeframe:'1h',t:1764316800,open:1,high:1,low:1
 let rows=mkCsv(v).trim().split('\r\n');
 assert(rows.length===3,'rows '+rows.length);
 assert(rows[1].startsWith('price-archive,1h,')&&rows[1].includes(',bittensor.ai,'),rows[1]);
-assert(rows[2]==='live-quote,,2026-11-28T12:00:00Z,,,,0.94,,bittensor-rpc (openTensor archive),live quote at block #9608701,,,',rows[2]);
+assert(rows[2]==='live-quote,,2026-11-28T12:00:00Z,,,,0.94,,bittensor-rpc (openTensor archive),live quote at block #9608701,,,,openTensor archive,,',rows[2]);
 assert(quoteFetchedText(D.price.fetchedAt,D.price.source).endsWith('. Source: bittensor-rpc (openTensor archive)'),quoteFetchedText(D.price.fetchedAt,D.price.source));
 /* taostats endpoint is named as taostats-rpc */
 D.price={...D.price,source:'taostats-rpc',sourceEndpoint:'taostats-rpc'};

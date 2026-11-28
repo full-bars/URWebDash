@@ -81,6 +81,20 @@ type coverageRow struct {
 	LastSuccess int64  `json:"lastSuccess"`
 	LastError   string `json:"lastError,omitempty"`
 	LastErrorAt int64  `json:"lastErrorAt,omitempty"`
+	/* rows of this source the cross-source checks label stale or outlier */
+	StaleRows   int `json:"staleRows"`
+	OutlierRows int `json:"outlierRows"`
+	/* intervals where the sources disagree with no majority (all sources) */
+	DisputedSlots int `json:"disputedSlots"`
+}
+
+/* coverageWithChecks adds the validation counts to the coverage rows */
+func coverageWithChecks(rows []coverageRow, v validationSummary) []coverageRow {
+	for i := range rows {
+		s := v.BySource[rows[i].Source]
+		rows[i].StaleRows, rows[i].OutlierRows, rows[i].DisputedSlots = s.Stale, s.Outliers, len(v.Disputed)
+	}
+	return rows
 }
 
 /* refreshCoverage recounts the stored rows of one source and timeframe */

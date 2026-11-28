@@ -268,8 +268,8 @@ assert(els['mk-readout'].innerHTML.includes('4-hour stored interval (4h)'), 'kin
 mkFocus(1);
 assert(els['mk-readout'].innerHTML.includes('bittensor.ai (first in source order; also stored: geckoterminal)'), 'history readout');
 const csv = mkCsv(v).split('\r\n');
-assert(csv[0] === 'source,timeframe,time_utc,open_usd,high_usd,low_usd,close_usd,volume_usd,price_source,interval_state,source_choice,also_stored,trades', 'mk header: ' + csv[0]);
-assert(csv[2].endsWith(',bittensor.ai,traded interval,first in source order,geckoterminal,3') && csv[4].endsWith(',geckoterminal,traded interval,traded interval preferred over a carried one,bittensor.ai,'), 'mk rows: ' + csv[2] + ' / ' + csv[4]);
+assert(csv[0] === 'source,timeframe,time_utc,open_usd,high_usd,low_usd,close_usd,volume_usd,price_source,interval_state,source_choice,also_stored,trades,endpoint,validation_status,sources_agreed', 'mk header: ' + csv[0]);
+assert(csv[2].endsWith(',bittensor.ai,traded interval,first in source order,geckoterminal,3,,,') && csv[4].endsWith(',geckoterminal,traded interval,traded interval preferred over a carried one,bittensor.ai,,,,'), 'mk rows: ' + csv[2] + ' / ' + csv[4]);
 assert(csv.length === 6, 'carried rows stay out of the chart CSV: ' + csv.length);
 
 /* the price archive card */
@@ -279,8 +279,8 @@ assert(els['pa-info'].textContent.startsWith('4 4-hour intervals since') && els[
 assert(paSeries().gaps.length === 1, 'pa gap: ' + JSON.stringify(paSeries().gaps));
 assert(els['pa-readout'].innerHTML.includes('<span class="mk-rv">geckoterminal (traded interval preferred'), 'pa readout: ' + els['pa-readout'].innerHTML);
 const pcsv = paCsv(candles).split('\r\n');
-assert(pcsv[0].endsWith(',fetched_at_utc,source,interval_state,source_choice,also_stored,trades,carried'), 'pa header: ' + pcsv[0]);
-assert(pcsv[3].endsWith(',bittensor.ai,"carried (no trade, previous price)",only source,,0,true') && pcsv[5].endsWith(',geckoterminal,traded interval,traded interval preferred over a carried one,bittensor.ai,,false'), 'pa rows: ' + pcsv[3] + ' / ' + pcsv[5]);
+assert(pcsv[0].endsWith(',fetched_at_utc,source,interval_state,source_choice,also_stored,trades,carried,endpoint,validation_status,sources_agreed'), 'pa header: ' + pcsv[0]);
+assert(pcsv[3].endsWith(',bittensor.ai,"carried (no trade, previous price)",only source,,0,true,,,') && pcsv[5].endsWith(',geckoterminal,traded interval,traded interval preferred over a carried one,bittensor.ai,,false,,,'), 'pa rows: ' + pcsv[3] + ' / ' + pcsv[5]);
 assert(st.includes('in this order: bittensor.ai, taostats, geckoterminal') && st.endsWith('Source state: bittensor.ai ok · taostats unavailable (HTTP 403, Cloudflare 1010) · geckoterminal ok.'), 'state line: ' + st);
 assert(srcVol({source: 'taostats', volume: 5000}) === null && srcVol({source: 'bittensor.ai', volume: 5}) === 5, 'taostats has no interval volume');
 assert(srcStates(undefined) === '', 'no states, no text');

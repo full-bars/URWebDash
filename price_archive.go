@@ -42,6 +42,18 @@ type priceCandle struct {
 	   also hold the same interval */
 	Choice     string   `json:"choice,omitempty"`
 	AlsoStored []string `json:"alsoStored,omitempty"`
+	/* the RPC endpoint label when the source is an RPC endpoint */
+	Endpoint string `json:"endpoint,omitempty"`
+	/* cross-source checks (price_validation.go): a stale or outlier row is
+	   kept and listed but never served; a disputed interval has no majority */
+	Stale    bool `json:"stale,omitempty"`
+	Outlier  bool `json:"outlier,omitempty"`
+	Disputed bool `json:"disputed,omitempty"`
+	/* on served rows: valid rows that agree with the served close (itself
+	   included), out of the valid rows compared, and the excluded sources */
+	Agreed   int      `json:"agreed,omitempty"`
+	Compared int      `json:"compared,omitempty"`
+	Excluded []string `json:"excluded,omitempty"`
 }
 
 /* archive timeframes and their candle length in seconds */
@@ -255,24 +267,16 @@ sourcePriority is the order in which sources fill one interval:
 var sourcePriority = map[string]int{sourceBittensorAI: 0, sourceTaostats: 1, sourceGecko: 2}
 
 /*
-mergeSources picks one row per interval from rows sorted by time. A real
+mergeSources picks one row per interval from rows sorted by time, with the
 
-	closed row beats a carried one, so a gap in a higher source is filled from
-	the next source that traded in that interval. Otherwise the source order
-	decides. Values are never averaged or mixed: the chosen row is served as
-	stored, and the other sources are named in AlsoStored.
+	staleness check off. A real closed row beats a carried one, an outlier is
+	passed over, and otherwise the source order decides. Values are never
+	averaged or mixed: the chosen row is served as stored, and the other
+	sources are named in AlsoStored.
 */
 func mergeSources(rows []priceCandle) []priceCandle {
-	out := []priceCandle{}
-	for i := 0; i < len(rows); {
-		j := i
-		for j < len(rows) && rows[j].T == rows[i].T {
-			j++
-		}
-		out = append(out, pickSource(rows[i:j]))
-		i = j
-	}
-	return out
+	_, merged, _ := validateRows(rows, "", time.Time{})
+	return merged
 }
 
 func sourceRank(c priceCandle) int {
@@ -284,34 +288,6 @@ func sourceRank(c priceCandle) int {
 		r += 10
 	}
 	return r
-}
-
-func pickSource(group []priceCandle) priceCandle {
-	best := group[0]
-	for _, c := range group[1:] {
-		if sourceRank(c) < sourceRank(best) {
-			best = c
-		}
-	}
-	if len(group) == 1 {
-		best.Choice = choiceOnly
-		return best
-	}
-	skippedCarried := false
-	for _, c := range group {
-		if c.Source != best.Source {
-			best.AlsoStored = append(best.AlsoStored, c.Source)
-			if c.Carried && !best.Carried && sourcePriority[c.Source] < sourcePriority[best.Source] {
-				skippedCarried = true
-			}
-		}
-	}
-	if skippedCarried {
-		best.Choice = choiceTraded
-	} else {
-		best.Choice = choicePriority
-	}
-	return best
 }
 
 type priceArchivePayload struct {
@@ -328,10 +304,12 @@ type priceArchivePayload struct {
 	Coverage []coverageRow `json:"coverage"`
 	/* the expected interval starts (first and last) and the missing ones, with
 	   the sources already asked for them */
-	WindowFrom int64         `json:"windowFrom"`
-	WindowTo   int64         `json:"windowTo"`
-	Gaps       []gapRun      `json:"gaps"`
-	Candles    []priceCandle `json:"candles"`
+	WindowFrom int64    `json:"windowFrom"`
+	WindowTo   int64    `json:"windowTo"`
+	Gaps       []gapRun `json:"gaps"`
+	/* stale, outlier and disputed counts from the stored rows only */
+	Validation validationSummary `json:"validation"`
+	Candles    []priceCandle     `json:"candles"`
 }
 
 /*
@@ -382,11 +360,12 @@ func handlePriceArchiveFill(db *sql.DB, getenv func(string) string, filler *gapF
 		for _, c := range rows {
 			sources[c.Source]++
 		}
-		candles := rows
-		if view == "merged" {
-			candles = mergeSources(rows)
-		}
 		now := clock()
+		all, merged, check := validateRows(rows, tf, now)
+		candles := all
+		if view == "merged" {
+			candles = merged
+		}
 		from, to, _ := coverageWindow(tf, now)
 		gaps := []gapRun{}
 		if db != nil {
@@ -399,8 +378,8 @@ func handlePriceArchiveFill(db *sql.DB, getenv func(string) string, filler *gapF
 		}
 		_ = json.NewEncoder(w).Encode(priceArchivePayload{
 			Timeframe: tf, StepSeconds: step, View: view, Count: len(candles), Sources: sources,
-			SourceStates: priceSourceStates(db, getenv), Coverage: readCoverage(db, tf),
-			WindowFrom: from, WindowTo: to, Gaps: gaps, Candles: candles,
+			SourceStates: priceSourceStates(db, getenv), Coverage: coverageWithChecks(readCoverage(db, tf), check),
+			WindowFrom: from, WindowTo: to, Gaps: gaps, Validation: check, Candles: candles,
 		})
 	}
 }

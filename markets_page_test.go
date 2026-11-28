@@ -237,12 +237,12 @@ assert(text('mk-source').startsWith('Source: the in-memory price cache, interval
 assert(count(html('mk-vol'), /mk-bar/g) === 0 && html('mk-vl').includes('no volume'), 'no volume from the cache');
 assert(text('mk-hi') === '—' && text('mk-hilo-sub') === 'No stored hourly interval in the last 24h', 'session from the archive only');
 mkFocus(0);
-assert(html('mk-readout').includes('interval-end price only, from the price cache') && count(html('mk-readout'), />—</g) === 5, 'cache readout: ' + html('mk-readout'));
+assert(html('mk-readout').includes('interval-end price only, from the price cache') && count(html('mk-readout'), />—</g) === 7, 'cache readout: ' + html('mk-readout'));
 let csv = mkCsv(v).split('\r\n');
-assert(csv[0] === 'source,timeframe,time_utc,open_usd,high_usd,low_usd,close_usd,volume_usd,price_source,interval_state,source_choice,also_stored,trades' && csv.length === 27 && csv[26] === '', 'cache csv shape');
-const liveRow = 'live-quote,,' + mkIso(Math.floor(Date.parse(D.price.fetchedAt) / 1000)) + ',,,,' + D.price.alphaUsd + ',,geckoterminal pool 0-25,live quote,,,';
+assert(csv[0] === 'source,timeframe,time_utc,open_usd,high_usd,low_usd,close_usd,volume_usd,price_source,interval_state,source_choice,also_stored,trades,endpoint,validation_status,sources_agreed' && csv.length === 27 && csv[26] === '', 'cache csv shape');
+const liveRow = 'live-quote,,' + mkIso(Math.floor(Date.parse(D.price.fetchedAt) / 1000)) + ',,,,' + D.price.alphaUsd + ',,geckoterminal pool 0-25,live quote,,,,,,';
 assert(csv[25] === liveRow, 'live quote row names its source: ' + csv[25]);
-assert(csv[1] === 'price-cache,,' + mkIso(CACHE['24h'][0].t) + ',,,,' + CACHE['24h'][0].close + ',,geckoterminal,interval-end price from the cache,,,', 'cache csv line: ' + csv[1]);
+assert(csv[1] === 'price-cache,,' + mkIso(CACHE['24h'][0].t) + ',,,,' + CACHE['24h'][0].close + ',,geckoterminal,interval-end price from the cache,,,,,,', 'cache csv line: ' + csv[1]);
 
 /* the 1h range has no 5m candles in the fixture archive, so it falls back too */
 routes['/api/price-archive?timeframe=5m'] = arch('5m'); routes['/api/price-history?range=1h'] = CACHE['24h'].slice(-12);
@@ -268,9 +268,9 @@ archRoutes(); MK.err = '';
 await mkSelect('24h');
 csv = mkCsv(MK.view).split('\r\n');
 const h0 = day[0];
-assert(csv.length === 27 && csv[25] === liveRow && csv[1] === ['price-archive', '1h', mkIso(h0.t), h0.open, h0.high, h0.low, h0.close, h0.volume, 'geckoterminal', 'traded interval', 'only source', '', ''].join(','), 'archive csv: ' + csv[1]);
+assert(csv.length === 27 && csv[25] === liveRow && csv[1] === ['price-archive', '1h', mkIso(h0.t), h0.open, h0.high, h0.low, h0.close, h0.volume, 'geckoterminal', 'traded interval', 'only source', '', '', '', '', ''].join(','), 'archive csv: ' + csv[1]);
 const odd = {source: 'archive', rows: [{t: h0.t, timeframe: '=1h,"x"', open: 1, high: 2, low: 0.5, close: 1.5, volume: 0, source: '=src'}]};
-assert(mkCsv(odd).split('\r\n')[1] === 'price-archive,"\'=1h,""x""",' + mkIso(h0.t) + ',1,2,0.5,1.5,0,\'=src,traded interval,,,','escaping: ' + mkCsv(odd));
+assert(mkCsv(odd).split('\r\n')[1] === 'price-archive,"\'=1h,""x""",' + mkIso(h0.t) + ',1,2,0.5,1.5,0,\'=src,traded interval,,,,,,','escaping: ' + mkCsv(odd));
 assert(mkCsv(null) === MK_FIELDS.join(',') + '\r\n', 'empty csv is the header only');
 
 /* refresh: a new quote redraws the strip, unknown values are a dash, never zero */
