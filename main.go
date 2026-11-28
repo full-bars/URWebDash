@@ -477,6 +477,10 @@ func openDB() (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensurePriceArchiveSchema(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(2)
 	db.SetConnMaxLifetime(5 * time.Minute)
@@ -1167,7 +1171,8 @@ func serveHTTP(port string) {
 	mux.HandleFunc("/api/dash-data", handleDashData(db, token))
 	/* every range is fetched in the background and served from memory, so a page
 	   load never waits on the price API and never shows an empty chart */
-	go priceHistoryWarmer()
+	go priceHistoryWarmer(db)
+	mux.HandleFunc("/api/price-archive", handlePriceArchive(db))
 	mux.HandleFunc("/api/refresh-epochs", handleRefreshEpochs(db, token))
 	mux.HandleFunc("/", handleIndex(db, token))
 

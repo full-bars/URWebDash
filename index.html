@@ -51,6 +51,13 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .chart-container{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px 16px 10px;min-width:0}
 .chart-container canvas{max-height:230px}
 .chart-title{color:var(--head);font-size:12px;font-weight:600;margin-bottom:8px;text-transform:var(--labels);letter-spacing:.05em}
+.pa-card{margin-top:18px}
+.pa-card .toolbar .chart-title{margin:0 auto 0 0}
+.pa-card .sub{font-size:11px;color:var(--faint);margin-top:6px}
+.pa-chart{display:block;width:100%;height:clamp(120px,22vh,180px);margin-top:8px}
+.pa-chart .pa-line{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.pa-chart .pa-grid{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+.pa-axis{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin-top:4px}
 
 .toolbar{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
 .toolbar .info{color:var(--faint);font-size:14px;margin-right:auto}
@@ -523,6 +530,17 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <thead><tr><th>Epoch</th><th>Dates</th><th class="text-right">Points</th><th class="text-right">Share</th>
       <th class="text-right">Served</th><th class="text-right">Alpha</th><th>Settlement</th><th>Status</th></tr></thead>
       <tbody id="pr-table"></tbody></table></div>
+    <div class="chart-container pa-card">
+      <div class="toolbar"><span class="chart-title">Price archive</span>
+        <button class="btn btn-sm pa-tf primary" type="button" data-tf="1d" onclick="paSelect('1d')">Daily</button>
+        <button class="btn btn-sm pa-tf" type="button" data-tf="1h" onclick="paSelect('1h')">Hourly</button>
+        <button class="btn btn-sm pa-tf" type="button" data-tf="5m" onclick="paSelect('5m')">5 min</button>
+        <button class="btn btn-sm" type="button" onclick="paDownload()">&#11015; CSV</button></div>
+      <div class="sub" id="pa-info">&mdash;</div>
+      <svg class="pa-chart" id="pa-chart" viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="Alpha close price over time"></svg>
+      <div class="pa-axis"><span id="pa-first"></span><span id="pa-range"></span><span id="pa-last"></span></div>
+      <div class="sub">Close price per candle. History begins when this dashboard first stored a candle, and older candles cannot be added. A missing candle stays a gap in the line.</div>
+    </div>
   </div>
 
   <div id="section-webhook" class="section">
@@ -1749,6 +1767,7 @@ function go(name){
   /* the webhook card has to show the stored state, not a blank field */
   if(name==='webhook' && typeof loadWebhook==='function') loadWebhook();
   if(name==='payouts' && typeof renderPayoutReport==='function') renderPayoutReport();
+  if(name==='payouts' && typeof paLoad==='function') paLoad();
   /* refresh and back should land where you were, not on the first section */
   try{ history.replaceState(null,'','#'+name); }catch(_){}
   try{ localStorage.setItem('section',name); }catch(_){}
@@ -3687,6 +3706,77 @@ function renderPayoutReport(){
     '<tr><td colspan="8" class="text-gray">No epochs reported yet.</td></tr>';
 }
 /* ---- end payout report ---- */
+
+/* ---- price archive ---- */
+/* Stored candles from /api/price-archive, oldest first. A missing candle
+   breaks the line, so a gap stays visible. Nothing is smoothed or filled. */
+let PA_TF='1d', PA=null;
+const PA_FIELDS=['timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','volume_usd','fetched_at_utc'];
+function paIso(sec){ return sec?new Date(sec*1000).toISOString():''; }
+function paCsv(candles){
+  return [PA_FIELDS.join(',')].concat((candles||[]).map(c=>
+    [c.timeframe,paIso(c.t),c.open,c.high,c.low,c.close,c.volume,paIso(c.fetchedAt)].map(prCsvField).join(',')
+  )).join('\r\n')+'\r\n';
+}
+/* SVG path over a w x h box. A new segment starts after each gap, and a lone
+   candle between gaps is drawn as a dot. */
+function paPath(candles,step,w,h){
+  const cs=(candles||[]).filter(c=>typeof c.close==='number'&&isFinite(c.close));
+  if(!cs.length) return '';
+  const t0=cs[0].t, t1=cs[cs.length-1].t;
+  let lo=Math.min(...cs.map(c=>c.close)), hi=Math.max(...cs.map(c=>c.close));
+  if(hi===lo){ lo-=1e-9; hi+=1e-9; }
+  const pad=4, x=t=>t1===t0?w/2:(t-t0)/(t1-t0)*w, y=v=>pad+(hi-v)/(hi-lo)*(h-2*pad);
+  const r=v=>Math.round(v*100)/100, pt=c=>r(x(c.t))+' '+r(y(c.close));
+  const segs=[];
+  cs.forEach((c,i)=>{ if(i===0||c.t-cs[i-1].t>step) segs.push([]); segs[segs.length-1].push(c); });
+  return segs.map(g=>'M'+pt(g[0])+(g.length===1?' h0':g.slice(1).map(c=>' L'+pt(c)).join(''))).join(' ');
+}
+function paPrice(v){
+  if(v==null||!isFinite(v)) return '—';
+  return '$'+Number(v).toLocaleString(undefined,{minimumSignificantDigits:3,maximumSignificantDigits:4});
+}
+function paDate(sec){
+  const o=PA_TF==='1d'?{year:'numeric',month:'short',day:'numeric'}:{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'};
+  return new Date(sec*1000).toLocaleString(undefined,o);
+}
+function paRender(){
+  const set=(id,v)=>{ const el=document.getElementById(id); if(el) el.textContent=v; };
+  const svg=document.getElementById('pa-chart'); if(!svg) return;
+  const cs=(PA&&PA.candles)||[];
+  if(!cs.length){
+    svg.innerHTML='';
+    set('pa-info','No candles stored yet. The archive fills as the dashboard fetches prices.');
+    set('pa-first',''); set('pa-range',''); set('pa-last','');
+    return;
+  }
+  const closes=cs.map(c=>c.close);
+  svg.innerHTML='<line class="pa-grid" x1="0" y1="159" x2="600" y2="159"/>'+
+    '<path class="pa-line" d="'+paPath(cs,PA.stepSeconds,600,160)+'"/>';
+  set('pa-info',PA.count+' candles stored since '+paDate(cs[0].t));
+  set('pa-first',paDate(cs[0].t));
+  set('pa-range','low '+paPrice(Math.min(...closes))+' · high '+paPrice(Math.max(...closes)));
+  set('pa-last',paDate(cs[cs.length-1].t)+' · '+paPrice(closes[closes.length-1]));
+}
+function paLoad(){
+  return fetch('/api/price-archive?timeframe='+encodeURIComponent(PA_TF),{cache:'no-store'})
+    .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
+    .then(d=>{ if(d&&d.timeframe===PA_TF){ PA=d; paRender(); } })
+    .catch(()=>{ const el=document.getElementById('pa-info'); if(el) el.textContent='Could not load the price archive.'; });
+}
+function paSelect(tf){
+  PA_TF=tf; PA=null;
+  document.querySelectorAll('.pa-tf').forEach(b=>b.classList.toggle('primary',b.dataset.tf===tf));
+  paRender(); paLoad();
+}
+function paDownload(){
+  const url=URL.createObjectURL(new Blob([paCsv(PA&&PA.candles)],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');
+  a.href=url; a.download='price-archive-'+PA_TF+'.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),0);
+}
+/* ---- end price archive ---- */
 
 function renderMountedTheme(){
   const t=(window.URTHEMES||{})[currentTheme]; if(!t) return;

@@ -11,6 +11,7 @@ package main
 // request per page load.
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -73,8 +74,16 @@ func priceHistTTL(r string) time.Duration {
 	}
 }
 
-func fetchOHLCV(spec ohlcvSpec) ([]pricePoint, error) {
-	url := "https://api.geckoterminal.com/api/v2/networks/bittensor/pools/0-25/ohlcv/" +
+/* the pool's OHLCV endpoint; a variable so tests can point it at a fixture */
+var ohlcvBaseURL = "https://api.geckoterminal.com/api/v2/networks/bittensor/pools/0-25/ohlcv/"
+
+/*
+fetchOHLCV reads one range. Every closed candle is also kept in the price
+
+	archive when db is set, so the long-term history needs no extra request.
+*/
+func fetchOHLCV(db *sql.DB, spec ohlcvSpec) ([]pricePoint, error) {
+	url := ohlcvBaseURL +
 		spec.timeframe + "?aggregate=" + strconv.Itoa(spec.aggregate) +
 		"&limit=" + strconv.Itoa(spec.limit) + "&currency=usd&token=base"
 	client := &http.Client{Timeout: 15 * time.Second}
@@ -100,13 +109,23 @@ func fetchOHLCV(spec ohlcvSpec) ([]pricePoint, error) {
 	}
 	/* rows arrive newest first: [ts, open, high, low, close, volume] */
 	list := out.Data.Attributes.List
+	tf, step := candleTimeframe(spec)
+	candles := make([]priceCandle, 0, len(list))
 	pts := make([]pricePoint, 0, len(list))
 	for i := len(list) - 1; i >= 0; i-- {
 		row := list[i]
 		if len(row) < 5 {
 			continue
 		}
+		if len(row) >= 6 {
+			candles = append(candles, priceCandle{T: int64(row[0]), Timeframe: tf,
+				Open: row[1], High: row[2], Low: row[3], Close: row[4], Volume: row[5]})
+		}
 		pts = append(pts, pricePoint{T: int64(row[0]), Close: row[4]})
+	}
+	/* a failed write costs archive rows, not the chart, so it is logged only */
+	if _, err := storeCandles(db, tf, step, candles, time.Now()); err != nil {
+		fmt.Printf("[price] archive %s: %v\n", tf, err)
 	}
 	return pts, nil
 }
@@ -162,7 +181,7 @@ priceHistoryWarmer fills every range in the background, one call at a time and
 
 	spaced out, so the endpoint never has to touch the network on a request.
 */
-func priceHistoryWarmer() {
+func priceHistoryWarmer(db *sql.DB) {
 	order := []string{"24h", "7d", "30d", "1h"}
 	for {
 		for _, sel := range order {
@@ -173,7 +192,7 @@ func priceHistoryWarmer() {
 			if fresh || parked {
 				continue
 			}
-			if pts, err := fetchOHLCV(ohlcvRanges[sel]); err == nil && len(pts) > 0 {
+			if pts, err := fetchOHLCV(db, ohlcvRanges[sel]); err == nil && len(pts) > 0 {
 				priceHist.mu.Lock()
 				priceHist.data[sel] = pts
 				priceHist.at[sel] = time.Now()

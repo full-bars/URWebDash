@@ -7,6 +7,7 @@ All notable changes. Format loosely follows Keep a Changelog.
 ### Added
 
 - A Payout Report page lists each epoch with its points, share, served bytes, alpha and settlement, newest first. The closed epoch shows as finalizing until it settles. A dash means the server has not reported a value. The table downloads as CSV or JSON.
+- The dashboard now stores every closed alpha price candle it fetches, so the price history grows for as long as it runs. The Payout Report page shows a long-term close price chart from this archive, with a CSV download. The history starts when the dashboard first stored a candle.
 
 ### Fixed
 
