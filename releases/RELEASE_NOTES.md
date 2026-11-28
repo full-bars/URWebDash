@@ -1,3 +1,26 @@
+# v0.0.27
+
+This release keeps the Bittensor traffic figures current, shows the closed epoch before it settles, and reworks the week comparison.
+
+### Bittensor traffic
+
+- **Traffic card.** The Bittensor page now shows the live total served bytes. The old paid counter stopped moving when USDC payouts ended, so it no longer represents current traffic. The legacy archive stays under Legacy Payouts.
+- **Finalizing epoch.** The finalized-epochs table includes a row for the epoch that has closed but not settled yet. It shows the last served-byte figure the server reported, with the time it was counted through and a note that it is provisional. The finalized row replaces it automatically.
+
+### Week comparison
+
+- **Daily pace bars.** The comparison draws paired bars per local weekday. Switch between served bytes and the difference against the same hours last week. Days where this week served less use the pink accent.
+- **Server-week anchor.** The comparison starts at the server week, so no hour is lost at the week boundary in local timezones. Totals are labelled as matched figures, equal weeks read "even", and the boundary is named in browser-local time.
+
+### Interface fixes
+
+- The 12h clock choice now applies to all traffic graphs.
+- The Hero and Streaks dropdowns are gone. The hero uses the band layout and bright streaks.
+
+### Upgrade notes
+
+- No data migration is needed. Existing history is kept; new epoch and comparison figures appear on the next poll.
+
 # v0.0.26
 
 This release adds traffic pattern views, a traffic-scaled Bittensor hero, and an easier way to find and install dashboard updates.

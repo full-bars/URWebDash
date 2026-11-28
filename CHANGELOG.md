@@ -2,15 +2,25 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
-## Unreleased
+## v0.0.27 - 2026-11-28
+
+### Added
+
+- The finalized-epochs table shows the epoch that has closed but not settled yet as a finalizing row. It carries the latest served-byte figure, marked as provisional and counted through a stated time, and is replaced by the finalized row when settlement lands.
+- The week comparison can be drawn as daily bars. A control switches between served bytes per local day and the difference against the same hours last week; days where this week served less are shown in the pink accent.
+
+### Changed
+
+- Bittensor theme traffic cards show the live total served bytes instead of the legacy paid counter, which stopped moving when USDC payouts ended.
+
+### Fixed
+
+- The week comparison starts at the server week, so no hour is lost at the week boundary in local timezones. Totals are labelled as matched figures, equal weeks read "even", and the boundary is named in browser-local time.
+- The 12h clock choice now applies to all traffic graphs.
 
 ### Removed
 
 - Removed the Hero and Streaks dropdowns. The hero uses the band layout and bright streaks.
-
-### Fixed
-
-- The 12h clock choice now applies to all traffic graphs.
 
 ## v0.0.26 - 2026-11-17
 
