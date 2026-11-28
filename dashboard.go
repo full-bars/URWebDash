@@ -120,6 +120,13 @@ type dashPrice struct {
 	Pool      string   `json:"pool"`
 	Source    string   `json:"source"`
 	FetchedAt string   `json:"fetchedAt"`
+	/* bittensor-rpc or geckoterminal, and for RPC the endpoint, block and TAO price */
+	SourceFamily   string  `json:"sourceFamily,omitempty"`
+	SourceEndpoint string  `json:"sourceEndpoint,omitempty"`
+	Block          int64   `json:"block,omitempty"`
+	AlphaTAO       float64 `json:"alphaTao,omitempty"`
+	TaoUSDSource   string  `json:"taoUsdSource,omitempty"`
+	Fallback       string  `json:"fallback,omitempty"`
 }
 
 type dashData struct {
@@ -361,6 +368,8 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 			AlphaUSD: doc.AlphaUSD, TaoUSD: doc.TAOUSD, Change24h: doc.Change24h,
 			MarketCap: doc.MarketCap, FDV: doc.FDV, Pool: doc.Pool,
 			Source: doc.Source, FetchedAt: doc.FetchedAt,
+			SourceFamily: doc.SourceFamily, SourceEndpoint: doc.SourceEndpoint, Block: doc.Block,
+			AlphaTAO: doc.AlphaTAO, TaoUSDSource: doc.TAOUSDSource, Fallback: doc.Fallback,
 		}
 		for cur, rate := range doc.FX {
 			d.FX[cur] = rate

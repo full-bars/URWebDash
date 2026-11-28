@@ -420,7 +420,7 @@ func TestGapFillTaostatsBlockFallsToGecko(t *testing.T) {
 	for _, s := range p.SourceStates {
 		names = append(names, s.Source+" "+s.State)
 	}
-	if strings.Join(names, ",") != "bittensor.ai no key,taostats unavailable,geckoterminal ok" {
+	if strings.Join(names, ",") != "bittensor.ai no key,taostats unavailable,geckoterminal ok,bittensor-rpc ok" {
 		t.Errorf("states: %v", names)
 	}
 	/* the block holds on the next run: Taostats is not asked again */

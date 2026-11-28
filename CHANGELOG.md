@@ -15,6 +15,8 @@ All notable changes. Format loosely follows Keep a Changelog.
 - The price archive now stores bittensor.ai and Taostats intervals next to the GeckoTerminal ones, with the source on every row. Each interval comes from one source, in this order: bittensor.ai, Taostats, GeckoTerminal. An interval with no trade in a higher source is filled from the next source that traded. The Markets and Payout Report charts name the source of each interval and the state of each source in the readout and CSV. Markets has a 90-day range in 4-hour intervals. Intervals that no source holds stay gaps.
 - Both keyed price sources are optional, and each install uses its own `BITTENSOR_AI_API_KEY` and `TAOSTATS_API_KEY`. Each source gets at most four requests a day, and a 429 `Retry-After` is honoured. A refused key or a Cloudflare 1010 block marks the source unavailable until `BITTENSOR_AI_REFRESH=1` or `TAOSTATS_REFRESH=1`.
 
+- The live SN25 quote now comes from the chain first (`bittensor-rpc`), over one short-lived WebSocket per refresh to the healthiest public endpoint, with GeckoTerminal as the fallback. The quote readout and Markets CSV name the endpoint used.
+
 ### Changed
 
 - Price sources are asked only for a stored gap, and only for the missing window. With full coverage the dashboard makes no request. Taostats now reads SN25 pool history, and every chart tip names the source and state of the interval.

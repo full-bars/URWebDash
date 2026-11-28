@@ -611,7 +611,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <div class="mk-cell"><div class="mk-l">24h change</div><div class="mk-v" id="mk-chg">&mdash;</div><div class="mk-s">As the pool quote reports it</div></div>
       <div class="mk-cell"><div class="mk-l">24h high / low</div><div class="mk-v mk-v-sm"><span id="mk-hi">&mdash;</span> <span class="mk-sep">/</span> <span id="mk-lo">&mdash;</span></div><div class="mk-s" id="mk-hilo-sub">Last 24h of stored hourly intervals</div></div>
       <div class="mk-cell"><div class="mk-l">TAO / USD &middot; current quote</div><div class="mk-v" id="mk-tao">&mdash;</div><div class="mk-s">No TAO history is stored, so there is no TAO chart.</div></div>
-      <div class="mk-cell"><div class="mk-l">Quote source</div><div class="mk-v mk-v-xs" id="mk-src">&mdash;</div><div class="mk-s">Fetched <span id="mk-fetched">&mdash;</span></div></div>
+      <div class="mk-cell"><div class="mk-l">Quote source</div><div class="mk-v mk-v-xs" id="mk-src" tabindex="0">&mdash;</div><div class="mk-s">Fetched <span id="mk-fetched">&mdash;</span></div></div>
     </div>
     <div class="chart-container mk-card">
       <div class="mk-head">
@@ -2609,10 +2609,10 @@ function renderWalletTable(){
 }
 /* The time of the cached quote shown in the strip. The price-history chart has
    its own samples and is not covered by this time. */
-function quoteFetchedText(at){
+function quoteFetchedText(at,src){
   const d=new Date(at);
   if(!at || isNaN(d)) return 'Quote time unavailable.';
-  return 'Quote fetched '+fmtTime(at)+' (the cached quote above, the trend chart has its own samples)';
+  return 'Quote fetched '+fmtTime(at)+' (the cached quote above, the trend chart has its own samples)'+(src?'. Source: '+src:'');
 }
 function renderPrice(){
   const p=D.price; if(!p) return;
@@ -2622,7 +2622,7 @@ function renderPrice(){
   set('alpha-price',haveQuote?money(p.alphaUsd,4):'—');
   set('alpha-mcap',haveQuote?money(p.marketCapUsd,0):'—');
   set('tao-price',haveQuote?money(p.taoUsd,2):'—');
-  set('price-fetched',quoteFetchedText(p.fetchedAt));
+  set('price-fetched',quoteFetchedText(p.fetchedAt,p.source));
   const ch=document.getElementById('alpha-change');
   if(ch){
     if(window.__sparkPct!=null && priceRange){
@@ -4360,8 +4360,22 @@ function mkStrip(){
   mkSet('mk-hilo-sub',MK.arch['1h']===undefined?'Last 24h of stored hourly intervals':
     s.n?'Last 24h, '+s.n+' stored hourly interval'+(s.n===1?'':'s'):'No stored hourly interval in the last 24h');
   mkSet('mk-tao',mkUsd(have?mkPx(p.taoUsd):null));
-  mkSet('mk-src',[p.source,p.pool].filter(Boolean).join(' · ')||'—');
+  const srcEl=mkSet('mk-src',[p.source,p.pool].filter(Boolean).join(' · ')||'—');
+  if(srcEl){ const tip=have?mkQuoteSource(p):'No quote yet'; srcEl.title=tip; if(srcEl.setAttribute) srcEl.setAttribute('aria-label','Quote source. '+tip); }
   mkSet('mk-fetched',have&&typeof fmtTime==='function'?fmtTime(p.fetchedAt):'—');
+}
+/* the hover and focus readout of the live quote: the endpoint, block and TAO
+   price for a chain quote, and the reason when a preferred source was skipped */
+function mkQuoteSource(p){
+  if(!p||!p.source) return 'Source: not known';
+  const bits=['Source: '+p.source];
+  if(p.sourceFamily==='bittensor-rpc'){
+    if(p.block) bits.push('block #'+p.block);
+    if(typeof p.alphaTao==='number'&&p.alphaTao>0) bits.push(p.alphaTao.toPrecision(6)+' TAO per alpha, chain runtime price');
+    if(p.taoUsdSource) bits.push('TAO/USD from '+p.taoUsdSource);
+  }
+  if(p.fallback) bits.push('Fallback: '+p.fallback);
+  return bits.join(' · ');
 }
 function mkSourceText(v){
   const R=MK_RANGES[v.range];
@@ -4503,9 +4517,15 @@ function mkPointer(e){
 }
 function mkCsv(v){
   const src=v&&v.source==='archive'?'price-archive':'price-cache';
-  return [MK_FIELDS.join(',')].concat(((v&&v.rows)||[]).map(c=>
+  const rows=[MK_FIELDS.join(',')].concat(((v&&v.rows)||[]).map(c=>
     [src,c.timeframe,mkIso(c.t),c.open,c.high,c.low,c.close,c.volume,c.source||'',srcState(c),c.choice||'',(c.alsoStored||[]).join(' '),c.trades==null?'':c.trades].map(prCsvField).join(',')
-  )).join('\r\n')+'\r\n';
+  ));
+  /* the live quote as its own last row, so the file names the endpoint that served it */
+  const p=(typeof D!=='undefined'&&D&&D.price)||{}, at=Date.parse(p.fetchedAt);
+  if(rows.length>1&&p.fetchedAt&&!isNaN(at)&&p.alphaUsd>0)
+    rows.push(['live-quote','',mkIso(Math.floor(at/1000)),'','','',p.alphaUsd,'',p.source||'',
+      p.block?'live quote at block #'+p.block:'live quote','','',''].map(prCsvField).join(','));
+  return rows.join('\r\n')+'\r\n';
 }
 function mkDownload(){
   const v=MK.view; if(!v||!v.rows.length) return;

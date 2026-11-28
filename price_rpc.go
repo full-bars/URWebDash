@@ -1,0 +1,439 @@
+package main
+
+// bittensor-rpc: the SN25 alpha price read from the chain itself.
+//
+// The price is the runtime API SwapRuntimeApi_current_alpha_price(netuid),
+// called with state_call at a pinned block. It returns a SCALE u64 that is
+// the runtime's own current_price (TAO per alpha) times 1e9, so the balancer
+// weights the swap pallet applies are included and nothing is re-derived from
+// raw storage. Verified on 2026-11-28 against subtensor 24e1fc7b12ea
+// (runtime/src/lib.rs, SwapRuntimeApi impl): all six endpoints below returned
+// the same value at head, and the TAO ratio matched GeckoTerminal's pool quote
+// within 0.04%. At blocks 3, 10 and 30 days back, the two keyless archives
+// agreed with each other and with GeckoTerminal's TAO-denominated hourly
+// candles within 0.25%.
+//
+// History stays OFF (rpcHistoryEnabled). The chain only knows alpha in TAO, and
+// the price archive stores USD closes. No chain storage holds TAO/USD for a
+// past instant, so a USD history row would need a second, unverified source.
+// The archive-capable endpoints are therefore used for the live quote only.
+// The TAO price is verified, the USD conversion of a past price is not.
+//
+// Endpoint notes, measured on 2026-11-28:
+//   - BlockMachine answers keyless requests for the newest 100 blocks only
+//     (error -32002 on chain_getBlockHash of an older block). A historical
+//     call with a missing hash falls back to head state and looks like a
+//     success, so BlockMachine is live-only here, and every historical read
+//     must pin a validated block hash.
+//   - Finney, Lite and Taostats openrpc discard old state ("State already
+//     discarded"): live only.
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	sourceBittensorRPC = "bittensor-rpc"
+	/* the Taostats endpoint is named on its own, as the owner asked */
+	taostatsRPCLabel = "taostats-rpc"
+)
+
+/* rpcHistoryEnabled stays false until a verified USD conversion of a past TAO price exists */
+const rpcHistoryEnabled = false
+
+type rpcEndpoint struct {
+	Label string
+	URL   string
+	/* Archive: historical state_call works keyless, measured, not assumed */
+	Archive bool
+}
+
+/*
+rpcEndpoints is the preference order. It is a var so tests can point it at a
+
+	local server: TestMain clears it, so no test can reach a live endpoint.
+*/
+var rpcEndpoints = []rpcEndpoint{
+	{"openTensor archive", "wss://archive.chain.opentensor.ai:443", true},
+	{"OnFinality", "wss://bittensor-finney.api.onfinality.io/public-ws", true},
+	{"BlockMachine", "wss://rpc.blockmachine.io", false},
+	{"openTensor finney", "wss://entrypoint-finney.opentensor.ai:443", false},
+	{"openTensor lite", "wss://lite.chain.opentensor.ai:443", false},
+	{taostatsRPCLabel, "wss://openrpc.taostats.io:443", false},
+}
+
+var (
+	/* a measurement older than this is stale and is taken again on next use */
+	rpcProbeTTL = 30 * time.Minute
+	/* an endpoint that failed is skipped this long */
+	rpcCooldown = 5 * time.Minute
+	/* connect plus upgrade, and then each call */
+	rpcTimeout = 6 * time.Second
+	/* the most endpoints one refresh tries before it falls through */
+	rpcMaxAttempts = 3
+)
+
+/* latency within this margin of the best counts as comparable: preference order decides */
+const (
+	rpcComparableRatio = 1.25
+	rpcComparableAbs   = 40 * time.Millisecond
+)
+
+type rpcTask int
+
+const (
+	rpcTaskLive rpcTask = iota
+	rpcTaskHistory
+)
+
+type rpcHealth struct {
+	RTT      time.Duration
+	ProbedAt time.Time
+	Down     time.Time /* skipped until this time */
+	LastErr  string
+}
+
+/*
+rpcSelector keeps the cached health of each endpoint for this process. It
+
+	never opens a connection itself: a measurement is the system_health call
+	made on the connection a refresh opens anyway.
+*/
+type rpcSelector struct {
+	mu     sync.Mutex
+	health map[string]*rpcHealth
+	sticky string
+	/* the endpoint and outcome of the last attempt, for the page */
+	lastUsed string
+	lastErr  string
+}
+
+var rpcSel = &rpcSelector{}
+
+func (s *rpcSelector) get(url string) *rpcHealth {
+	if s.health == nil {
+		s.health = map[string]*rpcHealth{}
+	}
+	h := s.health[url]
+	if h == nil {
+		h = &rpcHealth{}
+		s.health[url] = h
+	}
+	return h
+}
+
+/*
+candidates lists the endpoints to try, in order, for one task.
+
+	Capability comes first: history asks archive endpoints only. Endpoints in
+	cooldown are left out. Then:
+	  1. While any candidate has no fresh measurement, the first such one in
+	     preference order leads, so it is measured on a refresh that needs a
+	     connection anyway. That is at most one measurement per endpoint per
+	     rpcProbeTTL, and never a separate probe.
+	  2. Once all are measured, the sticky choice leads while it is fresh.
+	  3. Otherwise the lowest round-trip leads. Comparable latencies keep the
+	     preference order.
+	The rest follow by measured latency, as fallbacks.
+*/
+func (s *rpcSelector) candidates(task rpcTask, eps []rpcEndpoint, now time.Time) []rpcEndpoint {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	type cand struct {
+		ep    rpcEndpoint
+		pref  int
+		fresh bool
+		rtt   time.Duration
+	}
+	var cs []cand
+	for i, ep := range eps {
+		if task == rpcTaskHistory && !ep.Archive {
+			continue
+		}
+		h := s.get(ep.URL)
+		if now.Before(h.Down) {
+			continue
+		}
+		fresh := !h.ProbedAt.IsZero() && now.Sub(h.ProbedAt) < rpcProbeTTL
+		cs = append(cs, cand{ep, i, fresh, h.RTT})
+	}
+	if len(cs) == 0 {
+		return nil
+	}
+	/* fresh ones by comparable latency, then preference; unmeasured ones after, in preference order */
+	best := time.Duration(math.MaxInt64)
+	for _, c := range cs {
+		if c.fresh && c.rtt < best {
+			best = c.rtt
+		}
+	}
+	comparable := func(d time.Duration) bool {
+		return float64(d) <= float64(best)*rpcComparableRatio || d-best <= rpcComparableAbs
+	}
+	sort.SliceStable(cs, func(i, j int) bool {
+		a, b := cs[i], cs[j]
+		if a.fresh != b.fresh {
+			return a.fresh
+		}
+		if !a.fresh {
+			return a.pref < b.pref
+		}
+		ca, cb := comparable(a.rtt), comparable(b.rtt)
+		if ca != cb {
+			return ca
+		}
+		if ca {
+			return a.pref < b.pref
+		}
+		return a.rtt < b.rtt
+	})
+	out := make([]rpcEndpoint, 0, len(cs))
+	lead := -1
+	for i, c := range cs {
+		if !c.fresh {
+			lead = i /* rule 1: measure the first unmeasured one */
+			break
+		}
+	}
+	if lead < 0 {
+		for i, c := range cs {
+			if c.ep.URL == s.sticky {
+				lead = i /* rule 2 */
+				break
+			}
+		}
+	}
+	if lead < 0 {
+		lead = 0 /* rule 3: the sort put the best first */
+	}
+	out = append(out, cs[lead].ep)
+	for i, c := range cs {
+		if i != lead {
+			out = append(out, c.ep)
+		}
+	}
+	return out
+}
+
+/* needsProbe tells whether this endpoint's measurement is missing or stale */
+func (s *rpcSelector) needsProbe(url string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.get(url)
+	return h.ProbedAt.IsZero() || now.Sub(h.ProbedAt) >= rpcProbeTTL
+}
+
+func (s *rpcSelector) noteProbe(url string, rtt time.Duration, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.get(url)
+	h.RTT, h.ProbedAt = rtt, now
+}
+
+func (s *rpcSelector) noteSuccess(ep rpcEndpoint, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.get(ep.URL)
+	h.LastErr = ""
+	s.sticky, s.lastUsed, s.lastErr = ep.URL, ep.Label, ""
+}
+
+/* noteFailure puts the endpoint in cooldown and drops it as the sticky choice */
+func (s *rpcSelector) noteFailure(ep rpcEndpoint, err error, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.get(ep.URL)
+	h.Down, h.LastErr = now.Add(rpcCooldown), err.Error()
+	if s.sticky == ep.URL {
+		s.sticky = ""
+	}
+	s.lastUsed, s.lastErr = ep.Label, err.Error()
+}
+
+/* rpcSourceLabel is the name hover, focus and CSV show for one endpoint */
+func rpcSourceLabel(endpointLabel string) string {
+	if endpointLabel == taostatsRPCLabel {
+		return taostatsRPCLabel
+	}
+	return sourceBittensorRPC + " (" + endpointLabel + ")"
+}
+
+/* rpcQuote is one price read from one endpoint at one block */
+type rpcQuote struct {
+	AlphaTAO float64
+	Block    int64
+	Hash     string
+	Endpoint rpcEndpoint
+	RTT      time.Duration /* 0 when this refresh did not measure */
+}
+
+var blockHashRe = regexp.MustCompile(`^0x[0-9a-fA-F]{64}$`)
+
+/* the runtime returns exactly 1 TAO for a subnet that is not dynamic, which SN25 is */
+const rpcStablePrice = 1_000_000_000
+
+/*
+decodeAlphaPrice reads the state_call result: a SCALE u64, little endian,
+
+	that is TAO per alpha times 1e9. Anything else is refused, never guessed.
+*/
+func decodeAlphaPrice(result string) (float64, error) {
+	raw, err := hex.DecodeString(trim0x(result))
+	if err != nil {
+		return 0, fmt.Errorf("price result is not hex")
+	}
+	if len(raw) != 8 {
+		return 0, fmt.Errorf("price result must be 8 bytes, got %d", len(raw))
+	}
+	var v uint64
+	for i := 7; i >= 0; i-- {
+		v = v<<8 | uint64(raw[i])
+	}
+	if v == 0 {
+		return 0, errors.New("price is zero (no alpha reserve)")
+	}
+	if v == rpcStablePrice {
+		return 0, errors.New("price is exactly 1 TAO, the stable-mechanism value, not a pool price")
+	}
+	return float64(v) / 1e9, nil
+}
+
+/* scaleU16 is the SCALE encoding of a u16, the NetUid argument */
+func scaleU16(v uint16) string { return fmt.Sprintf("0x%02x%02x", byte(v), byte(v>>8)) }
+
+type rpcSystemHealth struct {
+	IsSyncing       bool `json:"isSyncing"`
+	Peers           int  `json:"peers"`
+	ShouldHavePeers bool `json:"shouldHavePeers"`
+}
+
+/*
+quoteFromConn reads the price on one open connection: a health check when the
+
+	measurement is due, then the best block hash, its header, and the runtime
+	price at that same hash, so the price and the block number match.
+*/
+func quoteFromConn(c *wsConn, probe bool) (rpcQuote, error) {
+	var q rpcQuote
+	if probe {
+		start := time.Now()
+		var h rpcSystemHealth
+		if err := c.call("system_health", nil, &h); err != nil {
+			return q, fmt.Errorf("system_health: %w", err)
+		}
+		q.RTT = time.Since(start)
+		if q.RTT <= 0 {
+			q.RTT = time.Nanosecond
+		}
+		if h.IsSyncing || (h.ShouldHavePeers && h.Peers == 0) {
+			return q, fmt.Errorf("node not healthy (syncing %v, peers %d)", h.IsSyncing, h.Peers)
+		}
+	}
+	var hash string
+	if err := c.call("chain_getBlockHash", nil, &hash); err != nil {
+		return q, fmt.Errorf("chain_getBlockHash: %w", err)
+	}
+	if !blockHashRe.MatchString(hash) {
+		return q, fmt.Errorf("chain_getBlockHash: not a block hash")
+	}
+	var hdr struct {
+		Number string `json:"number"`
+	}
+	if err := c.call("chain_getHeader", []any{hash}, &hdr); err != nil {
+		return q, fmt.Errorf("chain_getHeader: %w", err)
+	}
+	var n int64
+	if _, err := fmt.Sscanf(hdr.Number, "0x%x", &n); err != nil || n <= 0 {
+		return q, fmt.Errorf("chain_getHeader: bad block number %q", hdr.Number)
+	}
+	var res string
+	if err := c.call("state_call", []any{"SwapRuntimeApi_current_alpha_price", scaleU16(snNetuid), hash}, &res); err != nil {
+		return q, fmt.Errorf("state_call: %w", err)
+	}
+	p, err := decodeAlphaPrice(res)
+	if err != nil {
+		return q, err
+	}
+	q.AlphaTAO, q.Block, q.Hash = p, n, hash
+	return q, nil
+}
+
+/*
+fetchRPCQuote opens one connection per attempt, at most rpcMaxAttempts
+
+	attempts, and closes each one before it returns. A failed endpoint goes
+	into cooldown and the next candidate is tried. When every attempt fails,
+	the error lists them and the caller falls through to the next source.
+*/
+func fetchRPCQuote(ctx context.Context, sel *rpcSelector, eps []rpcEndpoint, now func() time.Time) (rpcQuote, error) {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("PRICE_RPC")), "off") {
+		return rpcQuote{}, errors.New("bittensor-rpc: off (PRICE_RPC=off)")
+	}
+	cands := sel.candidates(rpcTaskLive, eps, now())
+	if len(cands) == 0 {
+		if len(eps) == 0 {
+			return rpcQuote{}, errors.New("bittensor-rpc: no endpoint configured")
+		}
+		return rpcQuote{}, errors.New("bittensor-rpc: every endpoint is in cooldown")
+	}
+	var errs []string
+	for i, ep := range cands {
+		if i >= rpcMaxAttempts {
+			break
+		}
+		q, err := quoteOnce(ctx, sel, ep, now)
+		if err == nil {
+			return q, nil
+		}
+		sel.noteFailure(ep, err, now())
+		errs = append(errs, ep.Label+": "+err.Error())
+	}
+	return rpcQuote{}, fmt.Errorf("bittensor-rpc: %s", strings.Join(errs, "; "))
+}
+
+func quoteOnce(ctx context.Context, sel *rpcSelector, ep rpcEndpoint, now func() time.Time) (rpcQuote, error) {
+	c, err := wsDial(ctx, ep.URL, rpcTimeout)
+	if err != nil {
+		return rpcQuote{}, err
+	}
+	defer c.close()
+	probe := sel.needsProbe(ep.URL, now())
+	q, err := quoteFromConn(c, probe)
+	if q.RTT > 0 {
+		sel.noteProbe(ep.URL, q.RTT, now())
+	}
+	if err != nil {
+		return rpcQuote{}, err
+	}
+	q.Endpoint = ep
+	sel.noteSuccess(ep, now())
+	return q, nil
+}
+
+/* rpcSourceState is the live source line the archive page lists after the history sources */
+func rpcSourceState(now time.Time) sourceState {
+	st := sourceState{Source: sourceBittensorRPC, State: stateOK, Detail: "live quote only, no key needed, not used for history"}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("PRICE_RPC")), "off") {
+		st.State, st.Detail = stateUnavailable, "off (PRICE_RPC=off)"
+		return st
+	}
+	rpcSel.mu.Lock()
+	defer rpcSel.mu.Unlock()
+	if rpcSel.lastErr != "" {
+		st.State, st.Detail = stateError, "last try "+rpcSel.lastUsed+": "+rpcSel.lastErr
+	} else if rpcSel.lastUsed != "" {
+		st.Detail = "live quote via " + rpcSourceLabel(rpcSel.lastUsed) + ", not used for history"
+	}
+	st.UpdatedAt = now.Unix()
+	return st
+}

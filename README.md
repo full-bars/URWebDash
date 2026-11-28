@@ -17,6 +17,7 @@ Self-hosted wallet and payout stats dashboard for [URnetwork](https://ur.io) pro
 - Markets page: SN25 alpha quote strip, a chart of the price at each interval end from the price archive with 1h to all-time ranges, aligned pool volume, keyboard interval readout and CSV export of the selected range
 - Trade mix: buy and sell transaction counts per rolling pool window, stored about once a minute in SQLite (`GET /api/trade-flow`), with a chart of the stored snapshots on the Markets page
 - Price sources: the price archive keeps bittensor.ai, Taostats and GeckoTerminal intervals side by side and labels each row with its source. The two keyed sources are optional and use this install's own keys (see [Price sources and API keys](#price-sources-and-api-keys)). Markets adds a 90-day range in 4-hour intervals
+- Live quote from the chain (`bittensor-rpc`): each price refresh opens one short-lived WebSocket to a public Bittensor RPC endpoint and reads the runtime's own SN25 alpha price in TAO, converted to USD with the CoinGecko TAO rate. Endpoints are chosen by health and cached `system_health` latency, and a failing one rests for 5 minutes. When no endpoint answers, the GeckoTerminal quote is used. The quote readout and the Markets CSV name the endpoint, for example `Source: bittensor-rpc (openTensor archive)` or `Source: taostats-rpc`. `PRICE_RPC=off` turns it off
 - Optional Discord notifications on new/completed payments and traffic spikes — configured from the dashboard's 🔔 Webhook section or the `DISCORD_WEBHOOK_URL` env var
 - Configurable webhook notification layouts (10 formats, defaulting to an iOS-safe Discord rich embed) persisted via `GET/POST /api/webhook-style` or the `WEBHOOK_STYLE` env var
 - Live block progression: the active theme card (blocks done, remaining blocks, epoch percentage) advances on every 12-second chain block without a page refresh
@@ -170,7 +171,7 @@ The Markets and Payout Report charts use stored price history. Two keyed sources
 - [bittensor.ai](https://bittensor.ai/api-plans), set with `BITTENSOR_AI_API_KEY`
 - [Taostats](https://taostats.io/pro/api-keys), set with `TAOSTATS_API_KEY`
 
-Neither source is required. Without keys the dashboard uses the GeckoTerminal quote, which has no key.
+Neither source is required. Without keys the price history comes from GeckoTerminal, which has no key.
 
 Each install uses its own keys. Do not copy a key to another install or share one with other people. All installs that use a key spend the same limits, so a shared key soon stops working for everyone. The dashboard never ships or stores a key. It reads the keys only from its own environment.
 

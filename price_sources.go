@@ -247,7 +247,8 @@ func priceSourceStates(db *sql.DB, getenv func(string) string) []sourceState {
 		gecko, ok = getSourceState(db, sourceGecko)
 	}
 	if !ok {
-		gecko = sourceState{Source: sourceGecko, State: stateOK, Detail: "live quote, no key needed"}
+		gecko = sourceState{Source: sourceGecko, State: stateOK, Detail: "history, and the live quote when no RPC endpoint answers, no key needed"}
 	}
-	return append(out, gecko)
+	/* the chain source is live only, so it is listed after the history sources */
+	return append(out, gecko, rpcSourceState(time.Now()))
 }
