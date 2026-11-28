@@ -119,6 +119,23 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .mk-tip b{display:block;font-weight:600;color:var(--head)}
 .mk-tip span{display:block;color:var(--muted)}
 .mk-notes{margin:8px 0 0 18px;color:var(--muted);font-size:12px;line-height:1.55}
+.tf-legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted);margin:0 0 6px}
+.tf-sw-buy{background:#4ade80}.tf-sw-sell{background:#ED8FFF}
+.tf-rows{display:grid;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:calc(var(--radius) * .7);overflow:hidden}
+.tf-row{display:grid;grid-template-columns:minmax(96px,8em) minmax(80px,1fr) minmax(150px,auto);align-items:center;gap:6px 14px;padding:9px 12px;background:var(--panel2);cursor:default;min-width:0}
+.tf-row:hover,.tf-row.on{background:color-mix(in srgb,var(--panel2) 82%,var(--head))}
+.tf-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.tf-wl{font-size:12px;color:var(--head);white-space:nowrap}
+.tf-bar{display:flex;height:12px;border-radius:3px;overflow:hidden;background:color-mix(in srgb,var(--faint) 30%,transparent);min-width:0}
+.tf-bar span{display:block;height:100%}.tf-bar .tf-b{background:#4ade80}.tf-bar .tf-s{background:#ED8FFF}
+.tf-nums{font:12px var(--mono);font-variant-numeric:tabular-nums;color:var(--text);text-align:right;min-width:0}
+.tf-nums .tf-nb{color:#4ade80}.tf-nums .tf-ns{color:#ED8FFF}
+.tf-meta{grid-column:2 / -1;font:11px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);overflow-wrap:anywhere}
+.tf-hhead{margin-top:18px}
+.tf-pane{height:clamp(160px,26vw,240px)}
+.mk-svg .tf-hb{fill:#4ade80;fill-opacity:.8}.mk-svg .tf-hs{fill:#ED8FFF;fill-opacity:.8}
+.tf-plot:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (max-width:600px){.tf-row{grid-template-columns:1fr auto}.tf-bar{grid-column:1 / -1;grid-row:2}.tf-meta{grid-column:1 / -1}}
 @media (max-width:600px){.mk-plot{--mk-yw:54px}.mk-xl span:nth-child(2),.mk-xl span:nth-child(4){display:none}.mk-v:not(.mk-v-sm):not(.mk-v-xs){font-size:18px}.mk-cell-main .mk-v{font-size:20px}}
 
 .toolbar{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
@@ -634,6 +651,52 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
         <li>The line is the price at the end of each stored interval. Shaded bands mark periods with no stored interval, and the line does not cross them.</li>
         <li>Volume is the trade volume the pool reports for each interval, in USD. It is not liquidity, and it is not a size you could trade at these prices.</li>
         <li>History begins when this dashboard first stored an interval. The CSV holds the range shown above.</li>
+      </ul>
+    </div>
+    <div class="chart-container mk-card tf-card" id="tf-card">
+      <div class="mk-head"><div class="mk-title"><span class="chart-title">Trade mix &middot; buys and sells</span></div></div>
+      <div class="tf-legend" id="tf-legend"><span><i class="mk-sw tf-sw-buy"></i>Buys</span><span><i class="mk-sw tf-sw-sell"></i>Sells</span><span>Counts are transactions, in each rolling window</span></div>
+      <div class="sub mk-source" id="tf-source">&mdash;</div>
+      <div class="tf-rows" id="tf-rows" role="list" aria-label="Buys and sells per rolling window. Focus a row to read its exact values." onpointerleave="tfRowsLeave()"></div>
+      <div class="mk-readout" id="tf-readout" aria-live="polite">&mdash;</div>
+      <ul class="mk-notes">
+        <li>Each row is a rolling window that ends when the snapshot was taken. The windows overlap: the last 24 hours include the last hour. Do not add the rows together.</li>
+        <li>The counts are transactions. They do not show dollars, and one large sell can move more value than many small buys.</li>
+        <li>USD volume is the trade volume the pool reports for the window. It is not liquidity.</li>
+      </ul>
+      <div class="mk-head tf-hhead">
+        <div class="mk-title"><span class="chart-title" id="tf-htitle">Stored history</span></div>
+        <div class="mk-ranges" role="group" aria-label="Rolling window shown over time">
+          <button type="button" data-w="m5" aria-pressed="false" onclick="tfWindow('m5')">5M</button>
+          <button type="button" data-w="m15" aria-pressed="false" onclick="tfWindow('m15')">15M</button>
+          <button type="button" data-w="m30" aria-pressed="false" onclick="tfWindow('m30')">30M</button>
+          <button type="button" data-w="h1" aria-pressed="true" onclick="tfWindow('h1')">1H</button>
+          <button type="button" data-w="h6" aria-pressed="false" onclick="tfWindow('h6')">6H</button>
+          <button type="button" data-w="h24" aria-pressed="false" onclick="tfWindow('h24')">24H</button>
+        </div>
+        <div class="mk-ranges" role="group" aria-label="Time span">
+          <button type="button" data-h="1" aria-pressed="false" onclick="tfSpan(1)">Last hour</button>
+          <button type="button" data-h="24" aria-pressed="true" onclick="tfSpan(24)">Last day</button>
+          <button type="button" data-h="168" aria-pressed="false" onclick="tfSpan(168)">Last week</button>
+        </div>
+      </div>
+      <div class="sub mk-source" id="tf-hsource">&mdash;</div>
+      <div class="mk-plot tf-plot" id="tf-plot" tabindex="0" role="group" aria-roledescription="chart" aria-label="Stored snapshots of buy and sell counts for one rolling window, sells stacked on buys. Use the left and right arrow keys, Home and End to move between snapshots and periods with no snapshot." aria-describedby="tf-hreadout" onkeydown="tfKey(event)" onfocus="tfFocusIn()" onblur="tfLeave(true)" onpointerdown="tfPointer(event)" onpointermove="tfPointer(event)" onpointerleave="tfLeave(false)">
+        <div class="mk-pane tf-pane">
+          <svg class="mk-svg" id="tf-chart" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <svg class="mk-svg" id="tf-over" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <div class="mk-legend" aria-hidden="true"><span><i class="mk-sw tf-sw-buy"></i>Buys</span><span><i class="mk-sw tf-sw-sell"></i>Sells, stacked on buys</span><span id="tf-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No snapshot</span></div>
+          <div class="mk-yl" id="tf-yl" aria-hidden="true"></div>
+        </div>
+        <div class="mk-xl" id="tf-xl" aria-hidden="true"></div>
+        <div class="mk-xcap" id="tf-xcap" aria-hidden="true"></div>
+        <div class="mk-tip" id="tf-tip" hidden aria-hidden="true"></div>
+      </div>
+      <div class="mk-readout" id="tf-hreadout" aria-live="polite">&mdash;</div>
+      <div class="sub mk-info" id="tf-hinfo">&mdash;</div>
+      <ul class="mk-notes">
+        <li>Each bar is one stored snapshot: the rolling window as the pool reported it at that minute. Neighbouring bars cover overlapping time. Do not add them together.</li>
+        <li>History begins when this dashboard stored its first snapshot. The pool reports only the current windows, so no older history exists.</li>
       </ul>
     </div>
   </div>
@@ -4350,15 +4413,264 @@ function mkSelect(range){
   mkRender();
   return mkLoad();
 }
-function mkOpen(){ mkRender(); return mkLoad(); }
+function mkOpen(){ if(typeof tfOpen==='function') tfOpen(); mkRender(); return mkLoad(); }
 /* every dashboard refresh redraws the quote strip; the stored candles are
    asked again at most every five minutes while the page is open */
 function renderMarkets(){
   mkRender();
+  if(typeof renderTradeFlow==='function') renderTradeFlow();
   const el=document.getElementById('section-markets');
   if(el&&el.classList&&el.classList.contains('active')&&Date.now()-MK.loadedAt>300000) mkLoad();
 }
 /* ---- end markets ---- */
+
+/* ---- trade mix ---- */
+/* Buys and sells per rolling window from /api/trade-flow. The rows show the
+   latest stored snapshot. The windows overlap and are never added together,
+   and a count is a number of transactions, not dollars. The history chart
+   stacks the sells of one window on its buys for every stored snapshot; a
+   missing minute is shaded and no bar is drawn for it. */
+const TF_W=1000, TF_H=200;
+const TF_LABELS={m5:'Last 5 min',m15:'Last 15 min',m30:'Last 30 min',h1:'Last 1 hour',h6:'Last 6 hours',h24:'Last 24 hours'};
+let TF={data:null,win:'h1',hours:24,pick:null,idx:-1,gap:-1,view:null,seq:0,err:'',loadedAt:0,now:0,rowsHtml:null};
+function tfNow(){ return TF.now||Math.floor(Date.now()/1000); }
+/* a count is known only when it is a whole number of zero or more */
+function tfN(v){ return typeof v==='number'&&Number.isInteger(v)&&v>=0?v:null; }
+function tfCount(v){ v=tfN(v); return v==null?'—':v.toLocaleString('en-US'); }
+function tfVol(v){ return mkVolText(mkVolume(v)); }
+function tfShare(w){
+  const b=tfN(w&&w.buys), s=tfN(w&&w.sells);
+  if(b==null||s==null||b+s===0) return null;
+  return b/(b+s)*100;
+}
+function tfShareText(w){
+  const p=tfShare(w);
+  if(p==null) return tfN(w&&w.buys)===0&&tfN(w&&w.sells)===0?'no transactions':'—';
+  return (Math.round(p*10)/10)+'% buys';
+}
+function tfWhen(sec){ return typeof fmtTime==='function'?fmtTime(sec*1000):mkIso(sec); }
+function tfLabel(name){ return TF_LABELS[name]||name; }
+/* the exact values of one window, in the order the readouts show them */
+function tfCells(w){
+  return [['Buys',tfCount(w.buys)],['Sells',tfCount(w.sells)],['Buy share',tfShareText(w)],
+    ['Buyers',tfCount(w.buyers)],['Sellers',tfCount(w.sellers)],['Unique traders',tfCount(w.uniqueTraders)],
+    ['Volume, USD (reported)',tfVol(w.volumeUsd)]];
+}
+function tfRow(w){
+  const b=tfN(w.buys), s=tfN(w.sells), tot=b!=null&&s!=null?b+s:null, r=n=>Math.round(n*100)/100;
+  const bar=tot?'<span class="tf-b" style="width:'+r(b/tot*100)+'%"></span><span class="tf-s" style="width:'+r(s/tot*100)+'%"></span>':'';
+  const label=tfLabel(w.window)+': '+tfCells(w).map(c=>c[0]+' '+c[1]).join(', ');
+  return '<div class="tf-row" role="listitem" tabindex="0" data-w="'+esc(w.window)+'" aria-label="'+esc(label)+'"'+
+    ' onfocus="tfPick(\''+esc(w.window)+'\')" onpointerenter="tfPick(\''+esc(w.window)+'\')">'+
+    '<div class="tf-wl">'+esc(tfLabel(w.window))+'</div>'+
+    '<div class="tf-bar" aria-hidden="true">'+bar+'</div>'+
+    '<div class="tf-nums"><span class="tf-nb">'+esc(tfCount(w.buys))+' buys</span> &middot; <span class="tf-ns">'+esc(tfCount(w.sells))+' sells</span></div>'+
+    '<div class="tf-meta">'+esc(tfShareText(w))+' &middot; '+esc(tfCount(w.uniqueTraders))+' unique traders &middot; '+esc(tfVol(w.volumeUsd))+' reported volume</div></div>';
+}
+function tfReadout(){
+  const ro=document.getElementById('tf-readout'); if(!ro) return;
+  const L=TF.data&&TF.data.latest, w=L&&TF.pick?(L.windows||[]).find(x=>x.window===TF.pick):null;
+  if(!w){
+    ro.innerHTML=[['Window',L?'Hover or focus a row':'—'],['Snapshot',L?tfWhen(L.t):'—']].map(mkCell).join('');
+    return;
+  }
+  ro.innerHTML=[['Window',tfLabel(w.window)],['Snapshot',tfWhen(L.t)],['UTC',mkIso(L.t)]].concat(tfCells(w)).map(mkCell).join('');
+}
+function tfPick(name){
+  TF.pick=name;
+  document.querySelectorAll('.tf-row').forEach(el=>el.classList.toggle('on',el.dataset.w===name));
+  tfReadout();
+}
+/* the pointer leaving the rows hands the readout back to the row that holds keyboard focus */
+function tfRowsLeave(){
+  const a=document.activeElement;
+  tfPick(a&&a.classList&&a.classList.contains('tf-row')?a.dataset.w:null);
+}
+function tfSourceText(){
+  const d=TF.data;
+  if(!d) return TF.err||'Loading the trade mix…';
+  const L=d.latest;
+  let t=L?'Latest snapshot '+tfWhen(L.t)+' ('+mkIso(L.t)+'), from the pool transaction counts.':
+    'No snapshot is stored yet. Snapshots are taken about once a minute while the dashboard runs.';
+  if(d.lastError&&d.lastAttempt) t+=' The last fetch failed at '+tfWhen(d.lastAttempt)+(L?', so the rows show the last stored snapshot.':'.');
+  if(TF.err) t+=' '+TF.err;
+  return t;
+}
+function tfRenderRows(){
+  mkSet('tf-source',tfSourceText());
+  const rows=document.getElementById('tf-rows'); if(!rows) return;
+  const L=TF.data&&TF.data.latest;
+  if(TF.pick&&!(L&&(L.windows||[]).some(x=>x.window===TF.pick))) TF.pick=null;
+  /* rebuilt only when something changed, so a refresh keeps keyboard focus on a row */
+  const html=L?(L.windows||[]).map(tfRow).join(''):'';
+  if(html!==TF.rowsHtml){ rows.innerHTML=html; TF.rowsHtml=html; }
+  document.querySelectorAll('.tf-row').forEach(el=>el.classList.toggle('on',el.dataset.w===TF.pick));
+  tfReadout();
+}
+/* the history of one window: rows with known counts, the time axis and the
+   periods with no snapshot */
+function tfView(nowSec){
+  const d=TF.data, step=(d&&d.intervalSeconds)||60, x0=nowSec-TF.hours*3600;
+  const rows=((d&&d.window===TF.win&&d.history)||[]).filter(p=>p&&p.t>=x0&&p.t<=nowSec);
+  const v={rows,step,gaps:[],x0,x1:nowSec,max:0};
+  rows.forEach(p=>{ const b=tfN(p.buys), s=tfN(p.sells); if(b!=null&&s!=null) v.max=Math.max(v.max,b+s); });
+  if(rows.length<2) return v;
+  const lim=step*2;
+  if(rows[0].t-x0>lim) v.gaps.push([x0,rows[0].t]);
+  for(let i=1;i<rows.length;i++) if(rows[i].t-rows[i-1].t>lim) v.gaps.push([rows[i-1].t+step,rows[i].t]);
+  if(nowSec-rows[rows.length-1].t>lim) v.gaps.push([rows[rows.length-1].t+step,nowSec]);
+  return v;
+}
+function tfX(v,t){ return v.x1===v.x0?TF_W/2:(t-v.x0)/(v.x1-v.x0)*TF_W; }
+/* the y axis is a whole count that leaves room for the legend */
+function tfTop(v){ return Math.max(2,Math.ceil(v.max*1.25)); }
+function tfBars(v){
+  const top=tfTop(v), r=n=>Math.round(n*100)/100, y=n=>TF_H-n/top*TF_H;
+  const w=Math.max(v.step/Math.max(v.x1-v.x0,1)*TF_W*0.8,0.6);
+  let buy='', sell='';
+  v.rows.forEach(p=>{
+    const b=tfN(p.buys), s=tfN(p.sells); if(b==null||s==null) return;
+    const x=r(tfX(v,p.t)+(tfX(v,p.t+v.step)-tfX(v,p.t)-w)/2);
+    if(b) buy+='M'+x+' '+r(y(b))+' h'+r(w)+' V'+TF_H+' h'+r(-w)+' Z';
+    if(s) sell+='M'+x+' '+r(y(b+s))+' h'+r(w)+' V'+r(y(b))+' h'+r(-w)+' Z';
+  });
+  return {buy,sell,top,y};
+}
+function tfRender(){
+  tfRenderRows();
+  document.querySelectorAll('.tf-card [data-w]').forEach(b=>{ if(b.tagName==='BUTTON') b.setAttribute('aria-pressed',b.dataset.w===TF.win?'true':'false'); });
+  document.querySelectorAll('.tf-card [data-h]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.h===TF.hours?'true':'false'));
+  mkSet('tf-htitle','Stored history · '+tfLabel(TF.win)+', buys and sells as reported each minute');
+  const chart=document.getElementById('tf-chart'); if(!chart) return;
+  const v=tfView(tfNow());
+  TF.view=v;
+  if(TF.idx>=v.rows.length) TF.idx=-1;
+  if(!(TF.gap<v.gaps.length)) TF.gap=-1;
+  const yl=document.getElementById('tf-yl'), xl=document.getElementById('tf-xl'), lg=document.getElementById('tf-leg-gap');
+  if(lg) lg.hidden=!v.gaps.length;
+  const span=TF.hours===1?'the last hour':TF.hours===24?'the last day':'the last week';
+  if(v.rows.length<2){
+    chart.innerHTML=''; if(yl) yl.innerHTML=''; if(xl) xl.innerHTML='';
+    mkSet('tf-xcap','');
+    const stale=!TF.data||TF.data.window!==TF.win||TF.data.hours!==TF.hours;
+    mkSet('tf-hsource',stale?(TF.err||'Loading the stored history…'):
+      'Not enough history to draw yet. '+v.rows.length+' snapshot'+(v.rows.length===1?' is':'s are')+' stored for this window in '+span+'. The chart appears once two are stored.');
+    mkSet('tf-hinfo','');
+    tfCursor();
+    return;
+  }
+  const B=tfBars(v), r=n=>Math.round(n*100)/100, ticks=[0,Math.round(B.top/2),B.top];
+  chart.innerHTML=ticks.map(t=>'<line class="mk-grid" x1="0" x2="'+TF_W+'" y1="'+r(B.y(t))+'" y2="'+r(B.y(t))+'"/>').join('')+
+    v.gaps.map(g=>'<rect class="mk-gap" x="'+r(tfX(v,g[0]))+'" y="0" width="'+r(Math.max(tfX(v,g[1])-tfX(v,g[0]),1))+'" height="'+TF_H+'"/>').join('')+
+    '<path class="tf-hb" d="'+B.buy+'"/><path class="tf-hs" d="'+B.sell+'"/>';
+  if(yl) yl.innerHTML=ticks.map(t=>'<span style="top:'+r(B.y(t)/TF_H*100)+'%">'+t.toLocaleString('en-US')+'</span>').join('');
+  if(xl) xl.innerHTML=[0,1,2,3,4].map(k=>{ const t=v.x0+(v.x1-v.x0)*k/4;
+    return '<span style="left:'+(k*25)+'%">'+esc(mkTick(t,TF.hours>24?'7d':'24h',v.x1-v.x0))+'</span>'; }).join('');
+  mkSet('tf-xcap','Time axis: snapshot minute, '+(typeof TZ==='string'&&TZ?TZ:'local time')+'. Right axis: transactions in the window.');
+  mkSet('tf-hsource','Source: '+v.rows.length+' stored snapshots of the '+tfLabel(TF.win).toLowerCase()+' window in '+span+'.');
+  const g=v.gaps.length;
+  mkSet('tf-hinfo',v.rows.length+' snapshots, '+mkIso(v.rows[0].t)+' to '+mkIso(v.rows[v.rows.length-1].t)+'. '+
+    (g?g+' shaded period'+(g===1?'':'s')+' with no snapshot.':'No missing snapshot.'));
+  tfCursor();
+}
+function tfTip(x,html){
+  const tip=document.getElementById('tf-tip'); if(!tip) return;
+  if(html==null){ tip.hidden=true; tip.innerHTML=''; return; }
+  tip.innerHTML=html; tip.hidden=false;
+  const pct=x/TF_W*100;
+  tip.style.left=pct<20?'0':pct>80?'auto':'calc((100% - var(--mk-yw)) * '+(pct/100)+')';
+  tip.style.right=pct>80?'var(--mk-yw)':'auto';
+  tip.style.transform=pct<20||pct>80?'none':'translateX(-50%)';
+}
+function tfCursor(){
+  const v=TF.view, over=document.getElementById('tf-over'), ro=document.getElementById('tf-hreadout');
+  if(!v||v.rows.length<2){
+    if(over) over.innerHTML='';
+    if(ro) ro.innerHTML='<div><span class="mk-l">Snapshot</span><span class="mk-rv">—</span></div>';
+    tfTip(0,null);
+    return;
+  }
+  const r=n=>Math.round(n*100)/100, g=TF.gap>=0?v.gaps[TF.gap]:null;
+  if(g){
+    const x0=r(tfX(v,g[0])), w=r(Math.max(tfX(v,g[1])-tfX(v,g[0]),1));
+    if(over) over.innerHTML='<rect class="mk-gapon" x="'+x0+'" y="0" width="'+w+'" height="'+TF_H+'"/>';
+    if(ro) ro.innerHTML=[['No snapshot','No data for this period'],['From',tfWhen(g[0])],['To',tfWhen(g[1])],
+      ['UTC',mkIso(g[0])+' to '+mkIso(g[1])],['Buys','—'],['Sells','—']].map(mkCell).join('');
+    tfTip(x0+w/2,'<b>No snapshot for this period</b><span>'+esc(tfWhen(g[0]))+' to '+esc(tfWhen(g[1]))+'</span><span>Buys —, sells —</span>');
+    return;
+  }
+  const i=TF.idx<0?v.rows.length-1:TF.idx, p=v.rows[i], x=r(tfX(v,p.t+v.step/2));
+  if(over) over.innerHTML='<line class="mk-cur" x1="'+x+'" x2="'+x+'" y1="0" y2="'+TF_H+'"/>';
+  if(ro) ro.innerHTML=[[TF.idx<0?'Latest snapshot':'Snapshot '+(i+1)+' of '+v.rows.length,tfWhen(p.t)],['UTC',mkIso(p.t)],['Window',tfLabel(TF.win)]]
+    .concat(tfCells(p)).map(mkCell).join('');
+  tfTip(x,TF.idx<0?null:'<b>'+esc(tfWhen(p.t))+'</b><span>Buys '+esc(tfCount(p.buys))+', sells '+esc(tfCount(p.sells))+'</span><span>'+esc(tfShareText(p))+'</span>');
+}
+function tfStops(v){
+  return v.rows.map((p,i)=>({row:i,t:p.t})).concat(v.gaps.map((g,j)=>({gap:j,t:g[0]}))).sort((a,b)=>a.t-b.t);
+}
+function tfFocus(i){
+  const v=TF.view; if(!v||v.rows.length<2) return;
+  TF.idx=Math.max(0,Math.min(v.rows.length-1,i)); TF.gap=-1;
+  tfCursor();
+}
+function tfFocusIn(){ const v=TF.view; if(TF.idx<0&&!(TF.gap>=0)&&v&&v.rows.length>1) tfFocus(v.rows.length-1); }
+function tfLeave(blur){
+  const plot=document.getElementById('tf-plot');
+  if(!blur&&plot&&document.activeElement===plot) return;
+  TF.idx=-1; TF.gap=-1; tfCursor();
+}
+function tfKey(e){
+  const v=TF.view; if(!v||v.rows.length<2) return;
+  const st=tfStops(v), n=st.length;
+  let i=st.findIndex(x=>TF.gap>=0?x.gap===TF.gap:x.row===(TF.idx<0?v.rows.length-1:TF.idx));
+  if(i<0) i=n-1;
+  const to={ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:n-1,PageUp:i-10,PageDown:i+10}[e.key];
+  if(to===undefined) return;
+  e.preventDefault();
+  const s=st[Math.max(0,Math.min(n-1,to))];
+  if(s.gap!=null){ TF.gap=s.gap; tfCursor(); } else tfFocus(s.row);
+}
+function tfPointer(e){
+  const v=TF.view, chart=document.getElementById('tf-chart');
+  if(!v||v.rows.length<2||!chart) return;
+  const b=chart.getBoundingClientRect(); if(!b.width) return;
+  const t=v.x0+Math.max(0,Math.min(1,(e.clientX-b.left)/b.width))*(v.x1-v.x0);
+  const gi=v.gaps.findIndex(g=>t>g[0]&&t<g[1]);
+  if(gi>=0){ if(gi!==TF.gap){ TF.gap=gi; tfCursor(); } return; }
+  let best=0;
+  v.rows.forEach((p,i)=>{ if(Math.abs(p.t+v.step/2-t)<Math.abs(v.rows[best].t+v.step/2-t)) best=i; });
+  if(best!==TF.idx||TF.gap>=0) tfFocus(best);
+}
+function tfLoad(){
+  const seq=++TF.seq, win=TF.win, hours=TF.hours;
+  return fetch('/api/trade-flow?window='+win+'&hours='+hours,{cache:'no-store'})
+    .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
+    .then(d=>{ if(!d||d.window!==win||!Array.isArray(d.history)) throw new Error('bad trade flow');
+      if(seq===TF.seq){ TF.data=d; TF.err=''; } },
+      ()=>{ if(seq===TF.seq) TF.err='Could not load the trade mix.'; })
+    .then(()=>{ TF.loadedAt=Date.now(); if(seq===TF.seq) tfRender(); });
+}
+function tfWindow(name){
+  if(!TF_LABELS[name]) return;
+  TF.win=name; TF.idx=-1; TF.gap=-1;
+  tfRender();
+  return tfLoad();
+}
+function tfSpan(h){
+  if(h!==1&&h!==24&&h!==168) return;
+  TF.hours=h; TF.idx=-1; TF.gap=-1;
+  tfRender();
+  return tfLoad();
+}
+function tfOpen(){ tfRender(); return tfLoad(); }
+/* every dashboard refresh redraws the panel; the snapshots are asked again at
+   most once a minute while the page is open */
+function renderTradeFlow(){
+  tfRender();
+  const el=document.getElementById('section-markets');
+  if(el&&el.classList&&el.classList.contains('active')&&Date.now()-TF.loadedAt>60000) tfLoad();
+}
+/* ---- end trade mix ---- */
 
 
 function renderMountedTheme(){

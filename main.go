@@ -481,6 +481,10 @@ func openDB() (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureTradeFlowSchema(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(2)
 	db.SetConnMaxLifetime(5 * time.Minute)
@@ -1173,6 +1177,9 @@ func serveHTTP(port string) {
 	   load never waits on the price API and never shows an empty chart */
 	go priceHistoryWarmer(db)
 	mux.HandleFunc("/api/price-archive", handlePriceArchive(db))
+	/* buys and sells per rolling window, on a one-minute timer of its own */
+	startTradeFlowPoller(db)
+	mux.HandleFunc("/api/trade-flow", handleTradeFlow(db, time.Now))
 	mux.HandleFunc("/api/refresh-epochs", handleRefreshEpochs(db, token))
 	mux.HandleFunc("/", handleIndex(db, token))
 
