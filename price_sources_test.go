@@ -3,13 +3,11 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -62,139 +60,7 @@ func TestParseBittensorAICandles(t *testing.T) {
 	}
 }
 
-type fixtureServer struct {
-	mu       sync.Mutex
-	paths    []string
-	auth     []string
-	status   int
-	response []byte
-}
-
-func (f *fixtureServer) start(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f.mu.Lock()
-		f.paths = append(f.paths, r.URL.RequestURI())
-		f.auth = append(f.auth, r.Header.Get("Authorization"))
-		status := f.status
-		f.mu.Unlock()
-		if status != 0 {
-			w.WriteHeader(status)
-			return
-		}
-		_, _ = w.Write(f.response)
-	}))
-	t.Cleanup(srv.Close)
-	old, oldSpacing := bittensorAIBaseURL, bittensorAISpacing
-	bittensorAIBaseURL = srv.URL + "/api/v2/subnets/25/candles"
-	t.Cleanup(func() { bittensorAIBaseURL, bittensorAISpacing = old, oldSpacing })
-}
-
 func noSleep(time.Duration) {}
-
-func fixedNow() time.Time { return srcNow }
-
-// The backfill asks once per interval size, stores rows under its own source
-// name, never overwrites a GeckoTerminal row, and does not ask again on the
-// next start unless a refresh is requested.
-func TestBittensorAIBackfillIngestAndDedupe(t *testing.T) {
-	db := priceArchiveDB(t)
-	fx := &fixtureServer{response: readFixture(t, "bittensor_ai_candles_1h.json")}
-	fx.start(t)
-
-	gecko := priceCandle{T: hourTs(7), Open: 0.5, High: 0.5, Low: 0.5, Close: 0.5, Volume: 1}
-	if _, err := storeCandles(db, "1h", 3600, []priceCandle{gecko}, srcNow); err != nil {
-		t.Fatal(err)
-	}
-	run, err := runBittensorAIBackfill(db, http.DefaultClient, "test-key", false, fixedNow, noSleep)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if run.Requests != 4 || len(fx.paths) != 4 {
-		t.Fatalf("want 4 requests, got %d: %v", run.Requests, fx.paths)
-	}
-	for i, p := range fx.paths {
-		if !strings.Contains(p, "interval="+bittensorAIIntervals[i]) || !strings.Contains(p, "countback=500") || strings.Contains(p, "currency") {
-			t.Errorf("request %d: %s", i, p)
-		}
-		if fx.auth[i] != "Bearer test-key" {
-			t.Errorf("request %d has no bearer header", i)
-		}
-	}
-	if run.Stored["1h"] != 3 {
-		t.Errorf("1h stored %d, want 3", run.Stored["1h"])
-	}
-	all, err := readCandles(db, "1h")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(all) != 4 {
-		t.Fatalf("want 3 bittensor.ai rows and 1 geckoterminal row, got %d", len(all))
-	}
-	/* the same interval from two sources: both rows stay, the old one unchanged */
-	var at7 []priceCandle
-	for _, c := range all {
-		if c.T == hourTs(7) {
-			at7 = append(at7, c)
-		}
-	}
-	if len(at7) != 2 || at7[0].Source != sourceBittensorAI || at7[1].Source != sourceGecko || at7[1].Close != 0.5 || at7[1].Trades != nil {
-		t.Errorf("07:00 rows: %+v", at7)
-	}
-	/* nothing between 09:00 and 12:00 is invented */
-	for _, c := range all {
-		if c.T > hourTs(8) {
-			t.Errorf("an interval past 08:00 was stored: %+v", c)
-		}
-	}
-
-	/* the next start does not ask again */
-	run, err = runBittensorAIBackfill(db, http.DefaultClient, "test-key", false, fixedNow, noSleep)
-	if err != nil || run.Requests != 0 || len(fx.paths) != 4 {
-		t.Fatalf("second start: %d requests, err %v", run.Requests, err)
-	}
-	/* a refresh the next day asks again; it adds only rows that closed since
-	   (one row that was still open), never a second copy of a stored one */
-	run, err = runBittensorAIBackfill(db, http.DefaultClient, "test-key", true, func() time.Time { return srcNow.Add(25 * time.Hour) }, noSleep)
-	if err != nil || run.Requests != 4 || run.Stored["1h"] != 1 || countCandles(t, db, "1h") != 5 {
-		t.Fatalf("refresh: %d requests, %v stored, err %v", run.Requests, run.Stored, err)
-	}
-}
-
-// A 429 stops the run at once, and nothing is marked done. No key means no
-// request at all. A server error for one size does not stop the others, and
-// no error text carries the auth header.
-func TestBittensorAIBackfillRateLimitAndNoKey(t *testing.T) {
-	db := priceArchiveDB(t)
-	fx := &fixtureServer{status: http.StatusTooManyRequests}
-	fx.start(t)
-	run, err := runBittensorAIBackfill(db, http.DefaultClient, "", false, fixedNow, noSleep)
-	if err != nil || run.Requests != 0 || len(fx.paths) != 0 {
-		t.Fatalf("no key: %d requests, err %v", run.Requests, err)
-	}
-	slept := 0
-	run, err = runBittensorAIBackfill(db, http.DefaultClient, "k", false, fixedNow, func(time.Duration) { slept++ })
-	if err == nil || !strings.Contains(err.Error(), "429") || run.Requests != 1 || slept != 0 {
-		t.Fatalf("429: %d requests, %d sleeps, err %v", run.Requests, slept, err)
-	}
-	for _, tf := range bittensorAIIntervals {
-		if backfillDone(db, sourceBittensorAI, tf) {
-			t.Errorf("%s marked done after a 429", tf)
-		}
-	}
-
-	db2 := priceArchiveDB(t)
-	fx.mu.Lock()
-	fx.status, fx.paths = http.StatusBadGateway, nil
-	fx.mu.Unlock()
-	slept = 0
-	run, err = runBittensorAIBackfill(db2, http.DefaultClient, "secret-k", false, fixedNow, func(time.Duration) { slept++ })
-	if err == nil || run.Requests != 4 || slept != 3 {
-		t.Fatalf("502: %d requests, %d sleeps, err %v", run.Requests, slept, err)
-	}
-	if strings.Contains(err.Error(), "Bearer") || strings.Contains(err.Error(), "secret-k") {
-		t.Error("an error message must not carry the auth header or the key")
-	}
-}
 
 // One row per interval: bittensor.ai before GeckoTerminal, also for the
 // newest interval, a traded row over a carried one, and values as stored.
@@ -402,8 +268,8 @@ assert(els['mk-readout'].innerHTML.includes('4-hour stored interval (4h)'), 'kin
 mkFocus(1);
 assert(els['mk-readout'].innerHTML.includes('bittensor.ai (first in source order; also stored: geckoterminal)'), 'history readout');
 const csv = mkCsv(v).split('\r\n');
-assert(csv[0] === 'source,timeframe,time_utc,open_usd,high_usd,low_usd,close_usd,volume_usd,price_source,source_choice,also_stored,trades', 'mk header: ' + csv[0]);
-assert(csv[2].endsWith(',bittensor.ai,first in source order,geckoterminal,3') && csv[4].endsWith(',geckoterminal,traded interval preferred over a carried one,bittensor.ai,'), 'mk rows: ' + csv[2] + ' / ' + csv[4]);
+assert(csv[0] === 'source,timeframe,time_utc,open_usd,high_usd,low_usd,close_usd,volume_usd,price_source,interval_state,source_choice,also_stored,trades', 'mk header: ' + csv[0]);
+assert(csv[2].endsWith(',bittensor.ai,traded interval,first in source order,geckoterminal,3') && csv[4].endsWith(',geckoterminal,traded interval,traded interval preferred over a carried one,bittensor.ai,'), 'mk rows: ' + csv[2] + ' / ' + csv[4]);
 assert(csv.length === 6, 'carried rows stay out of the chart CSV: ' + csv.length);
 
 /* the price archive card */
@@ -413,11 +279,80 @@ assert(els['pa-info'].textContent.startsWith('4 4-hour intervals since') && els[
 assert(paSeries().gaps.length === 1, 'pa gap: ' + JSON.stringify(paSeries().gaps));
 assert(els['pa-readout'].innerHTML.includes('<span class="mk-rv">geckoterminal (traded interval preferred'), 'pa readout: ' + els['pa-readout'].innerHTML);
 const pcsv = paCsv(candles).split('\r\n');
-assert(pcsv[0].endsWith(',fetched_at_utc,source,source_choice,also_stored,trades,carried'), 'pa header: ' + pcsv[0]);
-assert(pcsv[3].endsWith(',bittensor.ai,only source,,0,true') && pcsv[5].endsWith(',geckoterminal,traded interval preferred over a carried one,bittensor.ai,,false'), 'pa rows: ' + pcsv[3] + ' / ' + pcsv[5]);
+assert(pcsv[0].endsWith(',fetched_at_utc,source,interval_state,source_choice,also_stored,trades,carried'), 'pa header: ' + pcsv[0]);
+assert(pcsv[3].endsWith(',bittensor.ai,"carried (no trade, previous price)",only source,,0,true') && pcsv[5].endsWith(',geckoterminal,traded interval,traded interval preferred over a carried one,bittensor.ai,,false'), 'pa rows: ' + pcsv[3] + ' / ' + pcsv[5]);
 assert(st.includes('in this order: bittensor.ai, taostats, geckoterminal') && st.endsWith('Source state: bittensor.ai ok · taostats unavailable (HTTP 403, Cloudflare 1010) · geckoterminal ok.'), 'state line: ' + st);
 assert(srcVol({source: 'taostats', volume: 5000}) === null && srcVol({source: 'bittensor.ai', volume: 5}) === 5, 'taostats has no interval volume');
 assert(srcStates(undefined) === '', 'no states, no text');
 assert(srcEsc('<b>') === '&lt;b&gt;' && srcText({source: 'x<y'}) === 'x<y', 'escaping');
+`)
+}
+
+// Every price mark's tip names its source and its state with exact values, a
+// gap names the sources that were already checked, the legend explains the
+// source label in words, and the source line shows what each source covers.
+func TestPriceGapAndSourceReadouts(t *testing.T) {
+	for _, want := range []string{
+		`<span class="mk-leg-src">Source: the API that stored the interval, named in the tip and readout</span>`,
+		`<span id="mk-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No stored interval</span>`,
+		`<span id="pa-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No stored interval</span>`,
+	} {
+		if strings.Count(indexHTML, want) < 1 {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Count(indexHTML, `class="mk-leg-src"`) != 2 {
+		t.Error("both price charts need the source legend entry")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	src := priceSourcesJS(t)
+	mk := sliceBetween(t, indexHTML, "/* ---- markets ---- */", "/* ---- end markets ---- */")
+	pa := sliceBetween(t, indexHTML, "/* ---- price archive ---- */", "/* ---- end price archive ---- */")
+	csvField := sliceBetween(t, indexHTML, "function prCsvField(v){", "function prCsv(rows){")
+	escFn := sliceBetween(t, indexHTML, "const esc=s=>", "\n")
+	runNode(t, node, escFn+`
+const TZ='UTC';
+const mkEl = id => ({id, textContent: '', innerHTML: '', className: '', hidden: false, disabled: false, style: {},
+  attrs: {}, dataset: {}, setAttribute(k, v){ this.attrs[k] = v; }, classList: {set: new Set(), contains(c){ return this.set.has(c); }, toggle(){}}});
+const els = {};
+const document = {getElementById(id){ return els[id] || (els[id] = mkEl(id)); }, querySelectorAll(){ return []; }};
+`+csvField+src+pa+mk+`
+const assert = (ok, msg) => { if (!ok) throw Error(msg); };
+const H = 3600, t0 = 1764000000 - (1764000000 % H);
+const row = (i, source, extra) => Object.assign({t: t0 + i * H, timeframe: '1h', source, open: 1, high: 1.25, low: 0.75, close: 1.123456,
+  volume: 10, trades: 2, carried: false, choice: 'only source'}, extra || {});
+const candles = [row(0, 'bittensor.ai'), row(1, 'taostats', {trades: null, volume: 0}), row(4, 'geckoterminal'), row(5, 'bittensor.ai')];
+const arch = {timeframe: '1h', stepSeconds: H, count: 4, candles,
+  coverage: [{source: 'bittensor.ai', rows: 2, firstTs: t0, lastTs: t0 + 5 * H}, {source: 'taostats', rows: 1, firstTs: t0 + H, lastTs: t0 + H}, {source: 'geckoterminal', rows: 0}],
+  gaps: [{from: t0 + 2 * H, to: t0 + 3 * H, end: t0 + 4 * H, slots: 2, checked: ['bittensor.ai', 'taostats']}],
+  sourceStates: [{source: 'bittensor.ai', state: 'ok'}]};
+MK.arch['1h'] = arch; MK.now = t0 + 6 * H; MK_RANGE = '24h'; mkRender();
+const st = els['mk-source'].textContent;
+assert(st.includes('Coverage: bittensor.ai 2 (') && st.includes('taostats 1 (') && !st.includes('geckoterminal 0') && st.includes('2 expected intervals have no stored row.'), 'coverage: ' + st);
+mkFocus(1);
+let tip = els['mk-tip'].innerHTML;
+assert(tip.includes('Source: taostats') && tip.includes('pool snapshot (one sampled price, no trades counted)') && tip.includes('$1.123456') && tip.includes('high $1.25'), 'taostats tip: ' + tip);
+assert(els['mk-readout'].innerHTML.includes('<span class="mk-l">State</span><span class="mk-rv">pool snapshot'), 'state cell: ' + els['mk-readout'].innerHTML);
+mkFocus(0);
+assert(els['mk-tip'].innerHTML.includes('Source: bittensor.ai') && els['mk-tip'].innerHTML.includes('traded interval'), 'bittensor tip');
+const gi = MK.view.gaps.findIndex(g => g[0] === t0 + 2 * H);
+assert(gi >= 0, 'gap: ' + JSON.stringify(MK.view.gaps));
+mkGo({gap: gi});
+assert(els['mk-readout'].innerHTML.includes('No stored interval') && els['mk-readout'].innerHTML.includes('Sources checked: bittensor.ai, taostats'), 'gap readout: ' + els['mk-readout'].innerHTML);
+assert(els['mk-tip'].innerHTML.includes('Sources checked: bittensor.ai, taostats'), 'gap tip: ' + els['mk-tip'].innerHTML);
+assert(srcGapChecked({gaps: [{from: 0, end: 10, checked: []}]}, 0, 10) === 'Sources checked: none yet', 'none yet');
+assert(srcGapChecked({gaps: []}, 0, 10) === 'Sources checked: not known for this period', 'unknown');
+assert(srcState({carried: true, source: 'bittensor.ai'}) === 'carried (no trade, previous price)' && srcState({partial: true}) === 'partial (interval not final)', 'states');
+
+PA_TF = '1h'; PA = arch; paRender();
+assert(els['pa-info'].textContent.includes('Coverage: bittensor.ai 2'), 'pa info: ' + els['pa-info'].textContent);
+PA_SEL = {idx: 1, gap: -1}; paCursor();
+tip = els['pa-tip'].innerHTML;
+assert(tip.includes('Source: taostats') && tip.includes('pool snapshot') && tip.includes('$1.123456'), 'pa tip: ' + tip);
+PA_SEL = {idx: -1, gap: 0}; paCursor();
+assert(els['pa-readout'].innerHTML.includes('No stored interval') && els['pa-tip'].innerHTML.includes('Sources checked: bittensor.ai, taostats'), 'pa gap: ' + els['pa-tip'].innerHTML);
 `)
 }

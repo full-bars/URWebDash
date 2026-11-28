@@ -219,3 +219,73 @@ func encodePoints(w http.ResponseWriter, pts []pricePoint) {
 	}
 	_ = json.NewEncoder(w).Encode(pts)
 }
+
+/* GeckoTerminal serves at most 1000 rows per request */
+const geckoMaxSlots = 1000
+
+/* the GeckoTerminal timeframe and aggregate for each archive timeframe */
+var geckoSpecs = map[string]ohlcvSpec{"5m": {"minute", 5, 0}, "1h": {"hour", 1, 0}, "4h": {"hour", 4, 0}, "1d": {"day", 1, 0}}
+
+/*
+fetchGeckoWindow is the last resort for a stored gap. GeckoTerminal has no
+
+	start parameter, so the window is asked as before_timestamp (the end of the
+	window) with limit set to the number of missing intervals. It leaves out an
+	interval with no trade, so a missing row means no trade, not an error.
+*/
+func fetchGeckoWindow(client *http.Client, w fillWindow, ask func() error, now time.Time) (fillResult, error) {
+	spec, ok := geckoSpecs[w.TF]
+	if !ok {
+		return fillResult{}, nil
+	}
+	url := ohlcvBaseURL + spec.timeframe + "?aggregate=" + strconv.Itoa(spec.aggregate) +
+		"&before_timestamp=" + strconv.FormatInt(w.To+w.Step, 10) +
+		"&limit=" + strconv.Itoa(w.slots()) + "&currency=usd&token=base"
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return fillResult{}, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if err := ask(); err != nil {
+		return fillResult{}, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fillResult{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		e := classifySourceResponse(sourceGecko, resp, now)
+		e.Detail = w.TF + ": " + e.Detail
+		return fillResult{}, e
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return fillResult{}, err
+	}
+	var out struct {
+		Data struct {
+			Attributes struct {
+				List [][]float64 `json:"ohlcv_list"`
+			} `json:"attributes"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return fillResult{}, fmt.Errorf("geckoterminal ohlcv: %w", err)
+	}
+	var res fillResult
+	for _, row := range out.Data.Attributes.List {
+		if len(row) < 6 || row[4] <= 0 {
+			continue
+		}
+		t := int64(row[0])
+		if t+w.Step > now.Unix() {
+			/* still open: a later request gets the final row */
+			res.Pending = append(res.Pending, t)
+			continue
+		}
+		res.Candles = append(res.Candles, priceCandle{T: t, Source: sourceGecko,
+			Open: row[1], High: row[2], Low: row[3], Close: row[4], Volume: row[5]})
+	}
+	return res, nil
+}

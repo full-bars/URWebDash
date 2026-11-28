@@ -99,14 +99,8 @@ func ensurePriceArchiveSchema(db *sql.DB) error {
 			return fmt.Errorf("price archive migration: %w", err)
 		}
 	}
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS price_source_backfill (
-		source TEXT NOT NULL,
-		timeframe TEXT NOT NULL,
-		fetched_at INTEGER NOT NULL,
-		stored INTEGER NOT NULL,
-		PRIMARY KEY (source, timeframe)
-	)`); err != nil {
-		return fmt.Errorf("price backfill schema: %w", err)
+	if err := ensureCoverageSchema(db); err != nil {
+		return err
 	}
 	return ensureSourceStateSchema(db)
 }
@@ -203,7 +197,14 @@ func storeSourceCandles(db *sql.DB, source, timeframe string, step int64, candle
 			added++
 		}
 	}
-	return added, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	if added > 0 {
+		/* coverage is a summary of the stored rows, so a failed recount loses nothing */
+		_ = refreshCoverage(db, source, timeframe)
+	}
+	return added, nil
 }
 
 /*
@@ -323,7 +324,14 @@ type priceArchivePayload struct {
 	Sources map[string]int `json:"sources"`
 	/* every source in priority order, with its state in this install */
 	SourceStates []sourceState `json:"sourceStates"`
-	Candles      []priceCandle `json:"candles"`
+	/* what each source holds for this timeframe, in source order */
+	Coverage []coverageRow `json:"coverage"`
+	/* the expected interval starts (first and last) and the missing ones, with
+	   the sources already asked for them */
+	WindowFrom int64         `json:"windowFrom"`
+	WindowTo   int64         `json:"windowTo"`
+	Gaps       []gapRun      `json:"gaps"`
+	Candles    []priceCandle `json:"candles"`
 }
 
 /*
@@ -338,6 +346,16 @@ func handlePriceArchive(db *sql.DB) http.HandlerFunc {
 }
 
 func handlePriceArchiveEnv(db *sql.DB, getenv func(string) string) http.HandlerFunc {
+	return handlePriceArchiveFill(db, getenv, nil, time.Now)
+}
+
+/*
+handlePriceArchiveFill also starts the gap filler in the background when the
+
+	served timeframe has a gap. The page never waits for it, and the filler
+	itself reads local coverage before it asks any source.
+*/
+func handlePriceArchiveFill(db *sql.DB, getenv func(string) string, filler *gapFiller, clock func() time.Time) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		tf := strings.TrimSpace(r.URL.Query().Get("timeframe"))
@@ -368,9 +386,21 @@ func handlePriceArchiveEnv(db *sql.DB, getenv func(string) string) http.HandlerF
 		if view == "merged" {
 			candles = mergeSources(rows)
 		}
+		now := clock()
+		from, to, _ := coverageWindow(tf, now)
+		gaps := []gapRun{}
+		if db != nil {
+			if g, err := findGaps(db, tf, now); err == nil && g != nil {
+				gaps = g
+			}
+		}
+		if len(gaps) > 0 {
+			filler.kick(now, false)
+		}
 		_ = json.NewEncoder(w).Encode(priceArchivePayload{
 			Timeframe: tf, StepSeconds: step, View: view, Count: len(candles), Sources: sources,
-			SourceStates: priceSourceStates(db, getenv), Candles: candles,
+			SourceStates: priceSourceStates(db, getenv), Coverage: readCoverage(db, tf),
+			WindowFrom: from, WindowTo: to, Gaps: gaps, Candles: candles,
 		})
 	}
 }

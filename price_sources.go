@@ -8,7 +8,8 @@ package main
 // own SQLite database (STATS_DB or URWEBDASH_HOME), so two installs on one box
 // never share a budget, a block or a key.
 //
-// The limits protect the provider's free tier and other users behind the same
+// Requests are made only to fill a stored gap (price_coverage.go). The limits
+// protect the provider's free tier and other users behind the same
 // IP: a daily request budget per source that holds across restarts, the
 // Retry-After of a 429, and a stored "unavailable" state after 401, 403 or a
 // Cloudflare 1010 block, which only an explicit refresh clears.
@@ -18,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -227,146 +227,12 @@ func priceSourceStates(db *sql.DB, getenv func(string) string) []sourceState {
 		}
 		out = append(out, st)
 	}
-	return append(out, sourceState{Source: sourceGecko, State: stateOK, Detail: "live quote, no key needed"})
-}
-
-/*
-startPriceSourceBackfill runs the keyed sources one after the other in one
-
-	background goroutine. Each source reads its key from this process's own
-	environment only. The refresh flags ask again within the daily budget.
-*/
-func startPriceSourceBackfill(db *sql.DB, getenv func(string) string) {
-	bKey := strings.TrimSpace(getenv("BITTENSOR_AI_API_KEY"))
-	tKey := strings.TrimSpace(getenv("TAOSTATS_API_KEY"))
-	if bKey == "" && tKey == "" {
-		return
+	gecko, ok := sourceState{}, false
+	if db != nil {
+		gecko, ok = getSourceState(db, sourceGecko)
 	}
-	bRefresh := getenv("BITTENSOR_AI_REFRESH") == "1"
-	tRefresh := getenv("TAOSTATS_REFRESH") == "1"
-	go func() {
-		client := &http.Client{Timeout: 20 * time.Second}
-		if bKey != "" {
-			run, err := runBittensorAIBackfill(db, client, bKey, bRefresh, time.Now, time.Sleep)
-			logSourceRun(sourceBittensorAI, run, err)
-		}
-		if tKey != "" {
-			run, err := runTaostatsBackfill(db, client, tKey, tRefresh, time.Now, time.Sleep)
-			logSourceRun(sourceTaostats, run, err)
-		}
-	}()
-}
-
-/* sourceAdapter is what one keyed source brings to the shared backfill loop */
-type sourceAdapter struct {
-	name       string
-	timeframes []string
-	spacing    time.Duration
-	/* optional: one small request that must pass before any backfill request */
-	probe func() error
-	fetch func(tf string) ([]byte, error)
-	parse func(raw []byte, tf string, now time.Time) (bittensorAIParse, error)
-}
-
-/* sourceRun is the outcome of one backfill run, for logs and tests */
-type sourceRun struct {
-	Requests int
-	Stored   map[string]int
-	/* why the run stopped before it asked for everything, if it did */
-	Stopped string
-}
-
-/*
-runSourceBackfill asks once for every interval size that has no finished
-
-	backfill yet (or for all of them on a refresh). Every request goes through
-	sourceGate first and is logged before it is sent. There is no retry: a
-	failed interval size waits for the next start or refresh, and a 429 or a
-	block ends the run.
-*/
-func runSourceBackfill(db *sql.DB, a sourceAdapter, refresh bool, now func() time.Time, sleep func(time.Duration)) (sourceRun, error) {
-	run := sourceRun{Stored: map[string]int{}}
-	var todo []string
-	for _, tf := range a.timeframes {
-		if refresh || !backfillDone(db, a.name, tf) {
-			todo = append(todo, tf)
-		}
+	if !ok {
+		gecko = sourceState{Source: sourceGecko, State: stateOK, Detail: "live quote, no key needed"}
 	}
-	if len(todo) == 0 {
-		/* the cache is complete: no probe and no request */
-		return run, nil
-	}
-	var errs []error
-	ask := func(do func() error) (ok bool, stop bool) {
-		if allowed, why := sourceGate(db, a.name, refresh, now()); !allowed {
-			run.Stopped = why
-			return false, true
-		}
-		if run.Requests > 0 {
-			sleep(a.spacing)
-		}
-		if err := recordSourceRequest(db, a.name, now()); err != nil {
-			run.Stopped = "request log not writable"
-			errs = append(errs, err)
-			return false, true
-		}
-		run.Requests++
-		if err := do(); err != nil {
-			errs = append(errs, err)
-			if noteSourceFailure(db, a.name, err, now()) {
-				run.Stopped = err.Error()
-				return false, true
-			}
-			return false, false
-		}
-		return true, false
-	}
-	if a.probe != nil {
-		if ok, _ := ask(a.probe); !ok {
-			return run, errors.Join(errs...)
-		}
-	}
-	for _, tf := range todo {
-		var raw []byte
-		ok, stop := ask(func() (err error) { raw, err = a.fetch(tf); return err })
-		if stop {
-			break
-		}
-		if !ok {
-			continue
-		}
-		p, err := a.parse(raw, tf, now())
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		added, err := storeSourceCandles(db, a.name, tf, candleSteps[tf], p.Candles, now())
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s %s store: %w", a.name, tf, err))
-			continue
-		}
-		run.Stored[tf] = added
-		if _, err := db.Exec(`INSERT INTO price_source_backfill (source, timeframe, fetched_at, stored)
-			VALUES (?, ?, ?, ?) ON CONFLICT(source, timeframe) DO UPDATE SET fetched_at = excluded.fetched_at, stored = excluded.stored`,
-			a.name, tf, now().Unix(), added); err != nil {
-			errs = append(errs, err)
-		}
-		setSourceState(db, sourceState{Source: a.name, State: stateOK, UpdatedAt: now().Unix()})
-	}
-	return run, errors.Join(errs...)
-}
-
-/* logSourceRun writes one line per run, and nothing when nothing was asked */
-func logSourceRun(source string, run sourceRun, err error) {
-	if run.Requests == 0 && run.Stopped == "" && err == nil {
-		return
-	}
-	msg := fmt.Sprintf("[price] %s: %d requests, stored %v", source, run.Requests, run.Stored)
-	if run.Stopped != "" {
-		msg += ", stopped: " + run.Stopped
-	}
-	if err != nil {
-		msg += ", error: " + err.Error()
-	}
-	log.Print(msg)
+	return append(out, gecko)
 }

@@ -1,22 +1,21 @@
 package main
 
-// One-time SN25 price history backfill from bittensor.ai.
+// SN25 price intervals from bittensor.ai, the first source for a stored gap.
 //
 // GeckoTerminal leaves an interval out when the pool had no trade, so its
 // history has many holes. bittensor.ai serves candles built from the pool
 // state, one row per interval. Its free tier allows 10 requests a minute and
-// 500 a day, so this file makes one request per interval size (5m, 1h, 4h, 1d)
-// once per install, and again only when the owner asks for a refresh. Every
-// request counts against a budget of four a day per install (price_sources.go).
-// It never runs on a page load and never polls.
+// 500 a day. A request is made only for a missing window (price_coverage.go),
+// with from_time and to_time set to that window, and counts against a budget
+// of four a day per install (price_sources.go).
 
 import (
 	"bytes"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -24,15 +23,6 @@ import (
 
 /* the candles endpoint for subnet 25; a variable so tests can use a fixture server */
 var bittensorAIBaseURL = "https://api.bittensor.ai/api/v2/subnets/25/candles"
-
-/* the interval sizes the backfill asks for, coarse ones first */
-var bittensorAIIntervals = []string{"1d", "4h", "1h", "5m"}
-
-/* the most rows one request asks for */
-const bittensorAICountback = 500
-
-/* time between two requests: 4 requests stay well under 10 a minute */
-var bittensorAISpacing = 7 * time.Second
 
 /* flexNum reads a JSON number or a numeric string; null stays unset */
 type flexNum struct {
@@ -76,6 +66,9 @@ type bittensorAICandle struct {
 type bittensorAIParse struct {
 	Candles []priceCandle
 	Skipped int /* partial, not final, still open, or without a USD price */
+	/* interval starts skipped because the row can still change (partial, not
+	   final, still open): a later request may get the final row */
+	Pending []int64
 	Carried int
 }
 
@@ -108,6 +101,9 @@ func parseBittensorAICandles(raw []byte, step int64, now time.Time) (bittensorAI
 			t.Unix()+step > now.Unix() ||
 			!r.OpenUSD.ok || !r.HighUSD.ok || !r.LowUSD.ok || !r.CloseUSD.ok || r.CloseUSD.v <= 0 {
 			out.Skipped++
+			if err == nil && (r.Partial || r.Final == nil || !*r.Final || (r.Closed != nil && !*r.Closed) || t.Unix()+step > now.Unix()) {
+				out.Pending = append(out.Pending, t.Unix())
+			}
 			continue
 		}
 		c := priceCandle{T: t.Unix(), Source: sourceBittensorAI,
@@ -128,53 +124,47 @@ func parseBittensorAICandles(raw []byte, step int64, now time.Time) (bittensorAI
 	return out, nil
 }
 
-/* fetchBittensorAI makes one request for one interval size */
-func fetchBittensorAI(client *http.Client, key, interval string, now time.Time) ([]byte, error) {
-	url := bittensorAIBaseURL + "?interval=" + interval + "&countback=" + strconv.Itoa(bittensorAICountback)
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+/* the most interval starts one request asks for (the API allows 1000) */
+const bittensorAIMaxSlots = 1000
+
+/*
+fetchBittensorAIWindow asks for one window only: from_time is the first
+
+	missing interval start and to_time (exclusive) is the end of the last one.
+*/
+func fetchBittensorAIWindow(client *http.Client, key string, w fillWindow, ask func() error, now time.Time) (fillResult, error) {
+	q := url.Values{}
+	q.Set("interval", w.TF)
+	q.Set("from_time", time.Unix(w.From, 0).UTC().Format(time.RFC3339))
+	q.Set("to_time", time.Unix(w.To+w.Step, 0).UTC().Format(time.RFC3339))
+	q.Set("limit", strconv.Itoa(w.slots()))
+	req, err := http.NewRequest(http.MethodGet, bittensorAIBaseURL+"?"+q.Encode(), nil)
 	if err != nil {
-		return nil, err
+		return fillResult{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Accept", "application/json")
+	if err := ask(); err != nil {
+		return fillResult{}, err
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		/* the error names the URL only; the key is in a header and never printed */
-		return nil, err
+		return fillResult{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		e := classifySourceResponse(sourceBittensorAI, resp, now)
-		e.Detail = interval + ": " + e.Detail
-		return nil, e
+		e.Detail = w.TF + ": " + e.Detail
+		return fillResult{}, e
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-}
-
-/* backfillDone tells whether this interval size was already fetched once */
-func backfillDone(db *sql.DB, source, tf string) bool {
-	var n int
-	err := db.QueryRow(`SELECT count(*) FROM price_source_backfill WHERE source = ? AND timeframe = ?`, source, tf).Scan(&n)
-	return err == nil && n > 0
-}
-
-/*
-runBittensorAIBackfill fetches each interval size that has no finished
-
-	backfill yet (or all of them on a refresh), one request each, within the
-	daily budget of this install. A fresh install makes four requests once.
-*/
-func runBittensorAIBackfill(db *sql.DB, client *http.Client, key string, refresh bool, now func() time.Time, sleep func(time.Duration)) (sourceRun, error) {
-	if db == nil || key == "" {
-		return sourceRun{Stored: map[string]int{}}, nil
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return fillResult{}, err
 	}
-	return runSourceBackfill(db, sourceAdapter{
-		name:       sourceBittensorAI,
-		timeframes: bittensorAIIntervals,
-		spacing:    bittensorAISpacing,
-		fetch:      func(tf string) ([]byte, error) { return fetchBittensorAI(client, key, tf, now()) },
-		parse: func(raw []byte, tf string, at time.Time) (bittensorAIParse, error) {
-			return parseBittensorAICandles(raw, candleSteps[tf], at)
-		},
-	}, refresh, now, sleep)
+	p, err := parseBittensorAICandles(raw, w.Step, now)
+	if err != nil {
+		return fillResult{}, err
+	}
+	return fillResult{Candles: p.Candles, Pending: p.Pending}, nil
 }

@@ -1176,9 +1176,11 @@ func serveHTTP(port string) {
 	/* every range is fetched in the background and served from memory, so a page
 	   load never waits on the price API and never shows an empty chart */
 	go priceHistoryWarmer(db)
-	mux.HandleFunc("/api/price-archive", handlePriceArchive(db))
-	/* the keyed sources (bittensor.ai, Taostats) fill the history once per install, never per page load */
-	startPriceSourceBackfill(db, os.Getenv)
+	/* stored gaps are filled on demand: a start and a page load read local
+	   coverage first, and a source is asked only for a missing window */
+	priceFiller := newGapFiller(db, os.Getenv)
+	priceFiller.kick(time.Now(), true)
+	mux.HandleFunc("/api/price-archive", handlePriceArchiveFill(db, os.Getenv, priceFiller, time.Now))
 	/* buys and sells per rolling window, on a one-minute timer of its own */
 	startTradeFlowPoller(db)
 	mux.HandleFunc("/api/trade-flow", handleTradeFlow(db, time.Now))
