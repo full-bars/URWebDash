@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"os"
 	"strconv"
@@ -88,14 +89,17 @@ func (e snEpoch) earningEndBlock() int64 {
 // epochAPIAccount is the wire shape from /account/epochs.
 type epochAPIAccount struct {
 	Epochs []struct {
-		Epoch        int64   `json:"epoch"`
-		StartMillis  int64   `json:"start_millis"`
-		EndMillis    int64   `json:"end_millis"`
-		Points       float64 `json:"points"`
-		ShareBps     int64   `json:"share_bps"`
-		SettlementV  string  `json:"settlement_version"`
-		AlphaRao     *int64  `json:"alpha_rao"`
-		BlockchainID string  `json:"blockchain_id"`
+		Epoch       int64   `json:"epoch"`
+		StartMillis int64   `json:"start_millis"`
+		EndMillis   int64   `json:"end_millis"`
+		Points      float64 `json:"points"`
+		ShareBps    int64   `json:"share_bps"`
+		SettlementV string  `json:"settlement_version"`
+		/* the payout in rao as a decimal string; alpha_rao is the older
+		   numeric name, read only when amount_rao is absent */
+		AmountRao    json.RawMessage `json:"amount_rao"`
+		AlphaRao     json.RawMessage `json:"alpha_rao"`
+		BlockchainID string          `json:"blockchain_id"`
 		/* bytes served that the epoch's operator-block points are shared by;
 		   absent from a server that predates the field */
 		ServedByteCount *int64 `json:"served_byte_count"`
@@ -378,13 +382,53 @@ func epochRowsFrom(acc epochAPIAccount, firstV2 int64) []epochRow {
 			StartMillis: e.StartMillis,
 			EndMillis:   e.EndMillis,
 		}
-		if e.AlphaRao != nil {
-			v := *e.AlphaRao
-			r.AlphaRao = &v
-		}
+		r.AlphaRao = epochRaoFrom(e.Epoch, e.AmountRao, e.AlphaRao)
 		out = append(out, r)
 	}
 	return out
+}
+
+// epochRaoFrom picks the epoch payout in rao: amount_rao when present, else
+// the older alpha_rao. A value that is not a whole number in int64 range is
+// left unknown rather than guessed, and a warning names only the epoch.
+func epochRaoFrom(epoch int64, amount, legacy json.RawMessage) *int64 {
+	field, raw := "amount_rao", amount
+	if rawAbsent(raw) {
+		field, raw = "alpha_rao", legacy
+	}
+	if rawAbsent(raw) {
+		return nil
+	}
+	v, err := parseRao(raw)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "epochs: epoch %d: ignoring %s: %v\n", epoch, field, err)
+		return nil
+	}
+	return &v
+}
+
+func rawAbsent(raw json.RawMessage) bool {
+	t := strings.TrimSpace(string(raw))
+	return t == "" || t == "null"
+}
+
+// parseRao reads a rao amount sent as a decimal string or a bare JSON integer.
+// math/big keeps every digit, so no value passes through float64.
+func parseRao(raw json.RawMessage) (int64, error) {
+	text := strings.TrimSpace(string(raw))
+	if strings.HasPrefix(text, `"`) {
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return 0, errors.New("not a valid string")
+		}
+	}
+	n, ok := new(big.Int).SetString(text, 10)
+	if !ok {
+		return 0, errors.New("not a whole decimal number")
+	}
+	if n.Sign() < 0 || !n.IsInt64() {
+		return 0, errors.New("out of range")
+	}
+	return n.Int64(), nil
 }
 
 func fetchSNEpoch(token string) (snEpoch, error) {

@@ -2,6 +2,12 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
+## Unreleased
+
+### Fixed
+
+- The finalized-epochs table now shows the alpha paid per epoch when the server reports it. The dashboard read the wrong field name before, so the amount was always empty.
+
 ## v0.0.27 - 2026-11-28
 
 ### Added
