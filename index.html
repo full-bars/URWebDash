@@ -58,6 +58,51 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .pa-chart .pa-line{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .pa-chart .pa-grid{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
 .pa-axis{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin-top:4px}
+/* markets: one graph style for every theme, colours from the theme tokens */
+.mk-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;margin-bottom:16px}
+.mk-cell{padding:12px 14px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);margin:0 -1px -1px 0;min-width:0}
+.mk-l{font-size:10.5px;color:var(--muted);text-transform:var(--labels);letter-spacing:.08em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mk-v{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:21px;font-weight:600;color:var(--head);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mk-cell-main .mk-v{color:var(--accent);font-size:24px}
+.mk-v-sm{font-size:16px;white-space:normal}.mk-v-xs{font-size:13px;font-weight:500;white-space:normal;overflow-wrap:anywhere}
+.mk-sep{color:var(--faint)}
+.mk-a{text-transform:none}
+.mk-s{font-size:11px;color:var(--faint);margin-top:3px;line-height:1.4}
+.mk-v.up,.mk-hd.up{color:#4ade80}.mk-v.down,.mk-hd.down{color:#f87171}
+.mk-card{padding:16px}
+.mk-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin-bottom:8px}
+.mk-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-right:auto;min-width:0}
+.mk-title .chart-title{margin:0}
+.mk-hv{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:18px;color:var(--head)}
+.mk-hd{font-family:var(--mono);font-size:12px;color:var(--muted)}
+.mk-ranges{display:inline-flex;flex-wrap:wrap;gap:3px;padding:3px;border:1px solid var(--line);border-radius:calc(var(--radius) * .7);background:var(--bg)}
+.mk-ranges button{background:transparent;border:0;color:var(--muted);font-family:var(--mono);font-size:12px;letter-spacing:.06em;padding:5px 10px;border-radius:calc(var(--radius) * .5);cursor:pointer}
+.mk-ranges button:hover{color:var(--head)}
+.mk-ranges button[aria-pressed="true"]{background:var(--accent);color:var(--bg);font-weight:700}
+.mk-ranges button:focus-visible,.mk-plot:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mk-source{margin-bottom:10px;font-size:12px;color:var(--muted)}
+.mk-plot{--mk-yw:68px;position:relative;touch-action:pan-y;border-radius:calc(var(--radius) * .5);cursor:crosshair}
+.mk-pane{position:relative;height:clamp(200px,36vw,340px);margin-right:var(--mk-yw);border-bottom:1px solid var(--line)}
+.mk-vpane{position:relative;height:64px;margin:6px var(--mk-yw) 0 0;border-bottom:1px solid var(--line)}
+.mk-svg{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible}
+.mk-svg .mk-grid{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+.mk-svg .mk-gap{fill:var(--faint);fill-opacity:.16}
+.mk-svg .mk-area{fill:var(--accent);fill-opacity:.1;stroke:none}
+.mk-svg .mk-line{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.mk-svg .mk-bar{fill:var(--accent3);fill-opacity:.55}
+.mk-svg .mk-cur{stroke:var(--head);stroke-width:1;stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
+.mk-dot{position:absolute;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--bg);pointer-events:none}
+.mk-yl{position:absolute;top:0;bottom:0;left:100%;width:var(--mk-yw)}
+.mk-yl span{position:absolute;left:6px;transform:translateY(-50%);font:11px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
+.mk-xl{position:relative;height:18px;margin:4px var(--mk-yw) 0 0}
+.mk-xl span{position:absolute;top:0;transform:translateX(-50%);font:11px var(--mono);color:var(--muted);white-space:nowrap}
+.mk-xl span:first-child{transform:none}.mk-xl span:last-child{transform:translateX(-100%)}
+.mk-readout{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:calc(var(--radius) * .7);overflow:hidden;margin-top:12px}
+.mk-readout > div{background:var(--panel2);padding:8px 10px;min-width:0}
+.mk-readout .mk-rv{display:block;font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:13px;color:var(--head);margin-top:2px;overflow-wrap:anywhere}
+.mk-info{margin-top:10px;font-size:12px;color:var(--muted)}
+.mk-notes{margin:8px 0 0 18px;color:var(--muted);font-size:12px;line-height:1.55}
+@media (max-width:600px){.mk-plot{--mk-yw:54px}.mk-xl span:nth-child(2),.mk-xl span:nth-child(4){display:none}.mk-v:not(.mk-v-sm):not(.mk-v-xs){font-size:18px}.mk-cell-main .mk-v{font-size:20px}}
 
 .toolbar{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
 .toolbar .info{color:var(--faint);font-size:14px;margin-right:auto}
@@ -388,6 +433,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     <a href="#" data-section="payout" onclick="return go('payout')">&#128176; Legacy Payouts</a>
     <a href="#" data-section="bittensor" onclick="return go('bittensor')">&#9935; Bittensor Stats<span class="new">new</span></a>
     <a href="#" data-section="payouts" onclick="return go('payouts')">&#129534; Payout Report</a>
+    <a href="#" data-section="markets" onclick="return go('markets')">&#128200; Markets</a>
     <a href="#" data-section="webhook" onclick="return go('webhook')">&#128276; Webhook</a>
   </div>
   <div class="nav-footer">chain 964 &middot; netuid 25<br><span id="theme-name">Legacy</span> theme</div>
@@ -510,6 +556,57 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     </div>
     <div class="theme-meta" id="theme-meta"></div>
     <div class="theme-wrap" id="theme-mount"></div>
+  </div>
+
+  <div id="section-markets" class="section">
+    <div class="header">
+      <div><h2>&#128200; Markets</h2>
+      <p>SN25 alpha in USD from the candles this dashboard has stored, with the current TAO quote</p>
+      <div class="sub">A dash means the value is not known. It does not mean zero.</div></div>
+    </div>
+    <div class="mk-strip" id="mk-strip">
+      <div class="mk-cell mk-cell-main"><div class="mk-l">SN25 <span class="mk-a">&alpha;</span> / USD &middot; last quote</div><div class="mk-v" id="mk-last">&mdash;</div><div class="mk-s">The cached pool quote</div></div>
+      <div class="mk-cell"><div class="mk-l">24h change</div><div class="mk-v" id="mk-chg">&mdash;</div><div class="mk-s">As the pool quote reports it</div></div>
+      <div class="mk-cell"><div class="mk-l">Session high / low</div><div class="mk-v mk-v-sm"><span id="mk-hi">&mdash;</span> <span class="mk-sep">/</span> <span id="mk-lo">&mdash;</span></div><div class="mk-s" id="mk-hilo-sub">Last 24h of stored hourly candles</div></div>
+      <div class="mk-cell"><div class="mk-l">TAO / USD &middot; current quote</div><div class="mk-v" id="mk-tao">&mdash;</div><div class="mk-s">No TAO history is stored, so there is no TAO chart.</div></div>
+      <div class="mk-cell"><div class="mk-l">Quote source</div><div class="mk-v mk-v-xs" id="mk-src">&mdash;</div><div class="mk-s">Fetched <span id="mk-fetched">&mdash;</span></div></div>
+    </div>
+    <div class="chart-container mk-card">
+      <div class="mk-head">
+        <div class="mk-title"><span class="chart-title">SN25 <span class="mk-a">&alpha;</span> close</span>
+          <span class="mk-hv" id="mk-range-last">&mdash;</span><span class="mk-hd" id="mk-range-chg"></span></div>
+        <div class="mk-ranges" role="group" aria-label="Chart range">
+          <button type="button" data-r="1h" aria-pressed="false" onclick="mkSelect('1h')">1H</button>
+          <button type="button" data-r="24h" aria-pressed="true" onclick="mkSelect('24h')">24H</button>
+          <button type="button" data-r="7d" aria-pressed="false" onclick="mkSelect('7d')">7D</button>
+          <button type="button" data-r="30d" aria-pressed="false" onclick="mkSelect('30d')">30D</button>
+          <button type="button" data-r="ALL" aria-pressed="false" onclick="mkSelect('ALL')">ALL</button>
+        </div>
+        <button class="btn btn-sm" type="button" id="mk-csv" onclick="mkDownload()" disabled>&#11015; CSV</button>
+      </div>
+      <div class="sub mk-source" id="mk-source">&mdash;</div>
+      <div class="mk-plot" id="mk-plot" tabindex="0" role="group" aria-roledescription="chart" aria-label="SN25 alpha close price. Use the left and right arrow keys, Home and End to move between candles." aria-describedby="mk-readout" onkeydown="mkKey(event)" onfocus="mkFocusIn()" onpointerdown="mkPointer(event)" onpointermove="mkPointer(event)">
+        <div class="mk-pane">
+          <svg class="mk-svg" id="mk-chart" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <svg class="mk-svg" id="mk-over" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <span class="mk-dot" id="mk-dot" hidden></span>
+          <div class="mk-yl" id="mk-yl" aria-hidden="true"></div>
+        </div>
+        <div class="mk-vpane">
+          <svg class="mk-svg" id="mk-vol" viewBox="0 0 1000 80" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <svg class="mk-svg" id="mk-vover" viewBox="0 0 1000 80" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <div class="mk-yl" id="mk-vl" aria-hidden="true"></div>
+        </div>
+        <div class="mk-xl" id="mk-xl" aria-hidden="true"></div>
+      </div>
+      <div class="mk-readout" id="mk-readout" aria-live="polite">&mdash;</div>
+      <div class="sub mk-info" id="mk-info">&mdash;</div>
+      <ul class="mk-notes">
+        <li>The line is the close of each stored candle. Shaded bands mark periods with no stored candle, and the line does not cross them.</li>
+        <li>Volume is the trade volume the pool reports for each candle, in USD. It is not liquidity, and it is not a size you could trade at these prices.</li>
+        <li>History begins when this dashboard first stored a candle. The CSV holds the range shown above.</li>
+      </ul>
+    </div>
   </div>
 
   <div id="section-payouts" class="section">
@@ -1759,7 +1856,7 @@ function go(name){
   const el=document.getElementById('section-'+name); if(el) el.classList.add('active');
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active', a.dataset.section===name));
   window.scrollTo(0,0);
-  const label={wallet:'Data Stats',payout:'Legacy Payouts',bittensor:'Bittensor Stats',payouts:'Payout Report',webhook:'Webhook'}[name]||'';
+  const label={wallet:'Data Stats',payout:'Legacy Payouts',bittensor:'Bittensor Stats',payouts:'Payout Report',markets:'Markets',webhook:'Webhook'}[name]||'';
   const pn=document.getElementById('page-name'); if(pn) pn.textContent=label;
   /* the data table pages over the whole store, so it loads when the section is
      first opened rather than on every page load */
@@ -1768,6 +1865,7 @@ function go(name){
   if(name==='webhook' && typeof loadWebhook==='function') loadWebhook();
   if(name==='payouts' && typeof renderPayoutReport==='function') renderPayoutReport();
   if(name==='payouts' && typeof paLoad==='function') paLoad();
+  if(name==='markets' && typeof mkOpen==='function') mkOpen();
   /* refresh and back should land where you were, not on the first section */
   try{ history.replaceState(null,'','#'+name); }catch(_){}
   try{ localStorage.setItem('section',name); }catch(_){}
@@ -1827,7 +1925,7 @@ function clockFormat(date,locale,options,choice){
 function clockSet(choice){
   clockChoice=['auto','12h','24h'].includes(choice)?choice:'auto';
   try{ localStorage.setItem('urwebdash.clock',clockChoice); }catch(_){}
-  svFill(); renderWalletTable(); renderMountedTheme(); renderPrice(); ufRefreshSample();
+  svFill(); renderWalletTable(); renderMountedTheme(); renderPrice(); ufRefreshSample(); renderMarkets();
 }
 const fmtTime=s=>{
   if(!s) return '\u2014';
@@ -3778,6 +3876,275 @@ function paDownload(){
 }
 /* ---- end price archive ---- */
 
+/* ---- markets ---- */
+/* SN25 alpha from the candles in /api/price-archive. The in-memory
+   /api/price-history cache is shown only when the archive holds no candle for
+   the selected range, and the page names the source it shows. A missing candle
+   breaks the line and its period is shaded. TAO has no stored history, so it is
+   a current quote only. */
+const MK_RANGES={
+  '1h': {tf:'5m',step:300,span:3600,hist:'1h'},
+  '24h':{tf:'1h',step:3600,span:86400,hist:'24h'},
+  '7d': {tf:'1h',step:3600,span:7*86400,hist:'7d'},
+  '30d':{tf:'1d',step:86400,span:30*86400,hist:'30d'},
+  'ALL':{tf:'1d',step:86400,span:0,hist:'30d'}
+};
+const MK_W=1000, MK_H=300, MK_VH=80;
+const MK_FIELDS=['source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','volume_usd'];
+let MK_RANGE='24h';
+let MK={arch:{},hist:{},view:null,idx:-1,seq:0,err:'',loadedAt:0,now:0};
+function mkNow(){ return MK.now||Math.floor(Date.now()/1000); }
+/* a price is known only when it is a positive finite number */
+function mkPx(v){ return typeof v==='number'&&isFinite(v)&&v>0?v:null; }
+function mkVolume(v){ return typeof v==='number'&&isFinite(v)&&v>=0?v:null; }
+function mkUsd(v){
+  if(v==null||!isFinite(v)) return '—';
+  const d=v>=100?2:v>=1?3:4;
+  if(v<0.01) return '$'+v.toLocaleString('en-US',{maximumSignificantDigits:4});
+  return '$'+v.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+}
+/* the readout shows the stored value, not a rounded one */
+function mkExact(v){ return v==null?'—':'$'+v.toLocaleString('en-US',{maximumFractionDigits:8}); }
+function mkVolText(v){ return v==null?'—':'$'+v.toLocaleString('en-US',{maximumFractionDigits:2}); }
+function mkCompact(v){ return '$'+v.toLocaleString('en-US',{notation:'compact',maximumFractionDigits:1}); }
+function mkIso(sec){ return new Date(sec*1000).toISOString().replace('.000Z','Z'); }
+function mkFmt(sec,o){
+  const opts=typeof TZ==='string'&&TZ?{...o,timeZone:TZ}:o, d=new Date(sec*1000);
+  return (typeof clockFormat==='function'?clockFormat(d,'en-US',opts):d.toLocaleString('en-US',opts)).replace(/[  ]/g,' ');
+}
+function mkTick(sec,range,spanSec){
+  if(range==='1h'||range==='24h') return mkFmt(sec,{hour:'numeric',minute:'2-digit'});
+  if(range==='7d') return mkFmt(sec,{weekday:'short',day:'numeric'});
+  return mkFmt(sec,spanSec>300*86400?{month:'short',year:'2-digit'}:{month:'short',day:'numeric'});
+}
+/* The rows, source, time axis and gaps for one range. The axis of a fixed
+   range ends now, so a stale archive shows as empty space and a shaded gap. */
+function mkView(range,nowSec){
+  const R=MK_RANGES[range]||MK_RANGES['24h'];
+  const from=R.span?nowSec-R.span:-Infinity;
+  const arch=MK.arch[R.tf];
+  let rows=((arch&&arch.candles)||[]).filter(c=>c&&c.t>=from&&c.t<=nowSec&&mkPx(c.close)!=null)
+    .map(c=>({t:c.t,timeframe:c.timeframe||R.tf,open:mkPx(c.open),high:mkPx(c.high),low:mkPx(c.low),close:c.close,volume:mkVolume(c.volume)}));
+  let source='archive', step=(arch&&arch.stepSeconds)||R.step;
+  if(!rows.length){
+    /* the cache holds closes only; its candle size is read from the data,
+       because a short range can be served from a longer cached one */
+    const pts=(MK.hist[R.hist]||[]).filter(p=>p&&p.t>=from&&p.t<=nowSec&&mkPx(p.close)!=null).sort((a,b)=>a.t-b.t);
+    rows=pts.map(p=>({t:p.t,timeframe:'',open:null,high:null,low:null,close:p.close,volume:null}));
+    source=rows.length?'cache':'none';
+    let d=Infinity; for(let i=1;i<rows.length;i++) if(rows[i].t>rows[i-1].t) d=Math.min(d,rows[i].t-rows[i-1].t);
+    step=isFinite(d)?d:R.step;
+  }
+  const v={range,source,tf:source==='archive'?R.tf:'',step,rows,gaps:[],x0:from,x1:nowSec};
+  if(!rows.length) return v;
+  const first=rows[0].t, end=rows[rows.length-1].t+step;
+  if(!R.span){ v.x0=first; v.x1=end; }
+  if(first-v.x0>step) v.gaps.push([v.x0,first]);
+  for(let i=1;i<rows.length;i++) if(rows[i].t-rows[i-1].t>step) v.gaps.push([rows[i-1].t+step,rows[i].t]);
+  if(v.x1-end>step) v.gaps.push([end,v.x1]);
+  return v;
+}
+function mkX(v,t){ return v.x1===v.x0?MK_W/2:(t-v.x0)/(v.x1-v.x0)*MK_W; }
+function mkYScale(v){
+  const cs=v.rows.map(c=>c.close);
+  let lo=Math.min(...cs), hi=Math.max(...cs);
+  const pad=hi>lo?(hi-lo)*0.08:Math.max(hi*0.01,1e-9);
+  lo-=pad; hi+=pad;
+  return {lo,hi,y:p=>(hi-p)/(hi-lo)*MK_H};
+}
+/* one path per run of candles: a gap starts a new run and a lone candle
+   is a dot, so nothing is drawn across a missing period */
+function mkRuns(v){
+  const runs=[];
+  v.rows.forEach((c,i)=>{ if(i===0||c.t-v.rows[i-1].t>v.step) runs.push([]); runs[runs.length-1].push(c); });
+  return runs;
+}
+function mkPaths(v){
+  const s=mkYScale(v), r=n=>Math.round(n*100)/100, pt=c=>r(mkX(v,c.t))+' '+r(s.y(c.close));
+  const runs=mkRuns(v);
+  const line=runs.map(g=>'M'+pt(g[0])+(g.length===1?' h0':g.slice(1).map(c=>' L'+pt(c)).join(''))).join(' ');
+  const area=runs.filter(g=>g.length>1).map(g=>'M'+pt(g[0])+g.slice(1).map(c=>' L'+pt(c)).join('')+
+    ' L'+r(mkX(v,g[g.length-1].t))+' '+MK_H+' L'+r(mkX(v,g[0].t))+' '+MK_H+' Z').join(' ');
+  return {line,area,scale:s};
+}
+function mkGapRects(v,h){
+  const r=n=>Math.round(n*100)/100;
+  return v.gaps.map(g=>'<rect class="mk-gap" x="'+r(mkX(v,g[0]))+'" y="0" width="'+r(Math.max(mkX(v,g[1])-mkX(v,g[0]),1))+'" height="'+h+'"/>').join('');
+}
+function mkBars(v){
+  const vols=v.rows.map(c=>c.volume).filter(x=>x!=null);
+  if(!vols.length) return {html:'',max:null};
+  const max=Math.max(...vols)||1, r=n=>Math.round(n*100)/100;
+  const w=Math.max(v.step/Math.max(v.x1-v.x0,1)*MK_W*0.8,0.6);
+  const html=v.rows.map(c=>{
+    if(c.volume==null) return '';
+    const h=c.volume/max*(MK_VH-2);
+    return '<rect class="mk-bar" x="'+r(mkX(v,c.t)+(mkX(v,c.t+v.step)-mkX(v,c.t)-w)/2)+'" y="'+r(MK_VH-h)+'" width="'+r(w)+'" height="'+r(h)+'"/>';
+  }).join('');
+  return {html,max:Math.max(...vols)};
+}
+function mkDetail(v,c){
+  return {time:typeof fmtTime==='function'?fmtTime(c.t*1000):mkIso(c.t),utc:mkIso(c.t),
+    open:mkExact(c.open),high:mkExact(c.high),low:mkExact(c.low),close:mkExact(c.close),volume:mkVolText(c.volume),
+    candle:v.source==='archive'?c.timeframe+' stored candle':'close only, from the price cache'};
+}
+/* the high and low of the last 24h of stored hourly candles */
+function mkSession(nowSec){
+  const a=MK.arch['1h'];
+  const cs=((a&&a.candles)||[]).filter(c=>c&&c.t>=nowSec-86400&&c.t<=nowSec);
+  const hs=cs.map(c=>mkPx(c.high)).filter(x=>x!=null), ls=cs.map(c=>mkPx(c.low)).filter(x=>x!=null);
+  return {n:cs.length,hi:hs.length?Math.max(...hs):null,lo:ls.length?Math.min(...ls):null};
+}
+function mkSet(id,txt){ const el=document.getElementById(id); if(el) el.textContent=txt; return el; }
+function mkStrip(){
+  const p=(typeof D!=='undefined'&&D&&D.price)||{};
+  const have=!!p.fetchedAt;
+  mkSet('mk-last',mkUsd(have?mkPx(p.alphaUsd):null));
+  const ch=have&&typeof p.change24h==='number'&&isFinite(p.change24h)?p.change24h:null;
+  const chEl=mkSet('mk-chg',ch==null?'—':(ch>=0?'+':'')+ch.toFixed(2)+'%');
+  if(chEl) chEl.className='mk-v'+(ch==null?'':ch>=0?' up':' down');
+  const s=mkSession(mkNow());
+  mkSet('mk-hi',mkUsd(s.hi)); mkSet('mk-lo',mkUsd(s.lo));
+  mkSet('mk-hilo-sub',MK.arch['1h']===undefined?'Last 24h of stored hourly candles':
+    s.n?'Last 24h, '+s.n+' stored hourly candle'+(s.n===1?'':'s'):'No stored hourly candle in the last 24h');
+  mkSet('mk-tao',mkUsd(have?mkPx(p.taoUsd):null));
+  mkSet('mk-src',[p.source,p.pool].filter(Boolean).join(' · ')||'—');
+  mkSet('mk-fetched',have&&typeof fmtTime==='function'?fmtTime(p.fetchedAt):'—');
+}
+function mkSourceText(v){
+  const R=MK_RANGES[v.range];
+  if(v.source==='archive') return 'Source: stored '+v.tf+' candles from the price archive of this dashboard.';
+  if(v.source==='cache') return 'Source: the in-memory price cache, close prices only. The archive has no '+R.tf+' candle for this range yet, so open, high, low and volume are not shown.';
+  if(MK.err) return MK.err;
+  if(MK.arch[R.tf]===undefined) return 'Loading stored candles…';
+  return 'No stored candle and no cached price for this range yet. The archive fills as the dashboard fetches prices.';
+}
+function mkRender(){
+  mkStrip();
+  const chart=document.getElementById('mk-chart'); if(!chart) return;
+  const v=mkView(MK_RANGE,mkNow());
+  MK.view=v;
+  if(MK.idx>=v.rows.length) MK.idx=-1;
+  document.querySelectorAll('.mk-ranges button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.r===MK_RANGE?'true':'false'));
+  mkSet('mk-source',mkSourceText(v)+(MK.err&&v.rows.length?' '+MK.err:''));
+  const csv=document.getElementById('mk-csv'); if(csv) csv.disabled=!v.rows.length;
+  const vol=document.getElementById('mk-vol'), yl=document.getElementById('mk-yl'), vl=document.getElementById('mk-vl'), xl=document.getElementById('mk-xl');
+  if(!v.rows.length){
+    chart.innerHTML=''; if(vol) vol.innerHTML=''; if(yl) yl.innerHTML=''; if(vl) vl.innerHTML=''; if(xl) xl.innerHTML='';
+    mkSet('mk-range-last','—'); const hd=mkSet('mk-range-chg',''); if(hd) hd.className='mk-hd';
+    mkSet('mk-info','');
+    mkCursor();
+    return;
+  }
+  const P=mkPaths(v), s=P.scale, r=n=>Math.round(n*100)/100;
+  const ticks=[0,1,2,3].map(k=>s.lo+(s.hi-s.lo)*(k+0.5)/4);
+  chart.innerHTML=ticks.map(t=>'<line class="mk-grid" x1="0" x2="'+MK_W+'" y1="'+r(s.y(t))+'" y2="'+r(s.y(t))+'"/>').join('')+
+    mkGapRects(v,MK_H)+'<path class="mk-area" d="'+P.area+'"/><path class="mk-line" d="'+P.line+'"/>';
+  if(yl) yl.innerHTML=ticks.map(t=>'<span style="top:'+r(s.y(t)/MK_H*100)+'%">'+mkUsd(t)+'</span>').join('');
+  const B=mkBars(v);
+  if(vol) vol.innerHTML=mkGapRects(v,MK_VH)+B.html;
+  if(vl) vl.innerHTML=B.max==null?'<span style="top:50%">no volume</span>':'<span style="top:4%">'+mkCompact(B.max)+'</span>';
+  if(xl) xl.innerHTML=[0,1,2,3,4].map(k=>{ const t=v.x0+(v.x1-v.x0)*k/4;
+    return '<span style="left:'+(k*25)+'%">'+esc(mkTick(t,v.range,v.x1-v.x0))+'</span>'; }).join('');
+  const first=v.rows[0], last=v.rows[v.rows.length-1];
+  mkSet('mk-range-last',mkUsd(last.close));
+  const pct=(last.close-first.close)/first.close*100;
+  const hd=mkSet('mk-range-chg',v.rows.length>1?(pct>=0?'+':'')+pct.toFixed(2)+'% over the range shown':'');
+  if(hd) hd.className='mk-hd'+(v.rows.length>1?(pct>=0?' up':' down'):'');
+  const g=v.gaps.length;
+  mkSet('mk-info',v.rows.length+(v.source==='archive'?' stored candle':' cached price')+(v.rows.length===1?'':'s')+', '+
+    mkIso(first.t)+' to '+mkIso(last.t)+'. '+(g?g+' shaded gap'+(g===1?'':'s')+' with no data.':'No gaps.'));
+  mkCursor();
+}
+/* the cursor, the dot and the readout; the latest candle when none is chosen */
+function mkCursor(){
+  const v=MK.view, over=document.getElementById('mk-over'), vover=document.getElementById('mk-vover'), dot=document.getElementById('mk-dot');
+  const ro=document.getElementById('mk-readout');
+  if(!v||!v.rows.length){
+    if(over) over.innerHTML=''; if(vover) vover.innerHTML=''; if(dot) dot.hidden=true;
+    if(ro) ro.innerHTML='<div><span class="mk-l">Candle</span><span class="mk-rv">—</span></div>';
+    return;
+  }
+  const i=MK.idx<0?v.rows.length-1:MK.idx, c=v.rows[i], x=Math.round(mkX(v,c.t)*100)/100, y=mkYScale(v).y(c.close);
+  if(over) over.innerHTML='<line class="mk-cur" x1="'+x+'" x2="'+x+'" y1="0" y2="'+MK_H+'"/>';
+  if(vover) vover.innerHTML='<line class="mk-cur" x1="'+x+'" x2="'+x+'" y1="0" y2="'+MK_VH+'"/>';
+  if(dot){ dot.hidden=false; dot.style.left=(x/MK_W*100)+'%'; dot.style.top=(y/MK_H*100)+'%'; }
+  const d=mkDetail(v,c);
+  if(ro) ro.innerHTML=[[MK.idx<0?'Latest candle':'Candle '+(i+1)+' of '+v.rows.length,d.time],['UTC',d.utc],['Open',d.open],['High',d.high],
+    ['Low',d.low],['Close',d.close],['Volume',d.volume],['Kind',d.candle]]
+    .map(kv=>'<div><span class="mk-l">'+esc(kv[0])+'</span><span class="mk-rv">'+esc(kv[1])+'</span></div>').join('');
+}
+function mkFocus(i){
+  const v=MK.view; if(!v||!v.rows.length) return;
+  MK.idx=Math.max(0,Math.min(v.rows.length-1,i));
+  mkCursor();
+}
+function mkFocusIn(){ const v=MK.view; if(MK.idx<0&&v&&v.rows.length) mkFocus(v.rows.length-1); }
+function mkKey(e){
+  const v=MK.view; if(!v||!v.rows.length) return;
+  const n=v.rows.length, i=MK.idx<0?n-1:MK.idx;
+  const to={ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:n-1,PageUp:i-10,PageDown:i+10}[e.key];
+  if(to===undefined) return;
+  e.preventDefault();
+  mkFocus(to);
+}
+/* the nearest stored candle to the pointer */
+function mkPointer(e){
+  const v=MK.view, chart=document.getElementById('mk-chart');
+  if(!v||!v.rows.length||!chart) return;
+  const b=chart.getBoundingClientRect(); if(!b.width) return;
+  const t=v.x0+Math.max(0,Math.min(1,(e.clientX-b.left)/b.width))*(v.x1-v.x0);
+  let best=0;
+  v.rows.forEach((c,i)=>{ if(Math.abs(c.t-t)<Math.abs(v.rows[best].t-t)) best=i; });
+  if(best!==MK.idx) mkFocus(best);
+}
+function mkCsv(v){
+  const src=v&&v.source==='archive'?'price-archive':'price-cache';
+  return [MK_FIELDS.join(',')].concat(((v&&v.rows)||[]).map(c=>
+    [src,c.timeframe,mkIso(c.t),c.open,c.high,c.low,c.close,c.volume].map(prCsvField).join(',')
+  )).join('\r\n')+'\r\n';
+}
+function mkDownload(){
+  const v=MK.view; if(!v||!v.rows.length) return;
+  const url=URL.createObjectURL(new Blob([mkCsv(v)],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');
+  a.href=url; a.download='alpha-price-'+v.range.toLowerCase()+'.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),0);
+}
+/* The archive for the range and the hourly candles for the session high and
+   low. The cache is asked only when the archive has no candle for the range. */
+function mkLoad(){
+  const range=MK_RANGE, R=MK_RANGES[range], seq=++MK.seq;
+  const get=u=>fetch(u,{cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)));
+  const tfs=R.tf==='1h'?['1h']:[R.tf,'1h'];
+  return Promise.all(tfs.map(tf=>get('/api/price-archive?timeframe='+tf)
+      .then(d=>{ if(d&&d.timeframe===tf&&Array.isArray(d.candles)) MK.arch[tf]=d; else throw new Error('bad archive'); })))
+    .then(()=>{
+      MK.err='';
+      if(mkView(range,mkNow()).source==='archive') return;
+      return get('/api/price-history?range='+R.hist).then(p=>{ if(Array.isArray(p)) MK.hist[R.hist]=p; })
+        .catch(()=>{ MK.err='Could not load the price cache.'; });
+    }, ()=>{ MK.err='Could not load the price archive.'; })
+    .then(()=>{ MK.loadedAt=Date.now(); if(seq===MK.seq) mkRender(); });
+}
+function mkSelect(range){
+  if(!MK_RANGES[range]) return;
+  MK_RANGE=range; MK.idx=-1;
+  mkRender();
+  return mkLoad();
+}
+function mkOpen(){ mkRender(); return mkLoad(); }
+/* every dashboard refresh redraws the quote strip; the stored candles are
+   asked again at most every five minutes while the page is open */
+function renderMarkets(){
+  mkRender();
+  const el=document.getElementById('section-markets');
+  if(el&&el.classList&&el.classList.contains('active')&&Date.now()-MK.loadedAt>300000) mkLoad();
+}
+/* ---- end markets ---- */
+
+
 function renderMountedTheme(){
   const t=(window.URTHEMES||{})[currentTheme]; if(!t) return;
   const mount=document.getElementById('theme-mount'); if(!mount) return;
@@ -3834,6 +4201,7 @@ async function refreshDashData(){
     renderPrice();
     renderMountedTheme();
     renderPayoutReport();
+    renderMarkets();
     dashRefreshFailed=false;
     showDashRefreshFailed(false);
   }catch(e){

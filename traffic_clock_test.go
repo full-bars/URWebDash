@@ -15,7 +15,7 @@ func TestTrafficViewsClockChoices(t *testing.T) {
 	clock := sliceBetween(t, indexHTML, "let clockChoice=", "const fmtTime=")
 	runNode(t, node, `process.env.TZ='UTC'; const window={}; let D;
 const localStorage={getItem(){return null},setItem(){}};
-let rendered; function svFill(){rendered=views()}; function renderWalletTable(){} function renderMountedTheme(){} function renderPrice(){} function ufRefreshSample(){}`+clock+code+`
+let rendered; function svFill(){rendered=views()}; function renderWalletTable(){} function renderMountedTheme(){} function renderPrice(){} function ufRefreshSample(){} function renderMarkets(){}`+clock+code+`
 const start=Date.UTC(2030,0,1), iv={kind:'interval',fromMillis:start+15*3600000,toMillis:start+16*3600000,bytes:3600,bytesPerSec:1};
 const data=tpBuckets([iv],start+18*3600000);
 function views(){return [tpClock(data),tpHeatmap(data),tpRecords([iv],data,[])];}
