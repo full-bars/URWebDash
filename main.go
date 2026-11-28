@@ -152,24 +152,9 @@ func main() {
 	case "cleanup":
 		cleanupDB()
 	case "testwebhook":
-		url := discordWebhookURL()
-		if url == "" {
-			fmt.Fprintln(os.Stderr, "no webhook URL configured")
-			os.Exit(1)
+		if code := runTestWebhook(discordWebhookURL(), os.Stdout, os.Stderr); code != 0 {
+			os.Exit(code)
 		}
-		body := []byte(sampleAlertBody(""))
-		resp, err := http.Post(url, "application/json", strings.NewReader(string(body)))
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "POST error: %v\n", err)
-			os.Exit(1)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode > 299 {
-			b, _ := io.ReadAll(resp.Body)
-			fmt.Fprintf(os.Stderr, "%d: %s\n", resp.StatusCode, string(b))
-			os.Exit(1)
-		}
-		fmt.Println("Test notification sent successfully")
 	default:
 		fmt.Println(`Usage:
   urwebdash run                    — start polling daemon
@@ -2048,11 +2033,41 @@ func sendDiscordNotificationJSON(body string) {
 		fmt.Println("[webhook] DISCORD_WEBHOOK_URL not set and no webhook file in state dir")
 		return
 	}
-	go func() {
-		if _, err := sendDiscordWebhookJSON(url, body); err != nil {
-			fmt.Printf("[webhook] %v\n", err)
-		}
-	}()
+	go postDiscordNotification(url, body, os.Stdout)
+}
+
+// postDiscordNotification sends body and logs a failure to out without the
+// webhook URL.
+func postDiscordNotification(url, body string, out io.Writer) {
+	if status, err := sendDiscordWebhookJSON(url, body); err != nil {
+		fmt.Fprintf(out, "[webhook] %s\n", webhookFailureText(status, err))
+	}
+}
+
+// webhookFailureText describes a failed webhook post for logs and terminal
+// output. A transport error can embed the webhook URL and its secret token,
+// so it is replaced by a generic message. An HTTP error response keeps its
+// status and Discord's reply, which do not contain the URL.
+func webhookFailureText(status int, err error) string {
+	if status == 0 {
+		return "webhook request failed: no response from Discord (network or DNS error, or timeout)"
+	}
+	return err.Error()
+}
+
+// runTestWebhook backs the testwebhook command. It posts a sample alert to
+// url and returns the process exit code.
+func runTestWebhook(url string, stdout, stderr io.Writer) int {
+	if url == "" {
+		fmt.Fprintln(stderr, "no webhook URL configured")
+		return 1
+	}
+	if status, err := sendDiscordWebhookJSON(url, sampleAlertBody("")); err != nil {
+		fmt.Fprintln(stderr, webhookFailureText(status, err))
+		return 1
+	}
+	fmt.Fprintln(stdout, "Test notification sent successfully")
+	return 0
 }
 
 // webhookCSRFCheck rejects cross-site write requests before any webhook

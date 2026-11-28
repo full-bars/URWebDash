@@ -17,6 +17,7 @@ This release keeps the Bittensor traffic figures current, shows the closed epoch
 - The 12h clock choice now applies to all traffic graphs.
 - A failed refresh shows a notice and keeps the last loaded data. "Last 24 hours" names its start and end, and the price strip shows when the cached quote was fetched.
 - The Hero and Streaks dropdowns are gone. The hero uses the band layout and bright streaks.
+- Failed webhook posts no longer print the webhook URL, epoch tables show the settlement model without a guessed status, and setup reports a failed save of the webhook or threshold.
 
 ### Upgrade notes
 

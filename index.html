@@ -728,7 +728,7 @@ window.URTHEMES = window.URTHEMES || {};
           '<td class="right blue">' + (e.points ? f(e.points, 2) : '<span class="dim">0</span>') + '</td>' +
           '<td class="right dim">' + (e.shareBps / 100).toFixed(2) + '%</td>' +
           '<td class="right dim">' + (e.alpha == null ? '\u2014' : f(e.alpha, 2)) + '</td>' +
-          '<td class="dim">' + e.settlement + (e.epoch >= 4 ? ' \u00b7 pending' : ' \u00b7 cohort only') + '</td>' +
+          '<td class="dim">' + e.settlement + '</td>' +
           '<td style="width:120px"><div style="height:6px;background:#3b82f6;opacity:.75;width:' + bar + 'px"></div></td></tr>';
       }, function (p, note) {
         return '<tr><td>epoch ' + p.epoch + EPR(p) + note + '</td><td class="right dim">\u2014</td><td class="right dim">\u2014</td>' +
@@ -824,8 +824,7 @@ window.URTHEMES['hero'] = {
     var rows = EP_ROWS(D, function (e) {
       var pts = e.points ? DS_FMT(e.points, 2) : '<span class="dim">0</span>';
       return '<tr><td>epoch ' + e.epoch + EPR(e) + '</td><td class="violet">' + pts + '</td><td class="dim">' +
-        (e.shareBps / 100).toFixed(2) + '%</td><td class="dim">—</td><td class="dim">' + e.settlement +
-        (e.epoch >= 4 ? ' · pending' : ' · cohort') + '</td></tr>';
+        (e.shareBps / 100).toFixed(2) + '%</td><td class="dim">—</td><td class="dim">' + e.settlement + '</td></tr>';
     }, function (p, note) {
       return '<tr><td>epoch ' + p.epoch + EPR(p) + note + '</td><td class="dim">—</td><td class="dim">—</td><td class="dim">—</td><td class="amber">finalizing</td></tr>';
     });
@@ -900,7 +899,7 @@ window.URTHEMES['console'] = {
       var w = Math.round(e.points / max * 90);
       return '<tr><td>' + e.epoch + EPR(e) + '</td><td>' + (e.points ? DS_FMT(e.points, 2) : '0') + '</td>' +
         '<td><span class="spark" style="width:' + w + 'px"></span></td><td>' + e.shareBps + '</td><td>—</td>' +
-        '<td class="muted">' + e.settlement + (e.epoch >= 4 ? ' · pending' : '') + '</td></tr>';
+        '<td class="muted">' + e.settlement + '</td></tr>';
     }, function (p, note) {
       return '<tr><td>' + p.epoch + EPR(p) + note + '</td><td>—</td><td></td><td>—</td><td>—</td><td>finalizing</td></tr>';
     });

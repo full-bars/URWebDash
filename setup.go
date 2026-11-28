@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,9 +35,11 @@ func runSetup(args []string) {
 	ensurePathEntry()
 	ensurePathEntry()
 	setupToken()
-	setupWebhook()
-
-	fmt.Println("\n[setup] complete - starting URWebDash in this terminal.")
+	if setupWebhook() {
+		fmt.Println("\n[setup] complete - starting URWebDash in this terminal.")
+	} else {
+		fmt.Println("\n[setup] complete, but the Discord alert settings were NOT saved (see the error above) - starting URWebDash in this terminal.")
+	}
 	fmt.Println("Press Ctrl+C to stop; the dashboard URL will print below.")
 
 	binPath, _ := os.Executable()
@@ -253,38 +256,61 @@ func writeTokenFile(path, tok string) error {
 }
 
 // setupWebhook asks for the Discord webhook and spike threshold interactively.
-func setupWebhook() {
+// It returns false when a setting the user entered could not be saved.
+func setupWebhook() bool {
+	return setupWebhookTo(os.Stdout, prompt)
+}
+
+// setupWebhookTo is setupWebhook with its output and prompt passed in. It
+// never prints the webhook URL, because the URL holds a secret token.
+func setupWebhookTo(out io.Writer, ask func(string) string) bool {
 	dir := stateDir()
 	whPath := filepath.Join(dir, "discord_webhook")
 	if b, err := os.ReadFile(whPath); err == nil && len(strings.TrimSpace(string(b))) > 0 {
-		fmt.Printf("[setup] webhook already configured (%s)\n", whPath)
-		return
+		fmt.Fprintf(out, "[setup] webhook already configured (%s)\n", whPath)
+		return true
 	}
 
-	fmt.Println("\nOptional: Discord alerts for payouts and traffic spikes.")
-	fmt.Println("Server Settings -> Integrations -> Webhooks -> New Webhook, copy the URL.")
-	url := prompt("webhook URL (blank to skip): ")
+	fmt.Fprintln(out, "\nOptional: Discord alerts for payouts and traffic spikes.")
+	fmt.Fprintln(out, "Server Settings -> Integrations -> Webhooks -> New Webhook, copy the URL.")
+	url := ask("webhook URL (blank to skip): ")
 	if url == "" || (!strings.HasPrefix(url, "https://discord.com/api/webhooks/") &&
 		!strings.HasPrefix(url, "discordapp.com/api/webhooks/") &&
 		!strings.HasPrefix(url, "https://discordapp.com/api/webhooks/")) {
 		if url != "" {
-			fmt.Println("[setup] URL does not look like a Discord webhook; skipped")
+			fmt.Fprintln(out, "[setup] URL does not look like a Discord webhook; skipped")
 		}
-		return
+		return true
 	}
-	os.MkdirAll(dir, 0700)
-	os.WriteFile(whPath, []byte(url), 0600)
-	fmt.Printf("[setup] webhook saved to %s\n", whPath)
+	saveFailed := func(what, path string, err error) {
+		/* os errors name the path only, never the file contents */
+		fmt.Fprintf(out, "[setup] ERROR: could not save the %s to %s: %v\n", what, path, err)
+		fmt.Fprintf(out, "[setup] Fix the permissions on %s and run setup again.\n", dir)
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		saveFailed("webhook", whPath, err)
+		return false
+	}
+	if err := os.WriteFile(whPath, []byte(url), 0600); err != nil {
+		saveFailed("webhook", whPath, err)
+		return false
+	}
+	fmt.Fprintf(out, "[setup] webhook saved to %s\n", whPath)
 
-	th := prompt("spike threshold (e.g. 500M, 0.5G, blank for default 1GB): ")
+	th := ask("spike threshold (e.g. 500M, 0.5G, blank for default 1GB): ")
 	if th != "" {
 		if _, err := parseSize(th); err == nil {
-			os.WriteFile(filepath.Join(dir, "spike_threshold"), []byte(th), 0600)
-			fmt.Println("[setup] threshold saved")
+			thPath := filepath.Join(dir, "spike_threshold")
+			if err := os.WriteFile(thPath, []byte(th), 0600); err != nil {
+				saveFailed("spike threshold", thPath, err)
+				return false
+			}
+			fmt.Fprintln(out, "[setup] threshold saved")
 		} else {
-			fmt.Printf("[setup] could not parse %q; using default 1GB\n", th)
+			fmt.Fprintf(out, "[setup] could not parse %q; using default 1GB\n", th)
 		}
 	}
+	return true
 }
 
 const unitRunTemplate = `[Unit]
