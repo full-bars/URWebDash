@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -134,5 +135,98 @@ func TestServedPendingOnAPIAndDashboard(t *testing.T) {
 	d, _, _ := buildDashData(db, "")
 	if d.Served.Pending == nil || d.Served.Pending.Epoch != 12 {
 		t.Fatalf("dashboard served.pending = %+v", d.Served.Pending)
+	}
+}
+
+// The server can send current_epoch and current_block with different as-of
+// times. The pending row must say the epoch bytes are counted through the
+// epoch's own as-of time.
+func TestServedPendingUsesEpochAsOf(t *testing.T) {
+	db := servedTestDB(t)
+	blockAsOf := pendT0.Add(time.Hour)
+	epochAsOf := pendT0.Add(40 * time.Minute)
+	blk := servedBlockWire{BlockNumber: 5, StartMillis: 1_000, EndMillis: 2_000, ServedByteCount: pendLastBytes, AsOfMillis: blockAsOf.UnixMilli(), Epoch: 12}
+	cur := &servedEpochWire{Epoch: 12, StartMillis: pendStart, EndMillis: pendEnd, ServedByteCount: pendLastBytes, AsOfMillis: epochAsOf.UnixMilli()}
+	if _, err := storeServedSample(db, blk, cur, blockAsOf); err != nil {
+		t.Fatal(err)
+	}
+	next := pendT0.Add(5 * time.Hour)
+	nextBlk := servedBlockWire{BlockNumber: 6, StartMillis: 1_000, EndMillis: 2_000, ServedByteCount: gb, AsOfMillis: next.UnixMilli(), Epoch: 13}
+	if _, err := storeServedSample(db, nextBlk, nil, next); err != nil {
+		t.Fatal(err)
+	}
+	p, err := buildServedPayload(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := servedPending{Epoch: 12, Bytes: pendLastBytes, AsOfMillis: epochAsOf.UnixMilli(), StartMillis: pendStart, EndMillis: pendEnd}
+	if p.Pending == nil || *p.Pending != want {
+		t.Fatalf("pending = %+v, want %+v", p.Pending, want)
+	}
+	rec := httptest.NewRecorder()
+	if err := json.NewEncoder(rec).Encode(p.Pending); err != nil {
+		t.Fatal(err)
+	}
+	var wire map[string]int64
+	if err := json.Unmarshal(rec.Body.Bytes(), &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire["asOfMillis"] != epochAsOf.UnixMilli() {
+		t.Fatalf("wire asOfMillis = %d, want the epoch as-of %d", wire["asOfMillis"], epochAsOf.UnixMilli())
+	}
+}
+
+// A database written before epoch_as_of_millis existed migrates on open, and
+// its rows fall back to the block as-of time.
+func TestServedPendingLegacyRowFallsBackToBlockAsOf(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blockAsOf := pendT0.Add(time.Hour).UnixMilli()
+	next := pendT0.Add(5 * time.Hour).UnixMilli()
+	for _, q := range []string{
+		`CREATE TABLE block_samples (
+			as_of_millis INTEGER PRIMARY KEY,
+			block_number INTEGER NOT NULL,
+			block_start_millis INTEGER NOT NULL DEFAULT 0,
+			block_end_millis INTEGER NOT NULL DEFAULT 0,
+			block_epoch INTEGER NOT NULL DEFAULT 0,
+			block_bytes INTEGER NOT NULL,
+			epoch INTEGER,
+			epoch_bytes INTEGER,
+			fetched_at TEXT NOT NULL,
+			epoch_start_millis INTEGER,
+			epoch_end_millis INTEGER)`,
+	} {
+		if _, err := legacy.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := legacy.Exec(`INSERT INTO block_samples
+		(as_of_millis, block_number, block_epoch, block_bytes, epoch, epoch_bytes, epoch_start_millis, epoch_end_millis, fetched_at)
+		VALUES (?, 5, 12, ?, 12, ?, ?, ?, 'x'), (?, 6, 13, ?, NULL, NULL, NULL, NULL, 'x')`,
+		blockAsOf, pendLastBytes, pendLastBytes, pendStart, pendEnd, next, gb); err != nil {
+		t.Fatal(err)
+	}
+	legacy.Close()
+
+	t.Setenv("STATS_DB", path)
+	db, err := openDB()
+	if err != nil {
+		t.Fatalf("openDB on legacy db: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	p, err := buildServedPayload(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := servedPending{Epoch: 12, Bytes: pendLastBytes, AsOfMillis: blockAsOf, StartMillis: pendStart, EndMillis: pendEnd}
+	if p.Pending == nil || *p.Pending != want {
+		t.Fatalf("pending = %+v, want %+v", p.Pending, want)
+	}
+	if p.Block == nil || p.Block.EpochAsOfMillis != nil {
+		t.Fatalf("legacy block sample = %+v, want no epoch as-of", p.Block)
 	}
 }

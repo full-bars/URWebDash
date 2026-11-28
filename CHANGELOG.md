@@ -11,7 +11,7 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ### Changed
 
-- Bittensor theme traffic cards show the live total served bytes instead of the legacy paid counter, which stopped moving when USDC payouts ended.
+- Bittensor theme traffic cards show the latest reported total served bytes instead of the legacy paid counter, which stopped moving when USDC payouts ended. The server reports this figure a few hours late.
 
 ### Fixed
 

@@ -60,6 +60,10 @@ type servedSample struct {
 	EpochBytes       *int64 `json:"epochBytes"`
 	EpochStartMillis *int64 `json:"epochStartMillis"`
 	EpochEndMillis   *int64 `json:"epochEndMillis"`
+	// EpochAsOfMillis is current_epoch.as_of_millis, the time EpochBytes is
+	// counted through. It can differ from AsOfMillis. Rows stored before it was
+	// kept have none.
+	EpochAsOfMillis *int64 `json:"epochAsOfMillis"`
 }
 
 // Interval kinds.
@@ -105,7 +109,7 @@ func ensureServedSchema(db *sql.DB) error {
 	if err := addColumnIfMissing(db, "served_anchor", "method", "TEXT NOT NULL DEFAULT 'drop'"); err != nil {
 		return err
 	}
-	for _, c := range []string{"epoch_start_millis", "epoch_end_millis"} {
+	for _, c := range []string{"epoch_start_millis", "epoch_end_millis", "epoch_as_of_millis"} {
 		if err := addColumnIfMissing(db, "block_samples", c, "INTEGER"); err != nil {
 			return err
 		}
@@ -134,20 +138,24 @@ func storeServedSample(db *sql.DB, blk servedBlockWire, cur *servedEpochWire, no
 	if err := blk.plausible(); err != nil {
 		return false, err
 	}
-	var epoch, epochBytes, epochStart, epochEnd interface{}
+	var epoch, epochBytes, epochStart, epochEnd, epochAsOf interface{}
 	if cur != nil && cur.ServedByteCount >= 0 && cur.Epoch > 0 {
 		epoch, epochBytes = cur.Epoch, cur.ServedByteCount
+		if cur.AsOfMillis > 0 {
+			epochAsOf = cur.AsOfMillis
+		}
 		if cur.StartMillis > 0 && cur.EndMillis > cur.StartMillis {
 			epochStart, epochEnd = cur.StartMillis, cur.EndMillis
 		}
 	}
 	res, err := db.Exec(`INSERT INTO block_samples
 		(as_of_millis, block_number, block_start_millis, block_end_millis, block_epoch,
-		 block_bytes, epoch, epoch_bytes, epoch_start_millis, epoch_end_millis, fetched_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 block_bytes, epoch, epoch_bytes, epoch_start_millis, epoch_end_millis,
+		 epoch_as_of_millis, fetched_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(as_of_millis) DO NOTHING`,
 		blk.AsOfMillis, blk.BlockNumber, blk.StartMillis, blk.EndMillis, blk.Epoch,
-		blk.ServedByteCount, epoch, epochBytes, epochStart, epochEnd, now.UTC().Format(time.RFC3339))
+		blk.ServedByteCount, epoch, epochBytes, epochStart, epochEnd, epochAsOf, now.UTC().Format(time.RFC3339))
 	if err != nil {
 		return false, fmt.Errorf("store block sample: %w", err)
 	}
@@ -197,9 +205,9 @@ func scanServedSamples(rows *sql.Rows) ([]servedSample, error) {
 	var out []servedSample
 	for rows.Next() {
 		var s servedSample
-		var epoch, epochBytes, epochStart, epochEnd sql.NullInt64
+		var epoch, epochBytes, epochStart, epochEnd, epochAsOf sql.NullInt64
 		if err := rows.Scan(&s.AsOfMillis, &s.BlockNumber, &s.BlockStartMillis, &s.BlockEndMillis,
-			&s.BlockEpoch, &s.BlockBytes, &epoch, &epochBytes, &epochStart, &epochEnd); err != nil {
+			&s.BlockEpoch, &s.BlockBytes, &epoch, &epochBytes, &epochStart, &epochEnd, &epochAsOf); err != nil {
 			return nil, err
 		}
 		if epochStart.Valid {
@@ -209,6 +217,10 @@ func scanServedSamples(rows *sql.Rows) ([]servedSample, error) {
 		if epochEnd.Valid {
 			v := epochEnd.Int64
 			s.EpochEndMillis = &v
+		}
+		if epochAsOf.Valid {
+			v := epochAsOf.Int64
+			s.EpochAsOfMillis = &v
 		}
 		if epoch.Valid {
 			v := epoch.Int64
@@ -224,7 +236,8 @@ func scanServedSamples(rows *sql.Rows) ([]servedSample, error) {
 }
 
 const servedSampleColumns = `as_of_millis, block_number, block_start_millis, block_end_millis,
-	block_epoch, block_bytes, epoch, epoch_bytes, epoch_start_millis, epoch_end_millis`
+	block_epoch, block_bytes, epoch, epoch_bytes, epoch_start_millis, epoch_end_millis,
+	epoch_as_of_millis`
 
 // readServedSamples returns the newest limit samples, oldest first.
 func readServedSamples(db *sql.DB, limit int) ([]servedSample, error) {
@@ -298,10 +311,13 @@ type servedPending struct {
 
 // servedPendingEpoch finds the newest sample of an epoch older than the block
 // the newest sample is in, and returns it when that epoch is not finalized.
+// AsOfMillis is the epoch's own as-of time. Rows stored before that was kept
+// fall back to the block's as-of time.
 func servedPendingEpoch(db *sql.DB, newest servedSample) (*servedPending, error) {
 	var p servedPending
 	var start, end sql.NullInt64
-	err := db.QueryRow(`SELECT epoch, epoch_bytes, as_of_millis, epoch_start_millis, epoch_end_millis
+	err := db.QueryRow(`SELECT epoch, epoch_bytes, COALESCE(epoch_as_of_millis, as_of_millis),
+		epoch_start_millis, epoch_end_millis
 		FROM block_samples
 		WHERE epoch IS NOT NULL AND epoch < ? AND epoch_bytes IS NOT NULL
 		ORDER BY as_of_millis DESC LIMIT 1`, newest.BlockEpoch).

@@ -4,7 +4,7 @@ This release keeps the Bittensor traffic figures current, shows the closed epoch
 
 ### Bittensor traffic
 
-- **Traffic card.** The Bittensor page now shows the live total served bytes. The old paid counter stopped moving when USDC payouts ended, so it no longer represents current traffic. The legacy archive stays under Legacy Payouts.
+- **Traffic card.** The Bittensor page now shows the latest reported total served bytes. The server reports this figure a few hours late. The old paid counter stopped moving when USDC payouts ended, so it no longer represents current traffic. The legacy archive stays under Legacy Payouts.
 - **Finalizing epoch.** The finalized-epochs table includes a row for the epoch that has closed but not settled yet. It shows the last served-byte figure the server reported, with the time it was counted through and a note that it is provisional. The finalized row replaces it automatically.
 
 ### Week comparison

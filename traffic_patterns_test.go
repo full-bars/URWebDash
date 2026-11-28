@@ -75,6 +75,18 @@ check(autumnData.hours[1].ms===3600000,'fall repeated hour');
 process.env.TZ='Asia/Tokyo';
 const tokyo=tpComparison(weekIvs,wed,serverWeek);
 check(tokyo.includes('this week '+svBytes(since)+',') && tokyo.includes('84.0 of 84.0 hours matched') && tokyo.includes('09:00 (server week)'),'no rollover hour lost in Tokyo');
+const near=(a,b)=>Math.abs(a-b)<1e-6;
+const splitIvs=[...hourly(serverWeek-wk,serverWeek+86400000-wk,50),...hourly(serverWeek,serverWeek+86400000,100)];
+for(const [zone,sunHours] of [['Asia/Kolkata',18.5],['Asia/Kathmandu',18.25]]){
+  process.env.TZ=zone;
+  const r=tpComparisonDays(splitIvs,serverWeek,serverWeek+86400000);
+  check(r.days.length===2 && near(r.days[0].ms,sunHours*3600000) && near(r.days[1].ms,(24-sunHours)*3600000),zone+' hour split at local midnight');
+  check(near(r.days[0].cur,100*sunHours) && near(r.days[0].prev,50*sunHours),zone+' Sunday gets only its share');
+  check(near(r.days[1].cur,100*(24-sunHours)) && near(r.days[1].prev,50*(24-sunHours)),zone+' Monday gets the rest');
+  check(r.current===2400 && r.previous===1200 && r.measured===86400000,zone+' matched totals unchanged');
+  check(near(r.days.reduce((a,d)=>a+d.cur,0),r.current) && near(r.days.reduce((a,d)=>a+d.prev,0),r.previous),zone+' day totals sum to matched totals');
+  check(tpComparison(splitIvs,serverWeek+86400000,serverWeek).includes('24.0 of 24.0 hours matched'),zone+' coverage text');
+}
 process.env.TZ='America/Santiago';
 const midnightStart=new Date(2027,8,5).getTime(), midnightEnd=new Date(2027,8,6).getTime();
 const midnightIvs=[]; for(let t=midnightStart;t<midnightEnd;t+=3600000) midnightIvs.push(iv(t,Math.min(t+3600000,midnightEnd),100));
