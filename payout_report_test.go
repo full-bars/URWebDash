@@ -139,7 +139,7 @@ assert((html.match(/>finalizing</g) || []).length === 1, 'want one finalizing ce
 assert((html.match(/>finalized</g) || []).length === 2, 'want two finalized cells');
 assert(html.includes('SETTLED, &quot;X&quot;') && !html.includes('SETTLED, "X"'), 'settlement not escaped');
 assert(html.includes('1.5000 α') && !html.includes('0.0000'), 'alpha cell: ' + html);
-assert(html.includes('>$0.5000</td>') && html.includes('>$0.75</td>') && html.includes('title="Candle ' + iso(1700000000000) + '"'), 'price cells: ' + html);
+assert(html.includes('>$0.5000</td>') && html.includes('>$0.75</td>') && html.includes('title="Interval ' + iso(1700000000000) + '"'), 'price cells: ' + html);
 assert((html.match(/<td class="text-right"><span class="text-gray">—<\/span><\/td>/g) || []).length === 6, 'null price cells must be dashes: ' + html);
 assert(els['pr-alpha-epochs'].textContent === '1' && els['pr-alpha-epochs-sub'].textContent === 'of 2 finalized', 'alpha epochs card');
 assert(els['pr-alpha-total'].textContent === '1.5000 α', 'alpha total card: ' + els['pr-alpha-total'].textContent);

@@ -147,7 +147,7 @@ assert(text('mk-tao') === '$412.50', 'tao: ' + text('mk-tao'));
 assert(text('mk-src') === 'geckoterminal pool 0-25 · SN25 / TAO', 'source: ' + text('mk-src'));
 assert(text('mk-fetched') === fmtTime(D.price.fetchedAt) && text('mk-fetched').includes('2025'), 'fetched: ' + text('mk-fetched'));
 assert(text('mk-hi') === '—' && text('mk-lo') === '—', 'session range must be a dash before candles load');
-assert(text('mk-source') === 'Loading stored candles…' && els['mk-csv'].disabled, 'loading state: ' + text('mk-source'));
+assert(text('mk-source') === 'Loading stored intervals…' && els['mk-csv'].disabled, 'loading state: ' + text('mk-source'));
 assert(fetched.length === 0, 'the strip alone must not fetch');
 
 /* 24h from the archive: one hourly candle per hour, no gap, no cache request */
@@ -157,27 +157,27 @@ await mkSelect('24h');
 let v = MK.view;
 assert(v.source === 'archive' && v.rows.length === 24 && v.gaps.length === 0, '24h view: ' + v.source + ' ' + v.rows.length + ' gaps ' + v.gaps.length);
 assert(fetched.join() === '/api/price-archive?timeframe=1h', 'fetches: ' + fetched);
-assert(text('mk-source').startsWith('Source: stored 1h candles'), 'source text: ' + text('mk-source'));
+assert(text('mk-source').startsWith('Source: stored 1h intervals'), 'source text: ' + text('mk-source'));
 const day = hours.filter(c => c.t >= MK.now - 86400);
 assert(text('mk-hi') === mkUsd(Math.max(...day.map(c => c.high))) && text('mk-lo') === mkUsd(Math.min(...day.map(c => c.low))), 'session hi/lo: ' + text('mk-hi') + ' ' + text('mk-lo'));
-assert(text('mk-hilo-sub') === 'Last 24h, 24 stored hourly candles', 'session sub: ' + text('mk-hilo-sub'));
+assert(text('mk-hilo-sub') === 'Last 24h, 24 stored hourly intervals', 'session sub: ' + text('mk-hilo-sub'));
 let line = html('mk-chart').match(/class="mk-line" d="([^"]*)"/)[1];
 assert(count(line, /M/g) === 1 && count(line, /L/g) === 23, 'continuous line: ' + line);
 assert(count(html('mk-chart'), /class="mk-gap"/g) === 0, 'no gap band expected');
 assert(count(html('mk-vol'), /class="mk-bar"/g) === 24, 'volume bars');
 assert(count(html('mk-xl'), /<span/g) === 5 && count(html('mk-yl'), /<span/g) === 4, 'axis labels');
-assert(text('mk-info').startsWith('24 stored candles, ' + mkIso(day[0].t) + ' to ' + mkIso(lastHour)) && text('mk-info').endsWith('No gaps.'), 'info: ' + text('mk-info'));
+assert(text('mk-info').startsWith('24 stored intervals, ' + mkIso(day[0].t) + ' to ' + mkIso(lastHour)) && text('mk-info').endsWith('No gaps.'), 'info: ' + text('mk-info'));
 assert(!els['mk-csv'].disabled && text('mk-range-last') === mkUsd(day[23].close), 'header: ' + text('mk-range-last'));
 assert(buttons.map(b => b.attrs['aria-pressed']).join() === 'false,true,false,false,false', 'pressed: ' + buttons.map(b => b.attrs['aria-pressed']));
 /* the readout shows the latest candle until one is chosen */
-assert(html('mk-readout').includes('Latest candle') && html('mk-readout').includes(mkIso(lastHour)), 'default readout');
+assert(html('mk-readout').includes('Latest interval') && html('mk-readout').includes(mkIso(lastHour)), 'default readout');
 
 /* keyboard: focus picks the latest, Home/End/arrows/PageUp move, other keys pass */
 let prevented = 0; const key = k => mkKey({key: k, preventDefault(){ prevented++; }});
 mkFocusIn(); assert(MK.idx === 23, 'focus idx ' + MK.idx);
 key('Home'); assert(MK.idx === 0, 'home idx ' + MK.idx);
 const c0 = day[0];
-for (const want of ['Candle 1 of 24', mkIso(c0.t), fmtTime(c0.t * 1000), mkExact(c0.open), mkExact(c0.high), mkExact(c0.low), mkExact(c0.close), mkVolText(c0.volume), '1h stored candle'])
+for (const want of ['Interval 1 of 24', mkIso(c0.t), fmtTime(c0.t * 1000), mkExact(c0.open), mkExact(c0.high), mkExact(c0.low), mkExact(c0.close), mkVolText(c0.volume), '1h stored interval'])
   assert(html('mk-readout').includes(esc(want)), 'readout misses ' + want + ': ' + html('mk-readout'));
 assert(mkExact(0.123456789) === '$0.12345679' && mkExact(null) === '—', 'exact: ' + mkExact(0.123456789));
 key('ArrowLeft'); assert(MK.idx === 0, 'clamped at the first candle');
@@ -233,11 +233,11 @@ await mkSelect('24h');
 v = MK.view;
 assert(fetched.join() === '/api/price-archive?timeframe=1h,/api/price-history?range=24h', 'fallback fetches: ' + fetched);
 assert(v.source === 'cache' && v.rows.length === 24 && v.step === 3600, 'cache view: ' + v.source + ' ' + v.rows.length + ' ' + v.step);
-assert(text('mk-source').startsWith('Source: the in-memory price cache, close prices only.'), 'cache label: ' + text('mk-source'));
+assert(text('mk-source').startsWith('Source: the in-memory price cache, interval-end prices only.'), 'cache label: ' + text('mk-source'));
 assert(count(html('mk-vol'), /mk-bar/g) === 0 && html('mk-vl').includes('no volume'), 'no volume from the cache');
-assert(text('mk-hi') === '—' && text('mk-hilo-sub') === 'No stored hourly candle in the last 24h', 'session from the archive only');
+assert(text('mk-hi') === '—' && text('mk-hilo-sub') === 'No stored hourly interval in the last 24h', 'session from the archive only');
 mkFocus(0);
-assert(html('mk-readout').includes('close only, from the price cache') && count(html('mk-readout'), />—</g) === 4, 'cache readout: ' + html('mk-readout'));
+assert(html('mk-readout').includes('interval-end price only, from the price cache') && count(html('mk-readout'), />—</g) === 4, 'cache readout: ' + html('mk-readout'));
 let csv = mkCsv(v).split('\r\n');
 assert(csv[0] === 'source,timeframe,time_utc,open_usd,high_usd,low_usd,close_usd,volume_usd' && csv.length === 26 && csv[25] === '', 'cache csv shape');
 assert(csv[1] === 'price-cache,,' + mkIso(CACHE['24h'][0].t) + ',,,,' + CACHE['24h'][0].close + ',', 'cache csv line: ' + csv[1]);
@@ -251,7 +251,7 @@ assert(MK.view.source === 'cache' && MK.view.rows.length === 1 && MK.view.step =
 routes['/api/price-history?range=24h'] = [];
 MK = {arch: {}, hist: {}, view: null, idx: -1, seq: 0, err: '', loadedAt: 0, now: lastHour + 3600};
 await mkSelect('24h');
-assert(MK.view.source === 'none' && text('mk-source').startsWith('No stored candle and no cached price'), 'empty: ' + text('mk-source'));
+assert(MK.view.source === 'none' && text('mk-source').startsWith('No stored interval and no cached price'), 'empty: ' + text('mk-source'));
 assert(html('mk-chart') === '' && text('mk-range-last') === '—' && els['mk-csv'].disabled && html('mk-readout').includes('—'), 'empty render');
 mkKey({key: 'Home', preventDefault(){ throw Error('no candle, nothing to move'); }});
 

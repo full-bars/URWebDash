@@ -166,7 +166,7 @@ func TestIndexHTML_ReportedPriceNote(t *testing.T) {
 	for _, want := range []string{
 		"<th class=\"text-right\">Price when reported</th>",
 		"<th class=\"text-right\">Value when reported</th>",
-		"Price is the newest closed alpha candle when the amount first appeared, not the exact on-chain payout price. Older epochs have no stored price.",
+		"Price is the alpha price at the end of the newest completed interval when the amount first appeared, not the exact on-chain payout price. Older epochs have no stored price.",
 	} {
 		if strings.Count(section, want) != 1 {
 			t.Errorf("payout section: want exactly one %q", want)

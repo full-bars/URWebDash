@@ -561,19 +561,20 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
   <div id="section-markets" class="section">
     <div class="header">
       <div><h2>&#128200; Markets</h2>
-      <p>SN25 alpha in USD from the candles this dashboard has stored, with the current TAO quote</p>
+      <p>SN25 alpha in USD from the price intervals this dashboard has stored, with the current TAO quote</p>
+      <div class="sub">Crypto trades continuously. These are fixed time intervals, not trading sessions.</div>
       <div class="sub">A dash means the value is not known. It does not mean zero.</div></div>
     </div>
     <div class="mk-strip" id="mk-strip">
       <div class="mk-cell mk-cell-main"><div class="mk-l">SN25 <span class="mk-a">&alpha;</span> / USD &middot; last quote</div><div class="mk-v" id="mk-last">&mdash;</div><div class="mk-s">The cached pool quote</div></div>
       <div class="mk-cell"><div class="mk-l">24h change</div><div class="mk-v" id="mk-chg">&mdash;</div><div class="mk-s">As the pool quote reports it</div></div>
-      <div class="mk-cell"><div class="mk-l">Session high / low</div><div class="mk-v mk-v-sm"><span id="mk-hi">&mdash;</span> <span class="mk-sep">/</span> <span id="mk-lo">&mdash;</span></div><div class="mk-s" id="mk-hilo-sub">Last 24h of stored hourly candles</div></div>
+      <div class="mk-cell"><div class="mk-l">24h high / low</div><div class="mk-v mk-v-sm"><span id="mk-hi">&mdash;</span> <span class="mk-sep">/</span> <span id="mk-lo">&mdash;</span></div><div class="mk-s" id="mk-hilo-sub">Last 24h of stored hourly intervals</div></div>
       <div class="mk-cell"><div class="mk-l">TAO / USD &middot; current quote</div><div class="mk-v" id="mk-tao">&mdash;</div><div class="mk-s">No TAO history is stored, so there is no TAO chart.</div></div>
       <div class="mk-cell"><div class="mk-l">Quote source</div><div class="mk-v mk-v-xs" id="mk-src">&mdash;</div><div class="mk-s">Fetched <span id="mk-fetched">&mdash;</span></div></div>
     </div>
     <div class="chart-container mk-card">
       <div class="mk-head">
-        <div class="mk-title"><span class="chart-title">SN25 <span class="mk-a">&alpha;</span> close</span>
+        <div class="mk-title"><span class="chart-title">SN25 <span class="mk-a">&alpha;</span> price</span>
           <span class="mk-hv" id="mk-range-last">&mdash;</span><span class="mk-hd" id="mk-range-chg"></span></div>
         <div class="mk-ranges" role="group" aria-label="Chart range">
           <button type="button" data-r="1h" aria-pressed="false" onclick="mkSelect('1h')">1H</button>
@@ -585,7 +586,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
         <button class="btn btn-sm" type="button" id="mk-csv" onclick="mkDownload()" disabled>&#11015; CSV</button>
       </div>
       <div class="sub mk-source" id="mk-source">&mdash;</div>
-      <div class="mk-plot" id="mk-plot" tabindex="0" role="group" aria-roledescription="chart" aria-label="SN25 alpha close price. Use the left and right arrow keys, Home and End to move between candles." aria-describedby="mk-readout" onkeydown="mkKey(event)" onfocus="mkFocusIn()" onpointerdown="mkPointer(event)" onpointermove="mkPointer(event)">
+      <div class="mk-plot" id="mk-plot" tabindex="0" role="group" aria-roledescription="chart" aria-label="SN25 alpha price at interval end. Use the left and right arrow keys, Home and End to move between intervals." aria-describedby="mk-readout" onkeydown="mkKey(event)" onfocus="mkFocusIn()" onpointerdown="mkPointer(event)" onpointermove="mkPointer(event)">
         <div class="mk-pane">
           <svg class="mk-svg" id="mk-chart" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true"></svg>
           <svg class="mk-svg" id="mk-over" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true"></svg>
@@ -602,9 +603,9 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <div class="mk-readout" id="mk-readout" aria-live="polite">&mdash;</div>
       <div class="sub mk-info" id="mk-info">&mdash;</div>
       <ul class="mk-notes">
-        <li>The line is the close of each stored candle. Shaded bands mark periods with no stored candle, and the line does not cross them.</li>
-        <li>Volume is the trade volume the pool reports for each candle, in USD. It is not liquidity, and it is not a size you could trade at these prices.</li>
-        <li>History begins when this dashboard first stored a candle. The CSV holds the range shown above.</li>
+        <li>The line is the price at the end of each stored interval. Shaded bands mark periods with no stored interval, and the line does not cross them.</li>
+        <li>Volume is the trade volume the pool reports for each interval, in USD. It is not liquidity, and it is not a size you could trade at these prices.</li>
+        <li>History begins when this dashboard first stored an interval. The CSV holds the range shown above.</li>
       </ul>
     </div>
   </div>
@@ -629,7 +630,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <th class="text-right">Price when reported</th><th class="text-right">Value when reported</th>
       <th>Settlement</th><th>Status</th></tr></thead>
       <tbody id="pr-table"></tbody></table></div>
-    <div class="sub">Price is the newest closed alpha candle when the amount first appeared, not the exact on-chain payout price. Older epochs have no stored price.</div>
+    <div class="sub">Price is the alpha price at the end of the newest completed interval when the amount first appeared, not the exact on-chain payout price. Older epochs have no stored price.</div>
     <div class="chart-container pa-card">
       <div class="toolbar"><span class="chart-title">Price archive</span>
         <button class="btn btn-sm pa-tf primary" type="button" data-tf="1d" onclick="paSelect('1d')">Daily</button>
@@ -637,9 +638,9 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
         <button class="btn btn-sm pa-tf" type="button" data-tf="5m" onclick="paSelect('5m')">5 min</button>
         <button class="btn btn-sm" type="button" onclick="paDownload()">&#11015; CSV</button></div>
       <div class="sub" id="pa-info">&mdash;</div>
-      <svg class="pa-chart" id="pa-chart" viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="Alpha close price over time"></svg>
+      <svg class="pa-chart" id="pa-chart" viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="Alpha price over time"></svg>
       <div class="pa-axis"><span id="pa-first"></span><span id="pa-range"></span><span id="pa-last"></span></div>
-      <div class="sub">Close price per candle. History begins when this dashboard first stored a candle, and older candles cannot be added. A missing candle stays a gap in the line.</div>
+      <div class="sub">Price at the end of each interval. History begins when this dashboard first stored an interval, and older intervals cannot be added. A missing interval stays a gap in the line.</div>
     </div>
   </div>
 
@@ -3797,7 +3798,7 @@ function prRowHtml(r){
     '<td class="text-right">'+(r.sharePct==null?dash:prNum(r.sharePct,2)+'%')+'</td>'+
     '<td class="text-right text-mono">'+(r.servedBytes==null?dash:svBytes(r.servedBytes))+'</td>'+
     '<td class="text-right text-green">'+(r.alpha==null?dash:prNum(r.alpha,4)+' α')+'</td>'+
-    '<td class="text-right"'+(r.priceCandleMs==null?'':' title="'+esc('Candle '+new Date(r.priceCandleMs).toISOString())+'"')+'>'+
+    '<td class="text-right"'+(r.priceCandleMs==null?'':' title="'+esc('Interval '+new Date(r.priceCandleMs).toISOString())+'"')+'>'+
       (r.price==null?dash:'$'+prNum(r.price,4))+'</td>'+
     '<td class="text-right">'+(r.value==null?dash:'$'+prNum(r.value,2))+'</td>'+
     '<td class="text-gray">'+(r.settlement==null?dash:esc(r.settlement))+'</td>'+
@@ -3856,14 +3857,14 @@ function paRender(){
   const cs=(PA&&PA.candles)||[];
   if(!cs.length){
     svg.innerHTML='';
-    set('pa-info','No candles stored yet. The archive fills as the dashboard fetches prices.');
+    set('pa-info','No intervals stored yet. The archive fills as the dashboard fetches prices.');
     set('pa-first',''); set('pa-range',''); set('pa-last','');
     return;
   }
   const closes=cs.map(c=>c.close);
   svg.innerHTML='<line class="pa-grid" x1="0" y1="159" x2="600" y2="159"/>'+
     '<path class="pa-line" d="'+paPath(cs,PA.stepSeconds,600,160)+'"/>';
-  set('pa-info',PA.count+' candles stored since '+paDate(cs[0].t));
+  set('pa-info',PA.count+' intervals stored since '+paDate(cs[0].t));
   set('pa-first',paDate(cs[0].t));
   set('pa-range','low '+paPrice(Math.min(...closes))+' · high '+paPrice(Math.max(...closes)));
   set('pa-last',paDate(cs[cs.length-1].t)+' · '+paPrice(closes[closes.length-1]));
@@ -3998,9 +3999,9 @@ function mkBars(v){
 function mkDetail(v,c){
   return {time:typeof fmtTime==='function'?fmtTime(c.t*1000):mkIso(c.t),utc:mkIso(c.t),
     open:mkExact(c.open),high:mkExact(c.high),low:mkExact(c.low),close:mkExact(c.close),volume:mkVolText(c.volume),
-    candle:v.source==='archive'?c.timeframe+' stored candle':'close only, from the price cache'};
+    candle:v.source==='archive'?c.timeframe+' stored interval':'interval-end price only, from the price cache'};
 }
-/* the high and low of the last 24h of stored hourly candles */
+/* the 24h high and low from the stored hourly candles */
 function mkSession(nowSec){
   const a=MK.arch['1h'];
   const cs=((a&&a.candles)||[]).filter(c=>c&&c.t>=nowSec-86400&&c.t<=nowSec);
@@ -4017,19 +4018,19 @@ function mkStrip(){
   if(chEl) chEl.className='mk-v'+(ch==null?'':ch>=0?' up':' down');
   const s=mkSession(mkNow());
   mkSet('mk-hi',mkUsd(s.hi)); mkSet('mk-lo',mkUsd(s.lo));
-  mkSet('mk-hilo-sub',MK.arch['1h']===undefined?'Last 24h of stored hourly candles':
-    s.n?'Last 24h, '+s.n+' stored hourly candle'+(s.n===1?'':'s'):'No stored hourly candle in the last 24h');
+  mkSet('mk-hilo-sub',MK.arch['1h']===undefined?'Last 24h of stored hourly intervals':
+    s.n?'Last 24h, '+s.n+' stored hourly interval'+(s.n===1?'':'s'):'No stored hourly interval in the last 24h');
   mkSet('mk-tao',mkUsd(have?mkPx(p.taoUsd):null));
   mkSet('mk-src',[p.source,p.pool].filter(Boolean).join(' · ')||'—');
   mkSet('mk-fetched',have&&typeof fmtTime==='function'?fmtTime(p.fetchedAt):'—');
 }
 function mkSourceText(v){
   const R=MK_RANGES[v.range];
-  if(v.source==='archive') return 'Source: stored '+v.tf+' candles from the price archive of this dashboard.';
-  if(v.source==='cache') return 'Source: the in-memory price cache, close prices only. The archive has no '+R.tf+' candle for this range yet, so open, high, low and volume are not shown.';
+  if(v.source==='archive') return 'Source: stored '+v.tf+' intervals from the price archive of this dashboard.';
+  if(v.source==='cache') return 'Source: the in-memory price cache, interval-end prices only. The archive has no '+R.tf+' interval for this range yet, so interval start, high, low and volume are not shown.';
   if(MK.err) return MK.err;
-  if(MK.arch[R.tf]===undefined) return 'Loading stored candles…';
-  return 'No stored candle and no cached price for this range yet. The archive fills as the dashboard fetches prices.';
+  if(MK.arch[R.tf]===undefined) return 'Loading stored intervals…';
+  return 'No stored interval and no cached price for this range yet. The archive fills as the dashboard fetches prices.';
 }
 function mkRender(){
   mkStrip();
@@ -4064,17 +4065,17 @@ function mkRender(){
   const hd=mkSet('mk-range-chg',v.rows.length>1?(pct>=0?'+':'')+pct.toFixed(2)+'% over the range shown':'');
   if(hd) hd.className='mk-hd'+(v.rows.length>1?(pct>=0?' up':' down'):'');
   const g=v.gaps.length;
-  mkSet('mk-info',v.rows.length+(v.source==='archive'?' stored candle':' cached price')+(v.rows.length===1?'':'s')+', '+
+  mkSet('mk-info',v.rows.length+(v.source==='archive'?' stored interval':' cached price')+(v.rows.length===1?'':'s')+', '+
     mkIso(first.t)+' to '+mkIso(last.t)+'. '+(g?g+' shaded gap'+(g===1?'':'s')+' with no data.':'No gaps.'));
   mkCursor();
 }
-/* the cursor, the dot and the readout; the latest candle when none is chosen */
+/* the cursor, the dot and the readout; the latest interval when none is chosen */
 function mkCursor(){
   const v=MK.view, over=document.getElementById('mk-over'), vover=document.getElementById('mk-vover'), dot=document.getElementById('mk-dot');
   const ro=document.getElementById('mk-readout');
   if(!v||!v.rows.length){
     if(over) over.innerHTML=''; if(vover) vover.innerHTML=''; if(dot) dot.hidden=true;
-    if(ro) ro.innerHTML='<div><span class="mk-l">Candle</span><span class="mk-rv">—</span></div>';
+    if(ro) ro.innerHTML='<div><span class="mk-l">Interval</span><span class="mk-rv">—</span></div>';
     return;
   }
   const i=MK.idx<0?v.rows.length-1:MK.idx, c=v.rows[i], x=Math.round(mkX(v,c.t)*100)/100, y=mkYScale(v).y(c.close);
@@ -4082,8 +4083,8 @@ function mkCursor(){
   if(vover) vover.innerHTML='<line class="mk-cur" x1="'+x+'" x2="'+x+'" y1="0" y2="'+MK_VH+'"/>';
   if(dot){ dot.hidden=false; dot.style.left=(x/MK_W*100)+'%'; dot.style.top=(y/MK_H*100)+'%'; }
   const d=mkDetail(v,c);
-  if(ro) ro.innerHTML=[[MK.idx<0?'Latest candle':'Candle '+(i+1)+' of '+v.rows.length,d.time],['UTC',d.utc],['Open',d.open],['High',d.high],
-    ['Low',d.low],['Close',d.close],['Volume',d.volume],['Kind',d.candle]]
+  if(ro) ro.innerHTML=[[MK.idx<0?'Latest interval':'Interval '+(i+1)+' of '+v.rows.length,d.time],['UTC',d.utc],['Interval start',d.open],['High',d.high],
+    ['Low',d.low],['Interval end',d.close],['Volume',d.volume],['Kind',d.candle]]
     .map(kv=>'<div><span class="mk-l">'+esc(kv[0])+'</span><span class="mk-rv">'+esc(kv[1])+'</span></div>').join('');
 }
 function mkFocus(i){
@@ -4124,7 +4125,7 @@ function mkDownload(){
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),0);
 }
-/* The archive for the range and the hourly candles for the session high and
+/* The archive for the range and the hourly candles for the 24h high and
    low. The cache is asked only when the archive has no candle for the range. */
 function mkLoad(){
   const range=MK_RANGE, R=MK_RANGES[range], seq=++MK.seq;

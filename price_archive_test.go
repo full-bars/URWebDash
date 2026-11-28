@@ -248,7 +248,7 @@ func TestIndexHTML_PriceArchiveCard(t *testing.T) {
 		`<span class="chart-title">Price archive</span>`,
 		`onclick="paDownload()"`,
 		`id="pa-chart"`,
-		`History begins when this dashboard first stored a candle`,
+		`History begins when this dashboard first stored an interval`,
 	} {
 		if strings.Count(section, want) != 1 {
 			t.Errorf("payout section: want exactly one %q", want)
@@ -301,10 +301,10 @@ assert(paPath([], H, 600, 160) === '', 'no candles, no path');
 /* render: empty state, then the stored series */
 PA = {timeframe: '1h', stepSeconds: H, count: 0, candles: []};
 paRender();
-assert(els['pa-info'].textContent.startsWith('No candles stored yet.') && els['pa-chart'].innerHTML === '', 'empty state: ' + els['pa-info'].textContent);
+assert(els['pa-info'].textContent.startsWith('No intervals stored yet.') && els['pa-chart'].innerHTML === '', 'empty state: ' + els['pa-info'].textContent);
 PA = {timeframe: '1h', stepSeconds: H, count: 2, candles: rows};
 paRender();
-assert(els['pa-chart'].innerHTML.includes('class="pa-line"') && els['pa-info'].textContent.startsWith('2 candles stored since'), 'render: ' + els['pa-info'].textContent);
+assert(els['pa-chart'].innerHTML.includes('class="pa-line"') && els['pa-info'].textContent.startsWith('2 intervals stored since'), 'render: ' + els['pa-info'].textContent);
 assert(els['pa-range'].textContent.includes('$0.25') && els['pa-range'].textContent.includes('$0.3'), 'range: ' + els['pa-range'].textContent);
 `)
 }
