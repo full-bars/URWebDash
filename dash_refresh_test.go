@@ -25,11 +25,9 @@ func TestDashboardRefresh(t *testing.T) {
 	declaration := strings.Replace(indexHTML[lineStart:start+len(" D = __D__;")], "__D__", `{old:true}`, 1)
 	refresh := sliceBetween(t, indexHTML, "let dashPolling=", "setInterval(()=>{ if(!document.hidden) refreshDashData(); }")
 	runNode(t, node, declaration+`
-const elements={'c-paid':{},'c-unpaid':{},'c-total':{}};
-const document={hidden:false,getElementById:id=>elements[id]||null};
+const document={hidden:false};
 let epLive=null, calls=[];
 const updateEpochSub=()=>calls.push('epoch'), renderPrice=()=>calls.push('price'), renderMountedTheme=()=>calls.push('theme');
-const fmtBytes=x=>String(x);
 let fail=false, warnings=0;
 console.warn=(...args)=>{if(args[0]!=='dashboard refresh failed') throw Error('wrong warning'); warnings++};
 const payload={epoch:{n:42,pct:10},epochs:[],points:{},wallet:{},alpha:{},legacy:{},traffic:{paidBytes:1,unpaidBytes:2}};
@@ -39,7 +37,6 @@ const fetch=async()=>{if(fail) throw Error('offline'); return {ok:true,json:asyn
 (async()=>{
  await refreshDashData();
  if(D!==payload || calls.join(',')!=='epoch,price,theme') throw Error('data or renders not refreshed: '+JSON.stringify({D,calls}));
- if(elements['c-paid'].textContent!=='1' || elements['c-unpaid'].textContent!=='2' || elements['c-total'].textContent!=='3') throw Error('traffic cards not refreshed');
  fail=true; await refreshDashData(); await refreshDashData();
  if(warnings!==1 || dashPolling) throw Error('failure streak not reported once');
  fail=false; await refreshDashData(); fail=true; await refreshDashData();

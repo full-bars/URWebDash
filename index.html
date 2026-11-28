@@ -750,7 +750,7 @@ window.URTHEMES = window.URTHEMES || {};
         '<div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">' +
           '<div class="card"><div class="label">Wallet</div><div class="value mono green" style="font-size:14px">' + short(D.wallet.coldkey) + '</div><div class="sub">consent ' + D.wallet.scope + ' \u00b7 epoch ' + D.wallet.fromEpoch + ' \u2192 ' + f(D.wallet.throughEpoch) + '</div></div>' +
           '<div class="card"><div class="label">Best Epoch</div><div class="value">' + D.points.bestEpoch + '</div><div class="sub">' + f(D.points.bestPoints, 2) + ' points</div></div>' +
-          '<div class="card"><div class="label">Traffic</div><div class="value">' + fmtBytes(D.traffic.paidBytes) + '</div><div class="sub">' + SV_WEEK() + ' served this week</div></div>' +
+          '<div class="card"><div class="label">Traffic</div><div class="value">' + SV_TOTAL() + '</div><div class="sub">' + SV_WEEK() + ' served this week</div></div>' +
           '<div class="card"><div class="label">Legacy USDC</div><div class="value">$' + f(D.legacy.usdc, 2) + '</div><div class="sub">' + D.legacy.count + ' payments \u00b7 last ' + D.legacy.last + '</div></div>' +
         '</div>' +
         '<div class="wrap"><table><thead><tr><th>Epoch</th><th class="right">Points</th><th class="right">Share</th><th class="right">Alpha</th><th>Settlement</th><th></th></tr></thead>' +
@@ -846,7 +846,7 @@ window.URTHEMES['hero'] = {
           '<div class="idr"><span class="kk">Consent</span><span>' + D.wallet.scope + ' · epoch ' + D.wallet.fromEpoch + ' → ' + DS_FMT(D.wallet.throughEpoch) + '</span></div>' +
           '<div class="idr"><span class="kk">α unclaimed</span><span class="dim">—</span></div>' +
           '<div class="idr"><span class="kk">Best epoch</span><span>' + D.points.bestEpoch + ' · ' + DS_FMT(D.points.bestPoints, 2) + ' pts</span></div>' +
-          '<div class="idr"><span class="kk">Traffic</span><span>' + fmtBytes(D.traffic.paidBytes) + ' paid · ' + SV_WEEK() + ' served this week</span></div>' +
+          '<div class="idr"><span class="kk">Traffic</span><span>' + SV_TOTAL() + ' total served · ' + SV_WEEK() + ' served this week</span></div>' +
           '<div class="idr"><span class="kk">Legacy USDC</span><span class="dim">$' + DS_FMT(D.legacy.usdc, 2) + ' · ' + D.legacy.count + ' payments · last ' + D.legacy.last + '</span></div>' +
           '<div class="note">First epoch that can pay α is ' + D.alpha.firstPayingEpoch + '. Consent is not retroactive.</div>' +
         '</div>' +
@@ -924,7 +924,7 @@ window.URTHEMES['console'] = {
           '<div class="k">best epoch</div><div class="v">' + D.points.bestEpoch + ' · ' + DS_FMT(D.points.bestPoints, 2) + '</div>' +
         '</div></div>' +
         '<div class="panel"><h2>Traffic <span>cumulative</span></h2><div class="kv">' +
-          '<div class="k">paid bytes</div><div class="v">' + fmtBytes(D.traffic.paidBytes) + '</div>' +
+          '<div class="k">total served</div><div class="v">' + SV_TOTAL() + '</div>' +
           '<div class="k">served this week</div><div class="v y">' + SV_WEEK() + '</div>' +
           '<div class="k">legacy usdc</div><div class="v d">$' + DS_FMT(D.legacy.usdc, 2) + ' · ' + D.legacy.count + ' · ' + D.legacy.last + '</div>' +
         '</div></div>' +
@@ -1033,7 +1033,7 @@ window.URTHEMES['urnetwork'] = {
         '<div class="cell"><div class="k">Commits in</div><div class="v pink">' + D.epoch.commitIn + '</div><div class="s">root posted to the coordinator</div></div>' +
         '<div class="cell"><div class="k">Claimable in</div><div class="v green">' + D.epoch.finalizeIn + '</div><div class="s">first paying epoch ' + D.alpha.firstPayingEpoch + '</div></div>' +
         '<div class="cell"><div class="k">Points all time</div><div class="v">' + DS_FMT(D.points.total, 2) + '</div><div class="s">' + D.points.epochsWithPoints + ' of ' + D.points.epochsFinalized + ' epochs · best ' + D.points.bestEpoch + '</div></div>' +
-        '<div class="cell"><div class="k">Traffic</div><div class="v">' + fmtBytes(D.traffic.paidBytes) + '</div><div class="s">' + SV_WEEK() + ' served this week</div></div>' +
+        '<div class="cell"><div class="k">Traffic</div><div class="v">' + SV_TOTAL() + '</div><div class="s">' + SV_WEEK() + ' served this week</div></div>' +
       '</div>' +
       '<div class="body">' +
         '<div class="col"><h3>Epoch history</h3><div class="tb">' + tb + '</div>' +
@@ -1095,7 +1095,7 @@ window.URTHEMES = window.URTHEMES || {};
       record: num(p.epochsWithPoints, 0) + ' of ' + num(p.epochsFinalized, 0) + ' finalized epochs with points · best: epoch ' + esc(p.bestEpoch) + ' (' + num(p.bestPoints, 2) + ')',
       wallet: esc(w.coldkey.slice(0, 8) + '…' + w.coldkey.slice(-6)),
       consent: esc(w.scope) + ' consent · epochs ' + num(w.fromEpoch, 0) + ' → ' + num(w.throughEpoch, 0),
-      traffic: fmtBytes(D.traffic.paidBytes) + ' paid · ' + SV_WEEK() + ' served this week',
+      traffic: SV_TOTAL() + ' total served · ' + SV_WEEK() + ' served this week',
       legacy: money(D.legacy.usdc) + ' across ' + num(D.legacy.count, 0) + ' USDC payments on ' + esc(D.legacy.network) + ' · last ' + esc(D.legacy.last),
       table: '<div class="scroll"><table><thead><tr><th>Epoch</th><th>Points</th><th>Share</th><th>Alpha</th><th>Settlement</th></tr></thead><tbody>' + rows + '</tbody></table></div>',
       bars: bars
@@ -1311,7 +1311,7 @@ window.URTHEMES = window.URTHEMES || {};
 <div class="fn">
 <div><sup>1</sup>Wallet <span class="mono">${H.ck(w.coldkey)}</span>${w.balanceKnown?` · <b class="wh-inline">${w.taoFree.toFixed(4)} TAO free</b>`:''}, consent <b>${H.esc(w.scope)}</b>, epochs <b>${w.fromEpoch}</b> → <b>${H.n(w.throughEpoch, 0)}</b>.</div>
 <div><sup>2</sup>Legacy: <b>$${H.n(l.usdc, 2)}</b> across <b>${l.count}</b> USDC payments on ${H.esc(l.network)}, last <b>${H.esc(l.last)}</b>.</div>
-<div><sup>3</sup>Traffic: <b>${fmtBytes(t.paidBytes||0)}</b> paid, <b>${SV_WEEK()}</b> served this week.</div>
+<div><sup>3</sup>Traffic: <b>${SV_TOTAL()}</b> total served, <b>${SV_WEEK()}</b> served this week.</div>
 </div>
 </div></div>`;
     }
@@ -1420,7 +1420,7 @@ window.URTHEMES = window.URTHEMES || {};
 <p>Epoch <b>${a.firstPayingEpoch}</b> is the first epoch that can pay alpha. Earlier epochs show —.</p></div>
 <div class="pn"><h3>Wallet</h3><div class="num mono">${H.ck(w.coldkey)}</div>${w.balanceKnown?`<div class="num wh-inline" style="font-size:14px">${w.taoFree.toFixed(4)} TAO free</div>`:''}
 <p>Consent <b>${H.esc(w.scope)}</b>, epochs <b>${w.fromEpoch}</b> → <b>${H.n(w.throughEpoch, 0)}</b>.</p></div>
-<div class="pn"><h3>Traffic</h3><div class="num">${fmtBytes(t.paidBytes||0)}</div>
+<div class="pn"><h3>Traffic</h3><div class="num">${SV_TOTAL()}</div>
 <p><b>${SV_WEEK()}</b> served this week.</p></div>
 <div class="pn wide"><h3>Points per epoch</h3><svg class="lol" viewBox="0 0 400 124" role="img" aria-label="Points per finalized epoch">${lol}<line x1="20" y1="96" x2="380" y2="96" stroke="#14403c"/></svg></div>
 <div class="pn wide"><h3>Finalized epochs</h3><div class="rows">
@@ -1531,7 +1531,7 @@ window.URTHEMES = window.URTHEMES || {};
 <p><b>${p.epochsWithPoints}</b> of <b>${p.epochsFinalized}</b> finalized epochs have points.</p><p>Best: epoch <b>${p.bestEpoch}</b>, <b>${H.n(p.bestPoints, 2)}</b>.</p></section>
 <section><h2>Alpha</h2><p><b>${H.esc(a.thisEpoch)}</b> for epoch ${e.n}.</p><p>Epoch <b>${a.firstPayingEpoch}</b> is the first that can pay alpha.</p></section>
 <section><h2>Wallet</h2><p class="mono">${H.ck(w.coldkey)}</p>${w.balanceKnown?`<p><b class="wh-inline">${w.taoFree.toFixed(4)} TAO free</b></p>`:''}<p>consent <b>${H.esc(w.scope)}</b>, epochs <b>${w.fromEpoch}</b> → <b>${H.n(w.throughEpoch, 0)}</b></p></section>
-<section><h2>Traffic</h2><p><b>${fmtBytes(t.paidBytes||0)}</b> paid</p><p><b>${SV_WEEK()}</b> served this week</p></section>
+<section><h2>Traffic</h2><p><b>${SV_TOTAL()}</b> total served</p><p><b>${SV_WEEK()}</b> served this week</p></section>
 <section><h2>Legacy</h2><p><b>$${H.n(l.usdc, 2)}</b> across <b>${l.count}</b> USDC payments on ${H.esc(l.network)}, last <b>${H.esc(l.last)}</b>.</p></section>
 </div></div></div></div>`;
     }
@@ -3158,6 +3158,7 @@ function EPR(e){
   return ' <small class="epr" title="'+full(e.startMillis)+' to '+full(e.endMillis)+'">'+d(e.startMillis)+' \u2013 '+d(e.endMillis)+'</small>';
 }
 function SV_WEEK(){ return (D&&D.served&&D.served.block)?svBytes(D.served.block.blockBytes):'\u2014'; }
+function SV_TOTAL(){ return (D&&D.served&&D.served.total&&D.served.total.bytes!=null)?svBytes(D.served.total.bytes):'\u2014'; }
 function svBytes(b){
   if(b===null||b===undefined) return '—';
   const a=Math.abs(b);
@@ -3538,16 +3539,6 @@ async function refreshDashData(){
     updateEpochSub();
     renderPrice();
     renderMountedTheme();
-    if(D.traffic){
-      const cPaid=document.getElementById('c-paid');
-      const cUnpaid=document.getElementById('c-unpaid');
-      const cTotal=document.getElementById('c-total');
-      if(cPaid && D.traffic.paidBytes!=null) cPaid.textContent=fmtBytes(D.traffic.paidBytes);
-      if(cUnpaid && D.traffic.unpaidBytes!=null) cUnpaid.textContent=fmtBytes(D.traffic.unpaidBytes);
-      if(cTotal && D.traffic.paidBytes!=null && D.traffic.unpaidBytes!=null){
-        cTotal.textContent=fmtBytes(D.traffic.paidBytes+D.traffic.unpaidBytes);
-      }
-    }
     dashRefreshFailed=false;
   }catch(e){
     if(!dashRefreshFailed) console.warn('dashboard refresh failed', e);
