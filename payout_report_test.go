@@ -101,7 +101,7 @@ assert(rows[0].status === 'finalizing' && rows[1].status === 'finalized' && rows
 assert(rows[0].servedBytes === D.served.pending.bytes && rows[0].alpha === null && rows[0].points === null, 'finalizing row: ' + JSON.stringify(rows[0]));
 assert(rows[1].alpha === 1.5 && rows[1].sharePct === 1.25 && rows[1].points === 3.5, 'alpha row: ' + JSON.stringify(rows[1]));
 assert(rows[2].alpha === null, 'missing alpha must stay null, got ' + rows[2].alpha);
-assert(rows[1].price === 0.5 && rows[1].value === 0.75 && rows[1].priceCandleMs === 1700000000000 && rows[1].priceFetchedMs === 1700003700000, 'price row: ' + JSON.stringify(rows[1]));
+assert(rows[1].price === 0.5 && rows[1].value === 0.75 && rows[1].priceIntervalMs === 1700000000000 && rows[1].priceFetchedMs === 1700003700000, 'price row: ' + JSON.stringify(rows[1]));
 assert(rows[0].price === null && rows[0].value === null && rows[2].price === null && rows[2].value === null, 'no stored price must stay null');
 /* a price without alpha has no value */
 assert(prRows({epochs: [{epoch: 9, alpha: null, reportedPriceUsd: 2}]})[0].value === null, 'value without alpha');
@@ -112,7 +112,7 @@ assert(prSummary({points: {}}, []).alphaTotal === null, 'no alpha must not sum t
 
 /* CSV: header, standard quoting, formula guard, empty for not reported */
 const csv = prCsv(rows).split('\r\n');
-assert(csv[0] === 'epoch,start,end,points,share_pct,served_bytes,alpha,price_when_reported,price_candle_at,price_fetched_at,value_when_reported,settlement,status', 'header: ' + csv[0]);
+assert(csv[0] === 'epoch,start,end,points,share_pct,served_bytes,alpha,price_when_reported,price_interval_at,price_fetched_at,value_when_reported,settlement,status', 'header: ' + csv[0]);
 assert(csv.length === 5 && csv[4] === '', 'want 3 rows and a final CRLF: ' + JSON.stringify(csv));
 const iso = ms => new Date(ms).toISOString();
 const p = D.served.pending, e11 = D.epochs.find(e => e.epoch === 11), e10 = D.epochs.find(e => e.epoch === 10);
@@ -127,8 +127,8 @@ assert(Object.keys(j).join() === 'epochs' && j.epochs.length === 3, 'json shape:
 for (const r of j.epochs) assert(Object.keys(r).join() === PR_FIELDS.join(), 'json keys: ' + Object.keys(r));
 assert(j.epochs[0].status === 'finalizing' && j.epochs[0].alpha === null && j.epochs[0].served_bytes === p.bytes, 'json pending: ' + JSON.stringify(j.epochs[0]));
 assert(j.epochs[1].alpha === 1.5 && j.epochs[1].settlement === 'SETTLED, "X"' && j.epochs[1].start === iso(e11.startMillis), 'json alpha row: ' + JSON.stringify(j.epochs[1]));
-assert(j.epochs[1].price_when_reported === 0.5 && j.epochs[1].value_when_reported === 0.75 && j.epochs[1].price_candle_at === iso(1700000000000) && j.epochs[1].price_fetched_at === iso(1700003700000), 'json price: ' + JSON.stringify(j.epochs[1]));
-for (const i of [0, 2]) assert(j.epochs[i].price_when_reported === null && j.epochs[i].value_when_reported === null && j.epochs[i].price_candle_at === null && j.epochs[i].price_fetched_at === null, 'json null price: ' + JSON.stringify(j.epochs[i]));
+assert(j.epochs[1].price_when_reported === 0.5 && j.epochs[1].value_when_reported === 0.75 && j.epochs[1].price_interval_at === iso(1700000000000) && j.epochs[1].price_fetched_at === iso(1700003700000), 'json price: ' + JSON.stringify(j.epochs[1]));
+for (const i of [0, 2]) assert(j.epochs[i].price_when_reported === null && j.epochs[i].value_when_reported === null && j.epochs[i].price_interval_at === null && j.epochs[i].price_fetched_at === null, 'json null price: ' + JSON.stringify(j.epochs[i]));
 assert(j.epochs[2].alpha === null && j.epochs[2].settlement === '=SETTLED_Y', 'json missing alpha: ' + JSON.stringify(j.epochs[2]));
 
 /* render: a dash for not reported, one finalizing row, text escaped */

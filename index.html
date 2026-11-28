@@ -3732,14 +3732,14 @@ function prRows(D_){
     epoch:e.epoch, startMillis:e.startMillis||null, endMillis:e.endMillis||null,
     points:num(e.points), sharePct:num(e.shareBps)==null?null:e.shareBps/100,
     servedBytes:num(e.servedBytes), alpha:num(e.alpha),
-    price:num(e.reportedPriceUsd), priceCandleMs:num(e.reportedPriceCandleMs),
+    price:num(e.reportedPriceUsd), priceIntervalMs:num(e.reportedPriceCandleMs),
     priceFetchedMs:num(e.reportedPriceFetchedMs),
     settlement:e.settlement||null, status:'finalized'
   })).map(r=>Object.assign(r,{value:(r.alpha!=null&&r.price!=null)?r.alpha*r.price:null}));
   const p=EP_PENDING(D_);
   if(p) rows.push({epoch:p.epoch, startMillis:p.startMillis||null, endMillis:p.endMillis||null,
     points:null, sharePct:null, servedBytes:num(p.servedBytes), alpha:null,
-    price:null, priceCandleMs:null, priceFetchedMs:null, value:null,
+    price:null, priceIntervalMs:null, priceFetchedMs:null, value:null,
     settlement:null, status:'finalizing'});
   return rows.sort((a,b)=>b.epoch-a.epoch);
 }
@@ -3750,12 +3750,12 @@ function prSummary(D_,rows){
     alphaTotal:withAlpha.length?withAlpha.reduce((s,r)=>s+r.alpha,0):null, points:pts};
 }
 const PR_FIELDS=['epoch','start','end','points','share_pct','served_bytes','alpha',
-  'price_when_reported','price_candle_at','price_fetched_at','value_when_reported','settlement','status'];
+  'price_when_reported','price_interval_at','price_fetched_at','value_when_reported','settlement','status'];
 function prIso(ms){ return ms?new Date(ms).toISOString():null; }
 function prRecord(r){
   return {epoch:r.epoch, start:prIso(r.startMillis), end:prIso(r.endMillis), points:r.points,
     share_pct:r.sharePct, served_bytes:r.servedBytes, alpha:r.alpha,
-    price_when_reported:r.price, price_candle_at:prIso(r.priceCandleMs), price_fetched_at:prIso(r.priceFetchedMs),
+    price_when_reported:r.price, price_interval_at:prIso(r.priceIntervalMs), price_fetched_at:prIso(r.priceFetchedMs),
     value_when_reported:r.value, settlement:r.settlement, status:r.status};
 }
 /* Standard CSV quoting. Text that a spreadsheet would read as a formula gets a
@@ -3798,7 +3798,7 @@ function prRowHtml(r){
     '<td class="text-right">'+(r.sharePct==null?dash:prNum(r.sharePct,2)+'%')+'</td>'+
     '<td class="text-right text-mono">'+(r.servedBytes==null?dash:svBytes(r.servedBytes))+'</td>'+
     '<td class="text-right text-green">'+(r.alpha==null?dash:prNum(r.alpha,4)+' α')+'</td>'+
-    '<td class="text-right"'+(r.priceCandleMs==null?'':' title="'+esc('Interval '+new Date(r.priceCandleMs).toISOString())+'"')+'>'+
+    '<td class="text-right"'+(r.priceIntervalMs==null?'':' title="'+esc('Interval '+new Date(r.priceIntervalMs).toISOString())+'"')+'>'+
       (r.price==null?dash:'$'+prNum(r.price,4))+'</td>'+
     '<td class="text-right">'+(r.value==null?dash:'$'+prNum(r.value,2))+'</td>'+
     '<td class="text-gray">'+(r.settlement==null?dash:esc(r.settlement))+'</td>'+
