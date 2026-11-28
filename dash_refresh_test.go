@@ -25,7 +25,7 @@ func TestDashboardRefresh(t *testing.T) {
 	declaration := strings.Replace(indexHTML[lineStart:start+len(" D = __D__;")], "__D__", `{old:true}`, 1)
 	refresh := sliceBetween(t, indexHTML, "let dashPolling=", "setInterval(()=>{ if(!document.hidden) refreshDashData(); }")
 	runNode(t, node, declaration+`
-const document={hidden:false};
+const document={hidden:false,getElementById(){return null}};
 let epLive=null, calls=[];
 const updateEpochSub=()=>calls.push('epoch'), renderPrice=()=>calls.push('price'), renderMountedTheme=()=>calls.push('theme');
 let fail=false, warnings=0;
@@ -50,5 +50,53 @@ const fetch=async()=>{if(fail) throw Error('offline'); return {ok:true,json:asyn
  if(warnings!==3) throw Error('invalid data streak was not reported once');
  response=payload; await refreshDashData();
  if(dashRefreshFailed) throw Error('valid data did not clear failure streak');
+})().catch(e=>{console.error(e);process.exitCode=1});`)
+}
+
+// A failed refresh shows a fixed notice and keeps the last good data. The next
+// valid refresh removes the notice.
+func TestDashboardRefreshFailureNotice(t *testing.T) {
+	const notice = `<div id="dash-refresh-warning" class="webhook-warning" role="status" hidden>Dashboard refresh failed; showing last loaded data.</div>`
+	if !strings.Contains(indexHTML, notice) {
+		t.Fatal("refresh failure notice element missing or changed")
+	}
+	if i, j := strings.Index(indexHTML, notice), strings.Index(indexHTML, `<div class="topbar">`); i < 0 || j < 0 || i > j {
+		t.Fatal("refresh failure notice must sit right above the shared top bar")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	refresh := sliceBetween(t, indexHTML, "let dashPolling=", "setInterval(()=>{ if(!document.hidden) refreshDashData(); }")
+	runNode(t, node, `const old={old:true}; let D=old;
+const notice={hidden:true};
+const document={hidden:false,getElementById(id){return id==='dash-refresh-warning'?notice:null}};
+let epLive=null, renders=0;
+const updateEpochSub=()=>renders++, renderPrice=()=>renders++, renderMountedTheme=()=>renders++;
+console.warn=()=>{};
+const payload={epoch:{n:42,pct:10},epochs:[],points:{},wallet:{},alpha:{},legacy:{},traffic:{}};
+let next;
+const fetch=async()=>next();
+const ok=()=>({ok:true,status:200,json:async()=>payload});
+`+refresh+`
+const assert=(b,m)=>{if(!b)throw Error(m)};
+(async()=>{
+ const cases=[
+  ['HTTP failure',()=>({ok:false,status:502,json:async()=>payload})],
+  ['malformed JSON',()=>({ok:true,status:200,json:async()=>{throw SyntaxError('Unexpected token')}})],
+  ['non-object payload',()=>({ok:true,status:200,json:async()=>null})],
+  ['missing fields',()=>({ok:true,status:200,json:async()=>({epoch:{pct:1}})})],
+  ['thrown fetch error',()=>{throw TypeError('Failed to fetch')}],
+ ];
+ for(const [name,fail] of cases){
+  D=old; renders=0; notice.hidden=true;
+  next=fail; await refreshDashData();
+  assert(!notice.hidden,name+': notice not shown');
+  assert(D===old && renders===0,name+': last loaded data was replaced or redrawn');
+  assert(!dashPolling,name+': polling flag stuck');
+  next=ok; await refreshDashData();
+  assert(notice.hidden,name+': notice not removed after recovery');
+  assert(D===payload && !dashRefreshFailed,name+': recovery did not load data');
+ }
 })().catch(e=>{console.error(e);process.exitCode=1});`)
 }

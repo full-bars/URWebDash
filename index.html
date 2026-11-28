@@ -384,6 +384,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
   <div class="nav-footer">chain 964 &middot; netuid 25<br><span id="theme-name">Legacy</span> theme</div>
 </nav>
 <main>
+  <div id="dash-refresh-warning" class="webhook-warning" role="status" hidden>Dashboard refresh failed; showing last loaded data.</div>
   <div class="topbar">
     <div class="tb-group"><span class="tb-page" id="page-name">Data Stats</span></div>
     <div class="tb-group tb-right">
@@ -467,6 +468,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
         </select>
       </div>
     </div>
+    <div class="note" id="price-fetched" style="margin:-8px 0 14px">Quote time unavailable.</div>
     <div class="spark-band">
       <div class="spark-meta">
         <span class="k">Trend &middot; <span id="spark-range-label">24H</span></span>
@@ -1784,7 +1786,7 @@ function clockFormat(date,locale,options,choice){
 function clockSet(choice){
   clockChoice=['auto','12h','24h'].includes(choice)?choice:'auto';
   try{ localStorage.setItem('urwebdash.clock',clockChoice); }catch(_){}
-  svFill(); renderWalletTable(); renderMountedTheme(); ufRefreshSample();
+  svFill(); renderWalletTable(); renderMountedTheme(); renderPrice(); ufRefreshSample();
 }
 const fmtTime=s=>{
   if(!s) return '\u2014';
@@ -2363,6 +2365,13 @@ function renderWalletTable(){
   next.onclick=()=>{ if(walletPage<pages){ walletPage++; renderWalletTable(); } };
   pager.appendChild(prev); pager.appendChild(info); pager.appendChild(next);
 }
+/* The time of the cached quote shown in the strip. The price-history chart has
+   its own samples and is not covered by this time. */
+function quoteFetchedText(at){
+  const d=new Date(at);
+  if(!at || isNaN(d)) return 'Quote time unavailable.';
+  return 'Quote fetched '+fmtTime(at)+' (the cached quote above, the trend chart has its own samples)';
+}
 function renderPrice(){
   const p=D.price; if(!p) return;
   const set=(id,txt)=>{const el=document.getElementById(id);if(el)el.textContent=txt;};
@@ -2371,6 +2380,7 @@ function renderPrice(){
   set('alpha-price',haveQuote?money(p.alphaUsd,4):'—');
   set('alpha-mcap',haveQuote?money(p.marketCapUsd,0):'—');
   set('tao-price',haveQuote?money(p.taoUsd,2):'—');
+  set('price-fetched',quoteFetchedText(p.fetchedAt));
   const ch=document.getElementById('alpha-change');
   if(ch){
     if(window.__sparkPct!=null && priceRange){
@@ -3524,8 +3534,8 @@ function servedTopHTML(D){
   const rng=w=>w?' ('+new Date(w.startMillis).toLocaleDateString(undefined,{month:'short',day:'numeric'})+' \u2013 '+new Date(w.endMillis).toLocaleDateString(undefined,{month:'short',day:'numeric'})+')':'';
   out+=card('top-block','Served this week',svBytes(b.blockBytes),'since '+svTime(b.blockStartMillis)+' '+tz+', counts toward epoch '+b.blockEpoch+rng(bw));
   out+=S.last24h
-    ? card('top-24','Last 24 hours',svBytes(S.last24h.bytes),'counted through '+svTime(S.last24h.toMillis)+' '+tz)
-    : card('top-24','Last 24 hours','—','fills in after a full day of samples');
+    ? card('top-24','Last 24 hours',svBytes(S.last24h.bytes),'Counted between '+svTime(S.last24h.fromMillis)+' and '+svTime(S.last24h.toMillis)+' '+tz)
+    : card('top-24','Last 24 hours','—','No sample from a day earlier in this week is available');
   out+=b.epochBytes!=null
     ? card('top-epoch','Epoch '+b.epoch+' (open)',svBytes(b.epochBytes),'finished weeks counted so far'+rng(ow))
     : card('top-epoch','Open epoch','—','not reported');
@@ -3596,15 +3606,21 @@ function updateEpochSub(){
 }
 
 let dashPolling=false, dashRefreshFailed=false;
+/* The figures keep their own timestamps, so a failed refresh leaves them in
+   place and only says that they were not updated. */
+function showDashRefreshFailed(on){
+  const el=document.getElementById('dash-refresh-warning');
+  if(el) el.hidden=!on;
+}
 async function refreshDashData(){
   if(document.hidden || dashPolling) return;
   dashPolling=true;
   try{
     const res=await fetch('/api/dash-data',{cache:'no-store'});
-    if(!res.ok) return;
+    if(!res.ok) throw new Error('dashboard data HTTP '+res.status);
     const data=await res.json();
-    if(!data || typeof data!=='object') return;
-    if(!data.epoch || typeof data.epoch.pct!=='number' || !Array.isArray(data.epochs) ||
+    if(!data || typeof data!=='object' ||
+       !data.epoch || typeof data.epoch.pct!=='number' || !Array.isArray(data.epochs) ||
        !data.points || !data.wallet || !data.alpha || !data.traffic || !data.legacy)
       throw new Error('invalid dashboard data');
     D=data;
@@ -3618,9 +3634,11 @@ async function refreshDashData(){
     renderPrice();
     renderMountedTheme();
     dashRefreshFailed=false;
+    showDashRefreshFailed(false);
   }catch(e){
     if(!dashRefreshFailed) console.warn('dashboard refresh failed', e);
     dashRefreshFailed=true;
+    showDashRefreshFailed(true);
   }
   finally{ dashPolling=false; }
 }

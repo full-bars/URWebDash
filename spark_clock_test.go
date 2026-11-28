@@ -61,9 +61,9 @@ func TestClockStorageBlocked(t *testing.T) {
 	}
 	code := sliceBetween(t, indexHTML, "let clockChoice=", "const fmtTime=")
 	runNode(t, node, `const localStorage={getItem(){throw Error('blocked')},setItem(){throw Error('blocked')}};
-let calls=0; const svFill=()=>calls++, renderWalletTable=()=>calls++, renderMountedTheme=()=>calls++, ufRefreshSample=()=>calls++;`+code+`
+let calls=0; const svFill=()=>calls++, renderWalletTable=()=>calls++, renderMountedTheme=()=>calls++, renderPrice=()=>calls++, ufRefreshSample=()=>calls++;`+code+`
 clockSet('24h');
-if(clockChoice!=='24h'||calls!==4) throw Error('blocked storage broke selection');
+if(clockChoice!=='24h'||calls!==5) throw Error('blocked storage broke selection');
 if(!clockFormat(new Date('2030-01-02T15:04:00Z'),'en-US',{timeZone:'UTC',hour:'numeric',minute:'2-digit'}).includes('15:04')) throw Error('format not applied');
 `)
 }

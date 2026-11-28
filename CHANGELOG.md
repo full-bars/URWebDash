@@ -17,6 +17,7 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 - The week comparison starts at the server week, so no hour is lost at the week boundary in local timezones. Totals are labelled as matched figures, equal weeks read "even", and the boundary is named in browser-local time.
 - The 12h clock choice now applies to all traffic graphs.
+- A failed dashboard refresh shows a notice and keeps the last loaded data. "Last 24 hours" shows the start and end of its window, and the price strip shows when the cached quote was fetched.
 
 ### Removed
 
