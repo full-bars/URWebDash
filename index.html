@@ -236,7 +236,7 @@ text-transform:uppercase;padding:5px 14px;border-radius:999px;cursor:pointer;fon
 .srvd .tp-clock-card{margin-top:18px}.srvd .tp-clock{display:block;width:100%;max-width:330px;margin:auto;overflow:visible}
 .srvd .tp-clock text,.srvd .tp-comparison text{font-size:11px;fill:var(--muted)}.srvd .tp-clock .tp-clock-strong{font-size:20px;font-weight:bold;fill:var(--head)}
 .srvd .tp-wedge{fill:var(--accent);opacity:.5}.srvd .tp-best{fill:var(--accent)}.srvd .tp-missing{fill:none;stroke:var(--muted);stroke-width:1;opacity:.6}.srvd .tp-clock path:focus,.srvd .tp-cell:focus{outline:2px solid var(--head)}
-.srvd .tp-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:18px}.srvd .tp-wide{grid-column:1/-1}.srvd .tp-comparison{width:100%;max-height:250px;overflow:visible}.srvd .tp-current,.srvd .tp-ahead{fill:var(--accent)}.srvd .tp-previous{fill:var(--muted);opacity:.65}.srvd .tp-behind{fill:var(--tp-pink)}.srvd .tp-gap{fill:none;stroke:var(--muted);stroke-dasharray:3 3;opacity:.6}.srvd .tp-comparison rect:focus{outline:2px solid var(--head)}.srvd .tp-cmp-bar{display:flex;flex-wrap:wrap;gap:4px}.srvd .tp-legend{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--muted);font-size:12px;margin:8px 0 4px}.srvd .tp-sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px;background:var(--accent)}.srvd .tp-sw.tp-previous{background:var(--muted)}.srvd .tp-sw.tp-behind{background:var(--tp-pink)}
+.srvd .tp-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:18px}.srvd .tp-wide{grid-column:1/-1}.srvd .tp-comparison{width:100%;max-height:250px;overflow:visible}.srvd .tp-current,.srvd .tp-ahead{fill:var(--accent)}.srvd .tp-previous{fill:var(--muted);opacity:.65}.srvd .tp-behind{fill:var(--tp-pink)}.srvd .tp-gap{fill:none;stroke:var(--muted);stroke-dasharray:3 3;opacity:.6}.srvd .tp-comparison rect:focus{outline:2px solid var(--head)}.srvd .tp-cmp-bar{display:flex;flex-wrap:wrap;gap:4px}.srvd .tp-legend{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--muted);font-size:12px;margin:8px 0 4px}.srvd .tp-sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px;background:var(--accent)}.srvd .tp-sw.tp-previous{background:var(--muted)}.srvd .tp-sw.tp-behind{background:var(--tp-pink)}.srvd .tp-cmp-label{align-self:center;color:var(--muted);font-size:12px;margin-right:4px}.srvd .tp-pace-line{fill:none;stroke-width:2}.srvd .tp-pace-cur{stroke:var(--accent)}.srvd .tp-pace-prev{stroke:var(--muted);stroke-dasharray:5 3}.srvd .tp-pace-grid,.srvd .tp-pace-tick{stroke:var(--line);fill:none}.srvd .tp-pace-break{stroke:var(--muted);stroke-dasharray:1 3;fill:none}.srvd .tp-pace-hour,.srvd .tp-pace-gap{fill:transparent}.srvd .tp-card p.tp-pace-axis{color:var(--head);font-size:12px;margin:4px 0}.srvd .tp-sw.tp-sw-line{height:2px;width:14px;border-radius:0;vertical-align:3px}.srvd .tp-sw.tp-sw-line.tp-previous{background:repeating-linear-gradient(90deg,var(--muted) 0 5px,transparent 5px 8px)}.srvd .tp-sw.tp-sw-break{width:2px;height:12px;border-radius:0;background:repeating-linear-gradient(180deg,var(--muted) 0 1px,transparent 1px 4px)}
 .srvd .tp-record{padding:12px 0;border-bottom:1px solid var(--line)}.srvd .tp-record span,.srvd .tp-record small{display:block;color:var(--muted);font-size:12px}.srvd .tp-record strong{display:block;color:var(--head);font-size:20px;margin:4px 0}
 .srvd .tp-heat-scroll{overflow-x:auto}.srvd .tp-heat{display:grid;grid-template-columns:70px repeat(24,minmax(16px,1fr));min-width:600px;gap:3px;align-items:center;color:var(--muted);font-size:10px}.srvd .tp-heat>span{text-align:center;white-space:nowrap}.srvd .tp-cell{height:21px;border-radius:3px;background:var(--accent);opacity:var(--strength)}.srvd .tp-cell.tp-empty{opacity:1;background:transparent;border:1px solid var(--line)}
 @media(max-width:820px){.srvd .tp-grid{grid-template-columns:1fr}.srvd .tp-wide{grid-column:auto}}
@@ -3644,11 +3644,12 @@ function tpSetMode(m){ window.__tpMode=m; svFill(); }
    and both weeks' bytes are shared by the time in each piece. */
 function tpComparisonDays(ivs,start,end){
   const week=7*86400e3;
-  let current=0, previous=0, measured=0, days=[], day=null;
+  let current=0, previous=0, measured=0, days=[], day=null, hours=[];
   for(let t=start;t<end;){
     const next=Math.min(end,t+3600e3);
-    const x=tpCoverage(ivs,t,next), y=tpCoverage(ivs,t-week,next-week), hit=x&&y;
+    const x=tpCoverage(ivs,t,next), y=tpCoverage(ivs,t-week,next-week), hit=!!(x&&y);
     if(hit){current+=x.bytes;previous+=y.bytes;measured+=next-t;}
+    hours.push({start:t,end:next,hit,cur:hit?x.bytes:0,prev:hit?y.bytes:0});
     let cur=hit?x.bytes:0, prev=hit?y.bytes:0;
     for(let a=t;a<next;){
       const key=svDayStart(a), b=Math.min(next,svNextDay(key));
@@ -3661,14 +3662,62 @@ function tpComparisonDays(ivs,start,end){
     }
     t=next;
   }
-  return {current,previous,measured,days};
+  return {current,previous,measured,days,hours};
+}
+/* Cumulative pace. The x-axis is matched hours: only hours measured in both
+   weeks move a line forward. A run of other hours is a short axis break, so
+   the lines stop there and nothing is drawn or counted across it. Steps rise
+   at the end of each hour, because the bytes are known per hour only. */
+function tpExactBytes(b){ return svBytes(b)+' ('+Math.round(b).toLocaleString('en-US')+' bytes)'; }
+function tpPaceSvg(hours,measured){
+  const X0=56, X1=390, Y0=128, Y1=16, runs=[];
+  let m=0, run=null;
+  for(const h of hours){
+    if(h.hit){ m+=h.end-h.start; run=null; }
+    else if(run) run.end=h.end;
+    else { run={at:m,start:h.start,end:h.end}; runs.push(run); }
+  }
+  const gw=runs.length?Math.max(2,Math.min(8,60/runs.length)):0, pw=X1-X0-runs.length*gw;
+  const gapsBefore=(ms,inclusive)=>runs.filter(r=>inclusive?r.at<=ms:r.at<ms).length;
+  const xAt=(ms,inclusive)=>X0+ms/measured*pw+gapsBefore(ms,inclusive)*gw;
+  let cc=0, cp=0;
+  hours.forEach(h=>{ if(h.hit){cc+=h.cur;cp+=h.prev;} });
+  const max=Math.max(1,cc,cp), yAt=v=>Y0-v/max*(Y0-Y1);
+  let dc='', dp='', marks='', open=false;
+  m=0; cc=0; cp=0;
+  hours.forEach(h=>{
+    if(!h.hit){
+      open=false;
+      const r=runs.find(r=>h.start>=r.start&&h.start<r.end);
+      if(r&&r.start===h.start){
+        const gx=X0+r.at/measured*pw+gapsBefore(r.at,false)*gw, hrs=((r.end-r.start)/3600e3).toFixed(1);
+        const tip=`${svTime(r.start)} - ${svTime(r.end)}: ${hrs} hours not measured in both weeks, no data for this period. Both lines skip this time.`;
+        marks+=`<path class="tp-pace-break" d="M${(gx+gw/2).toFixed(1)} ${Y1}V${Y0}"/><rect class="tp-pace-gap" x="${(gx+gw/2-2).toFixed(1)}" y="${Y1}" width="4" height="${Y0-Y1}" tabindex="-1" aria-label="${tip}" data-tip="${tip}"></rect>`;
+      }
+      return;
+    }
+    const xa=xAt(m,true); m+=h.end-h.start;
+    const xb=X0+m/measured*pw+gapsBefore(m,false)*gw;
+    if(!open){ dc+=`M${xa.toFixed(1)} ${yAt(cc).toFixed(1)}`; dp+=`M${xa.toFixed(1)} ${yAt(cp).toFixed(1)}`; open=true; }
+    cc+=h.cur; cp+=h.prev;
+    dc+=`H${xb.toFixed(1)}V${yAt(cc).toFixed(1)}`; dp+=`H${xb.toFixed(1)}V${yAt(cp).toFixed(1)}`;
+    const tip=`After ${(m/3600e3).toFixed(1)} matched hours (hour ending ${svTime(h.end)}): this week ${tpExactBytes(cc)}, last week ${tpExactBytes(cp)} in the same ${(m/3600e3).toFixed(1)} matched hours`;
+    marks+=`<rect class="tp-pace-hour" x="${xa.toFixed(1)}" y="${Y1}" width="${Math.max(.5,xb-xa).toFixed(1)}" height="${Y0-Y1}" tabindex="-1" aria-label="${tip}" data-tip="${tip}"></rect>`;
+  });
+  /* the last mark is the one tab stop of the group */
+  const k=marks.lastIndexOf('tabindex="-1"'); if(k>=0) marks=marks.slice(0,k)+'tabindex="0"'+marks.slice(k+13);
+  const H=measured/3600e3, step=[1,2,3,6,12,24,48].find(s=>H/s<=6)||48;
+  let ticks='';
+  for(let v=0;v<=H+1e-9;v+=step){ const x=xAt(v*3600e3,false); ticks+=`<path class="tp-pace-tick" d="M${x.toFixed(1)} ${Y0}v4"/><text x="${x.toFixed(1)}" y="${Y0+15}" text-anchor="middle">${v} h</text>`; }
+  const grid=[0,.5,1].map(f=>`<path class="tp-pace-grid" d="M${X0} ${yAt(max*f).toFixed(1)}H${X1}"/><text x="${X0-4}" y="${(yAt(max*f)+4).toFixed(1)}" text-anchor="end">${f?svBytes(max*f):'0'}</text>`).join('');
+  return `<p class="tp-pace-axis">Vertical axis: running total, bytes</p><svg class="tp-comparison tp-pace" data-mode="pace" viewBox="0 0 400 148" role="group" aria-label="Running total of served bytes over matched hours, this week and the same hours last week. Use the arrow keys to move between hours." data-ctgroup>${grid}${ticks}<path class="tp-pace-line tp-pace-prev" d="${dp}"/><path class="tp-pace-line tp-pace-cur" d="${dc}"/>${marks}</svg><p class="tp-pace-axis">Horizontal axis: matched hours elapsed (measured in both weeks)</p>`;
 }
 function tpComparison(ivs,end,blockStart){
   const start=tpWeekStart(end,blockStart), elapsed=end-start;
   if(elapsed<=0) return '<p>The comparison begins after the first measured interval of the week.</p>';
-  const {current,previous,measured,days}=tpComparisonDays(ivs,start,end);
+  const {current,previous,measured,days,hours}=tpComparisonDays(ivs,start,end);
   if(!measured) return '<p>No matching measured periods yet. A comparison needs interval history from both weeks.</p>';
-  const delta=window.__tpMode==='delta', n=days.length, w=360/n, bw=Math.min(22,Math.max(3,w*.32));
+  const mode=window.__tpMode==='delta'||window.__tpMode==='pace'?window.__tpMode:'bytes', delta=mode==='delta', pace=mode==='pace', n=days.length, w=360/n, bw=Math.min(22,Math.max(3,w*.32));
   const max=Math.max(1,...days.flatMap(d=>delta?[Math.abs(d.cur-d.prev)]:[d.cur,d.prev]));
   const rect=(cls,x,y,h,title)=>`<rect class="${cls}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" tabindex="0" aria-label="${title}" data-tip="${title}"></rect>`;
   const bars=days.map((d,i)=>{
@@ -3685,12 +3734,13 @@ function tpComparison(ivs,end,blockStart){
     return `<g class="tp-day">${g}<text x="${cx.toFixed(1)}" y="153" text-anchor="middle">${label}</text></g>`;
   }).join('');
   const diff=previous?((current-previous)/previous*100):null, sd=new Date(start);
-  const pace=diff===null?'':Math.abs(diff)<0.05?' · even':` · ${Math.abs(diff).toFixed(1)}% ${diff>0?'ahead':'behind'}`;
-  const btn=(m,t)=>`<button class="btn btn-sm${(m==='delta')===delta?' active':''}" aria-pressed="${(m==='delta')===delta}" onclick="tpSetMode('${m}')">${t}</button>`;
-  const legend=delta?'<span><i class="tp-sw tp-ahead"></i>This week ahead</span><span><i class="tp-sw tp-behind"></i>This week behind</span>':'<span><i class="tp-sw tp-previous"></i>Last week</span><span><i class="tp-sw tp-current"></i>This week</span>';
-  const note=delta?'Bars above the line show local days where this week served more than the same hours last week. Pink bars below the line show days where it served less.':'Local days. Each pair of bars counts only the hours measured in both weeks. Hover or focus a bar for its value.';
-  const cap=delta?'Bar height: difference in bytes served per local day. The line is no difference.':'Bar height: bytes served per local day, in matched hours.';
-  return `<div class="tp-cmp-bar" role="group" aria-label="Comparison view">${btn('bytes','Served per day')}${btn('delta','Difference vs last week')}</div><div class="tp-legend">${legend}<span><i class="tp-sw tp-missing"></i>No matched hours</span></div><p class="tp-cap">${cap}</p><svg class="tp-comparison" data-mode="${delta?'delta':'bytes'}" viewBox="0 0 400 162" role="group" aria-label="${delta?'Difference in served traffic per local day, this week minus last week, in hours measured in both weeks':'Served traffic per local day this week and last week, in hours measured in both weeks'}"><path d="${delta?'M20 75H380':'M20 135H380'}" stroke="var(--line)" fill="none"/>${bars}</svg><p>Week starts ${sd.toLocaleDateString(undefined,{weekday:'short'})} ${localClockTime(sd)} (server week). ${note}</p><p>Matched hours: this week ${svBytes(current)}, last week ${svBytes(previous)}${pace}</p><p>${(measured/3600e3).toFixed(1)} of ${(elapsed/3600e3).toFixed(1)} hours matched. Both bars omit periods missing from either week.</p>`;
+  const lead=diff===null?'':Math.abs(diff)<0.05?' · even':` · ${Math.abs(diff).toFixed(1)}% ${diff>0?'ahead':'behind'}`;
+  const btn=(m,t)=>`<button class="btn btn-sm${m===mode?' active':''}" aria-pressed="${m===mode}" onclick="tpSetMode('${m}')">${t}</button>`;
+  const legend=pace?'<span><i class="tp-sw tp-sw-line"></i>This week</span><span><i class="tp-sw tp-sw-line tp-previous"></i>Last week, same matched hours</span><span><i class="tp-sw tp-sw-break"></i>Hours not measured in both weeks (line break)</span>':delta?'<span><i class="tp-sw tp-ahead"></i>This week ahead</span><span><i class="tp-sw tp-behind"></i>This week behind</span>':'<span><i class="tp-sw tp-previous"></i>Last week</span><span><i class="tp-sw tp-current"></i>This week</span>';
+  const note=pace?'Each line is a running total. It rises only in hours measured in both weeks, so missing hours add nothing. Hover or focus the chart, then use the arrow keys, to read each hour.':delta?'Bars above the line show local days where this week served more than the same hours last week. Pink bars below the line show days where it served less.':'Local days. Each pair of bars counts only the hours measured in both weeks. Hover or focus a bar for its value.';
+  const cap=pace?'Cumulative pace: bytes served so far, this week and last week, over the same matched hours.':delta?'Bar height: difference in bytes served per local day. The line is no difference.':'Bar height: bytes served per local day, in matched hours.';
+  const chart=pace?tpPaceSvg(hours,measured):`<svg class="tp-comparison" data-mode="${delta?'delta':'bytes'}" viewBox="0 0 400 162" role="group" aria-label="${delta?'Difference in served traffic per local day, this week minus last week, in hours measured in both weeks':'Served traffic per local day this week and last week, in hours measured in both weeks'}"><path d="${delta?'M20 75H380':'M20 135H380'}" stroke="var(--line)" fill="none"/>${bars}</svg>`;
+  return `<div class="tp-cmp-bar" role="group" aria-label="Comparison view"><span class="tp-cmp-label">View:</span>${btn('bytes','Served per day')}${btn('delta','Difference vs last week')}${btn('pace','Cumulative pace')}</div><div class="tp-legend">${legend}${pace?'':'<span><i class="tp-sw tp-missing"></i>No matched hours</span>'}</div><p class="tp-cap">${cap}</p>${chart}<p>Week starts ${sd.toLocaleDateString(undefined,{weekday:'short'})} ${localClockTime(sd)} (server week). ${note}</p><p>Matched hours: this week ${svBytes(current)}, last week ${svBytes(previous)}${lead}</p><p>${(measured/3600e3).toFixed(1)} of ${(elapsed/3600e3).toFixed(1)} hours matched. Both ${pace?'lines':'bars'} omit periods missing from either week.</p>`;
 }
 function tpRecords(ivs,data,weeks){
   const valid=ivs.filter(i=>i.kind==='interval'&&Number.isFinite(i.bytes)&&i.bytes>=0&&i.toMillis>i.fromMillis&&i.toMillis-i.fromMillis<=3*3600e3);

@@ -11,6 +11,7 @@ All notable changes. Format loosely follows Keep a Changelog.
 - A Markets page shows SN25 alpha from the stored price intervals: the last quote, the 24h change, the 24h high and low, a large chart of the price at each interval end with 1h, 24h, 7d, 30d and all-time ranges, and the pool volume on the same time axis. Gaps in the stored data stay visible. The current TAO quote is shown without history. The selected range downloads as CSV.
 - The Payout Report page now shows the alpha price when an epoch's amount first appeared, and the value of that amount at this price, in the table, CSV and JSON. The price is taken at the end of the newest completed stored interval at that moment, not the exact on-chain payout price. Epochs reported before this change have no price.
 - The Markets page has a Trade mix panel. It shows buys and sells for each rolling pool window, from 5 minutes to 24 hours, with the buy share, unique traders and reported USD volume. The counts are transactions. The windows overlap and do not add up. A snapshot is stored about once a minute, and a chart of the stored snapshots appears once two exist.
+- The "This week vs. last week" card has a third view, "Cumulative pace". It draws the running total of this week and of the same measured hours last week on an axis of matched hours. Hours missing from either week break both lines and add nothing.
 
 ### Fixed
 
