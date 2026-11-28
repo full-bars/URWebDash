@@ -625,8 +625,11 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <button class="btn" type="button" onclick="prDownload('json')">&#11015; JSON</button></div>
     <div class="table-wrap"><table>
       <thead><tr><th>Epoch</th><th>Dates</th><th class="text-right">Points</th><th class="text-right">Share</th>
-      <th class="text-right">Served</th><th class="text-right">Alpha</th><th>Settlement</th><th>Status</th></tr></thead>
+      <th class="text-right">Served</th><th class="text-right">Alpha</th>
+      <th class="text-right">Price when reported</th><th class="text-right">Value when reported</th>
+      <th>Settlement</th><th>Status</th></tr></thead>
       <tbody id="pr-table"></tbody></table></div>
+    <div class="sub">Price is the newest closed alpha candle when the amount first appeared, not the exact on-chain payout price. Older epochs have no stored price.</div>
     <div class="chart-container pa-card">
       <div class="toolbar"><span class="chart-title">Price archive</span>
         <button class="btn btn-sm pa-tf primary" type="button" data-tf="1d" onclick="paSelect('1d')">Daily</button>
@@ -3728,11 +3731,14 @@ function prRows(D_){
     epoch:e.epoch, startMillis:e.startMillis||null, endMillis:e.endMillis||null,
     points:num(e.points), sharePct:num(e.shareBps)==null?null:e.shareBps/100,
     servedBytes:num(e.servedBytes), alpha:num(e.alpha),
+    price:num(e.reportedPriceUsd), priceCandleMs:num(e.reportedPriceCandleMs),
+    priceFetchedMs:num(e.reportedPriceFetchedMs),
     settlement:e.settlement||null, status:'finalized'
-  }));
+  })).map(r=>Object.assign(r,{value:(r.alpha!=null&&r.price!=null)?r.alpha*r.price:null}));
   const p=EP_PENDING(D_);
   if(p) rows.push({epoch:p.epoch, startMillis:p.startMillis||null, endMillis:p.endMillis||null,
     points:null, sharePct:null, servedBytes:num(p.servedBytes), alpha:null,
+    price:null, priceCandleMs:null, priceFetchedMs:null, value:null,
     settlement:null, status:'finalizing'});
   return rows.sort((a,b)=>b.epoch-a.epoch);
 }
@@ -3742,11 +3748,14 @@ function prSummary(D_,rows){
   return {alphaEpochs:withAlpha.length, epochs:rows.filter(r=>r.status==='finalized').length,
     alphaTotal:withAlpha.length?withAlpha.reduce((s,r)=>s+r.alpha,0):null, points:pts};
 }
-const PR_FIELDS=['epoch','start','end','points','share_pct','served_bytes','alpha','settlement','status'];
+const PR_FIELDS=['epoch','start','end','points','share_pct','served_bytes','alpha',
+  'price_when_reported','price_candle_at','price_fetched_at','value_when_reported','settlement','status'];
 function prIso(ms){ return ms?new Date(ms).toISOString():null; }
 function prRecord(r){
   return {epoch:r.epoch, start:prIso(r.startMillis), end:prIso(r.endMillis), points:r.points,
-    share_pct:r.sharePct, served_bytes:r.servedBytes, alpha:r.alpha, settlement:r.settlement, status:r.status};
+    share_pct:r.sharePct, served_bytes:r.servedBytes, alpha:r.alpha,
+    price_when_reported:r.price, price_candle_at:prIso(r.priceCandleMs), price_fetched_at:prIso(r.priceFetchedMs),
+    value_when_reported:r.value, settlement:r.settlement, status:r.status};
 }
 /* Standard CSV quoting. Text that a spreadsheet would read as a formula gets a
    leading quote mark, because the settlement name comes from the coordinator. */
@@ -3788,6 +3797,9 @@ function prRowHtml(r){
     '<td class="text-right">'+(r.sharePct==null?dash:prNum(r.sharePct,2)+'%')+'</td>'+
     '<td class="text-right text-mono">'+(r.servedBytes==null?dash:svBytes(r.servedBytes))+'</td>'+
     '<td class="text-right text-green">'+(r.alpha==null?dash:prNum(r.alpha,4)+' α')+'</td>'+
+    '<td class="text-right"'+(r.priceCandleMs==null?'':' title="'+esc('Candle '+new Date(r.priceCandleMs).toISOString())+'"')+'>'+
+      (r.price==null?dash:'$'+prNum(r.price,4))+'</td>'+
+    '<td class="text-right">'+(r.value==null?dash:'$'+prNum(r.value,2))+'</td>'+
     '<td class="text-gray">'+(r.settlement==null?dash:esc(r.settlement))+'</td>'+
     '<td class="'+(r.status==='finalizing'?'text-yellow':'text-gray')+'">'+r.status+'</td></tr>';
 }
@@ -3801,7 +3813,7 @@ function renderPayoutReport(){
   set('pr-points',prNum(s.points,2));
   set('pr-info',rows.length?rows.length+' epochs, newest first':'No epochs reported yet.');
   tb.innerHTML=rows.length?rows.map(prRowHtml).join(''):
-    '<tr><td colspan="8" class="text-gray">No epochs reported yet.</td></tr>';
+    '<tr><td colspan="10" class="text-gray">No epochs reported yet.</td></tr>';
 }
 /* ---- end payout report ---- */
 

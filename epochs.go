@@ -63,6 +63,10 @@ type epochView struct {
 	Finalized   int64    `json:"finalized"`
 	/* bytes served that the epoch's points are shared by; nil until reported */
 	ServedBytes *int64 `json:"served_bytes"`
+	/* newest closed candle when the alpha first appeared; nil when not stored */
+	ReportedPriceUsd       *float64 `json:"reported_price_usd"`
+	ReportedPriceCandleMs  *int64   `json:"reported_price_candle_ms"`
+	ReportedPriceFetchedMs *int64   `json:"reported_price_fetched_ms"`
 }
 
 // snEpoch is the live epoch's block geometry.
@@ -140,6 +144,7 @@ func ensureEpochSchema(db *sql.DB) error {
 			last_attempt TEXT NOT NULL DEFAULT '',
 			last_error TEXT NOT NULL DEFAULT ''
 		)`,
+		epochReportedPriceSchema,
 	}
 	for _, stmt := range stmts {
 		if _, err := db.Exec(stmt); err != nil {
@@ -223,9 +228,22 @@ func storeEpochs(db *sql.DB, rows []epochRow, now time.Time) error {
 		if r.EndMillis > 0 && r.EndMillis <= now.UnixMilli() {
 			finalized = 1
 		}
+		/* the first poll that carries the alpha of an epoch already stored
+		   without one notes the price at that moment */
+		firstAlpha := false
+		if r.AlphaRao != nil {
+			if firstAlpha, err = alphaWasUnreported(tx, r.Epoch); err != nil {
+				return fmt.Errorf("store epoch %d: %w", r.Epoch, err)
+			}
+		}
 		if _, err := stmt.Exec(r.Epoch, r.Points, r.ShareBps, alpha, r.Settlement,
 			r.StartMillis, r.EndMillis, finalized, stamp); err != nil {
 			return fmt.Errorf("store epoch %d: %w", r.Epoch, err)
+		}
+		if firstAlpha {
+			if err := recordReportedPrice(tx, r.Epoch, now); err != nil {
+				return fmt.Errorf("store epoch %d price: %w", r.Epoch, err)
+			}
 		}
 	}
 	return tx.Commit()
@@ -290,8 +308,11 @@ func readEpochs(db *sql.DB, limit int) ([]epochView, error) {
 	if limit <= 0 {
 		limit = 104
 	}
-	rows, err := db.Query(`SELECT epoch, points, share_bps, alpha_rao, settlement,
-		start_millis, end_millis, finalized, served_bytes FROM epoch_stats ORDER BY epoch DESC LIMIT ?`, limit)
+	rows, err := db.Query(`SELECT s.epoch, s.points, s.share_bps, s.alpha_rao, s.settlement,
+		s.start_millis, s.end_millis, s.finalized, s.served_bytes,
+		p.close, p.candle_ts, p.fetched_at
+		FROM epoch_stats s LEFT JOIN epoch_reported_price p ON p.epoch = s.epoch
+		ORDER BY s.epoch DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -300,10 +321,16 @@ func readEpochs(db *sql.DB, limit int) ([]epochView, error) {
 	for rows.Next() {
 		var r epochView
 		var alpha sql.NullFloat64
-		var served sql.NullInt64
+		var served, candleTs, fetchedAt sql.NullInt64
+		var price sql.NullFloat64
 		if err := rows.Scan(&r.Epoch, &r.Points, &r.ShareBps, &alpha, &r.Settlement,
-			&r.StartMillis, &r.EndMillis, &r.Finalized, &served); err != nil {
+			&r.StartMillis, &r.EndMillis, &r.Finalized, &served,
+			&price, &candleTs, &fetchedAt); err != nil {
 			return nil, err
+		}
+		if price.Valid && candleTs.Valid && fetchedAt.Valid {
+			v, c, f := price.Float64, candleTs.Int64*1000, fetchedAt.Int64*1000
+			r.ReportedPriceUsd, r.ReportedPriceCandleMs, r.ReportedPriceFetchedMs = &v, &c, &f
 		}
 		if served.Valid {
 			v := served.Int64

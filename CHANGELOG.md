@@ -9,6 +9,7 @@ All notable changes. Format loosely follows Keep a Changelog.
 - A Payout Report page lists each epoch with its points, share, served bytes, alpha and settlement, newest first. The closed epoch shows as finalizing until it settles. A dash means the server has not reported a value. The table downloads as CSV or JSON.
 - The dashboard now stores every closed alpha price candle it fetches, so the price history grows for as long as it runs. The Payout Report page shows a long-term close price chart from this archive, with a CSV download. The history starts when the dashboard first stored a candle.
 - A Markets page shows SN25 alpha from the stored price candles: the last quote, the 24h change, the session high and low, a large close price chart with 1h, 24h, 7d, 30d and all-time ranges, and the pool volume on the same time axis. Gaps in the stored data stay visible. The current TAO quote is shown without history. The selected range downloads as CSV.
+- The Payout Report page now shows the alpha price when an epoch's amount first appeared, and the value of that amount at this price, in the table, CSV and JSON. The price is the newest closed stored candle at that moment, not the exact on-chain payout price. Epochs reported before this change have no price.
 
 ### Fixed
 

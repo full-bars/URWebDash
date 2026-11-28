@@ -60,6 +60,11 @@ type dashEpochRow struct {
 	ServedBytes *int64   `json:"servedBytes"`
 	StartMillis int64    `json:"startMillis"`
 	EndMillis   int64    `json:"endMillis"`
+	/* alpha price from the newest closed candle when the alpha first
+	   appeared; null for epochs with no stored price */
+	ReportedPriceUsd       *float64 `json:"reportedPriceUsd"`
+	ReportedPriceCandleMs  *int64   `json:"reportedPriceCandleMs"`
+	ReportedPriceFetchedMs *int64   `json:"reportedPriceFetchedMs"`
 }
 
 type dashWallet struct {
@@ -280,6 +285,9 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 			Epoch: e.Epoch, Points: e.Points, ShareBps: e.ShareBps,
 			Alpha: e.Alpha, Settlement: e.Settlement, ServedBytes: e.ServedBytes,
 			StartMillis: e.StartMillis, EndMillis: e.EndMillis,
+			ReportedPriceUsd:       e.ReportedPriceUsd,
+			ReportedPriceCandleMs:  e.ReportedPriceCandleMs,
+			ReportedPriceFetchedMs: e.ReportedPriceFetchedMs,
 		})
 	}
 	d.Points = dashPoints{

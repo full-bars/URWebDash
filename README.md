@@ -12,7 +12,7 @@ Self-hosted wallet and payout stats dashboard for [URnetwork](https://ur.io) pro
 - Release notice with install-specific update commands and checksum-verified binary updates
 - Per-day served totals for the last 7 days, and every time on the page follows the browser's timezone (Discord alerts use it too)
 - Full payment history: amounts, points per payment, Solana tx links
-- Payout Report page: points, share, served bytes and reported alpha per epoch, with the finalizing epoch marked, and CSV or JSON download
+- Payout Report page: points, share, served bytes and reported alpha per epoch, with the finalizing epoch marked, the alpha price and value when the amount was first reported (newest closed candle, not the on-chain payout price), and CSV or JSON download
 - Persistent price archive: every closed alpha price candle the dashboard fetches is kept in SQLite (`GET /api/price-archive`), with a long-term close price chart and CSV download on the Payout Report page
 - Markets page: SN25 alpha quote strip, close price chart from the price archive with 1h to all-time ranges, aligned pool volume, keyboard candle readout and CSV export of the selected range
 - Optional Discord notifications on new/completed payments and traffic spikes — configured from the dashboard's 🔔 Webhook section or the `DISCORD_WEBHOOK_URL` env var

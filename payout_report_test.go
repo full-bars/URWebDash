@@ -31,7 +31,8 @@ func TestIndexHTML_PayoutReportWiring(t *testing.T) {
 	section := sliceBetween(t, indexHTML, `<div id="section-payouts" class="section">`, `<div id="section-webhook" class="section">`)
 	code := sliceBetween(t, indexHTML, "/* ---- payout report ---- */", "/* ---- end payout report ---- */")
 	for name, text := range map[string]string{"section": section, "script": code} {
-		low := strings.ToLower(text)
+		/* the one USD figure allowed is the stored price-when-reported field */
+		low := strings.ToLower(strings.ReplaceAll(text, "reportedPriceUsd", ""))
 		for _, banned := range []string{"usd", "apy", "efficien", "forecast", "claim", "money(", "— means zero"} {
 			if strings.Contains(low, banned) {
 				t.Errorf("%s mentions %q, which the data does not support", name, banned)
@@ -68,6 +69,11 @@ func TestPayoutReportRenderAndExport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	/* epoch 11 got a price when its alpha first appeared, 10 has none */
+	if _, err := db.Exec(`INSERT INTO epoch_reported_price (epoch, close, timeframe, candle_ts, fetched_at, recorded_at)
+		VALUES (11, 0.5, '1h', 1700000000, 1700003700, 1700003800)`); err != nil {
+		t.Fatal(err)
+	}
 	d, _, _ := buildDashData(db, "")
 	if d.Served.Pending == nil || len(d.Epochs) != 2 {
 		t.Fatalf("fixture: pending=%v epochs=%d", d.Served.Pending, len(d.Epochs))
@@ -95,6 +101,10 @@ assert(rows[0].status === 'finalizing' && rows[1].status === 'finalized' && rows
 assert(rows[0].servedBytes === D.served.pending.bytes && rows[0].alpha === null && rows[0].points === null, 'finalizing row: ' + JSON.stringify(rows[0]));
 assert(rows[1].alpha === 1.5 && rows[1].sharePct === 1.25 && rows[1].points === 3.5, 'alpha row: ' + JSON.stringify(rows[1]));
 assert(rows[2].alpha === null, 'missing alpha must stay null, got ' + rows[2].alpha);
+assert(rows[1].price === 0.5 && rows[1].value === 0.75 && rows[1].priceCandleMs === 1700000000000 && rows[1].priceFetchedMs === 1700003700000, 'price row: ' + JSON.stringify(rows[1]));
+assert(rows[0].price === null && rows[0].value === null && rows[2].price === null && rows[2].value === null, 'no stored price must stay null');
+/* a price without alpha has no value */
+assert(prRows({epochs: [{epoch: 9, alpha: null, reportedPriceUsd: 2}]})[0].value === null, 'value without alpha');
 
 const s = prSummary(D, rows);
 assert(s.alphaEpochs === 1 && s.epochs === 2 && s.alphaTotal === 1.5 && s.points === D.points.total, 'summary: ' + JSON.stringify(s));
@@ -102,13 +112,13 @@ assert(prSummary({points: {}}, []).alphaTotal === null, 'no alpha must not sum t
 
 /* CSV: header, standard quoting, formula guard, empty for not reported */
 const csv = prCsv(rows).split('\r\n');
-assert(csv[0] === 'epoch,start,end,points,share_pct,served_bytes,alpha,settlement,status', 'header: ' + csv[0]);
+assert(csv[0] === 'epoch,start,end,points,share_pct,served_bytes,alpha,price_when_reported,price_candle_at,price_fetched_at,value_when_reported,settlement,status', 'header: ' + csv[0]);
 assert(csv.length === 5 && csv[4] === '', 'want 3 rows and a final CRLF: ' + JSON.stringify(csv));
 const iso = ms => new Date(ms).toISOString();
 const p = D.served.pending, e11 = D.epochs.find(e => e.epoch === 11), e10 = D.epochs.find(e => e.epoch === 10);
-assert(csv[1] === '12,' + iso(p.startMillis) + ',' + iso(p.endMillis) + ',,,' + p.bytes + ',,,finalizing', 'pending line: ' + csv[1]);
-assert(csv[2] === '11,' + iso(e11.startMillis) + ',' + iso(e11.endMillis) + ',3.5,1.25,' + e11.servedBytes + ',1.5,"SETTLED, ""X""",finalized', 'quoted line: ' + csv[2]);
-assert(csv[3] === '10,' + iso(e10.startMillis) + ',' + iso(e10.endMillis) + ',3.5,1.25,' + e10.servedBytes + ",,'=SETTLED_Y,finalized", 'formula line: ' + csv[3]);
+assert(csv[1] === '12,' + iso(p.startMillis) + ',' + iso(p.endMillis) + ',,,' + p.bytes + ',,,,,,,finalizing', 'pending line: ' + csv[1]);
+assert(csv[2] === '11,' + iso(e11.startMillis) + ',' + iso(e11.endMillis) + ',3.5,1.25,' + e11.servedBytes + ',1.5,0.5,' + iso(1700000000000) + ',' + iso(1700003700000) + ',0.75,"SETTLED, ""X""",finalized', 'quoted line: ' + csv[2]);
+assert(csv[3] === '10,' + iso(e10.startMillis) + ',' + iso(e10.endMillis) + ',3.5,1.25,' + e10.servedBytes + ",,,,,,'=SETTLED_Y,finalized", 'formula line: ' + csv[3]);
 assert(prCsvField('a\nb') === '"a\nb"' && prCsvField(-2) === '-2' && prCsvField(0) === '0', 'field quoting');
 
 /* JSON: same rows, fixed keys, null for not reported */
@@ -117,6 +127,8 @@ assert(Object.keys(j).join() === 'epochs' && j.epochs.length === 3, 'json shape:
 for (const r of j.epochs) assert(Object.keys(r).join() === PR_FIELDS.join(), 'json keys: ' + Object.keys(r));
 assert(j.epochs[0].status === 'finalizing' && j.epochs[0].alpha === null && j.epochs[0].served_bytes === p.bytes, 'json pending: ' + JSON.stringify(j.epochs[0]));
 assert(j.epochs[1].alpha === 1.5 && j.epochs[1].settlement === 'SETTLED, "X"' && j.epochs[1].start === iso(e11.startMillis), 'json alpha row: ' + JSON.stringify(j.epochs[1]));
+assert(j.epochs[1].price_when_reported === 0.5 && j.epochs[1].value_when_reported === 0.75 && j.epochs[1].price_candle_at === iso(1700000000000) && j.epochs[1].price_fetched_at === iso(1700003700000), 'json price: ' + JSON.stringify(j.epochs[1]));
+for (const i of [0, 2]) assert(j.epochs[i].price_when_reported === null && j.epochs[i].value_when_reported === null && j.epochs[i].price_candle_at === null && j.epochs[i].price_fetched_at === null, 'json null price: ' + JSON.stringify(j.epochs[i]));
 assert(j.epochs[2].alpha === null && j.epochs[2].settlement === '=SETTLED_Y', 'json missing alpha: ' + JSON.stringify(j.epochs[2]));
 
 /* render: a dash for not reported, one finalizing row, text escaped */
@@ -127,6 +139,8 @@ assert((html.match(/>finalizing</g) || []).length === 1, 'want one finalizing ce
 assert((html.match(/>finalized</g) || []).length === 2, 'want two finalized cells');
 assert(html.includes('SETTLED, &quot;X&quot;') && !html.includes('SETTLED, "X"'), 'settlement not escaped');
 assert(html.includes('1.5000 α') && !html.includes('0.0000'), 'alpha cell: ' + html);
+assert(html.includes('>$0.5000</td>') && html.includes('>$0.75</td>') && html.includes('title="Candle ' + iso(1700000000000) + '"'), 'price cells: ' + html);
+assert((html.match(/<td class="text-right"><span class="text-gray">—<\/span><\/td>/g) || []).length === 6, 'null price cells must be dashes: ' + html);
 assert(els['pr-alpha-epochs'].textContent === '1' && els['pr-alpha-epochs-sub'].textContent === 'of 2 finalized', 'alpha epochs card');
 assert(els['pr-alpha-total'].textContent === '1.5000 α', 'alpha total card: ' + els['pr-alpha-total'].textContent);
 
