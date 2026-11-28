@@ -19,7 +19,7 @@ const (
 	fxPool    = "0x5ecc1688b75b0100"
 )
 
-const fixtureColdkey = "5GbD4Vk6cASzfgkywuGkGHszPSr1s6gx9y9fFBDjLV2q1GWS"
+const fixtureColdkey = "5H3ZJ4q5dqKzP4yS6bXmixL2NeoBE37uuNgXzpwqULVcgK2f"
 
 // stubChain serves the fixture values, keyed by which storage item was asked
 // for, so the test exercises the real key construction rather than a mock of it.

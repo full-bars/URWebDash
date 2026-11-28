@@ -40,7 +40,7 @@ func TestTwox128KnownPrefix(t *testing.T) {
 
 func TestSS58Decode(t *testing.T) {
 	/* 32-byte id must survive the round trip through the address form */
-	id, err := ss58AccountID("5GbD4Vk6cASzfgkywuGkGHszPSr1s6gx9y9fFBDjLV2q1GWS")
+	id, err := ss58AccountID("5H3ZJ4q5dqKzP4yS6bXmixL2NeoBE37uuNgXzpwqULVcgK2f")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,10 +51,10 @@ func TestSS58Decode(t *testing.T) {
 
 func TestSS58RejectsBadChecksum(t *testing.T) {
 	/* flip one character of the body: the checksum must catch it */
-	if _, err := ss58AccountID("5GbD4Vk6cASzfgkywuGkGHszPSr1s6gx9y9fFBDjLV2q1GWS"); err != nil {
+	if _, err := ss58AccountID("5H3ZJ4q5dqKzP4yS6bXmixL2NeoBE37uuNgXzpwqULVcgK2f"); err != nil {
 		t.Fatalf("valid address rejected: %v", err)
 	}
-	if _, err := ss58AccountID("5GbD4Vk6cASzfgkywuGkGHszPSr1s6gx9y9fFBDjLV2q1GWQ"); err == nil {
+	if _, err := ss58AccountID("5H3ZJ4q5dqKzP4yS6bXmixL2NeoBE37uuNgXzpwqULVcgK2g"); err == nil {
 		t.Fatal("invalid checksum accepted")
 	}
 }

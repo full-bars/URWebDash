@@ -45,7 +45,7 @@ func TestFailedLookupIsNotRetriedWithinTheWindow(t *testing.T) {
 	balanceCache.at = timeZero()
 	balanceCache.mu.Unlock()
 
-	const ck = "5GbD4Vk6cASzfgkywuGkGHszPSr1s6gx9y9fFBDjLV2q1GWS"
+	const ck = "5H3ZJ4q5dqKzP4yS6bXmixL2NeoBE37uuNgXzpwqULVcgK2f"
 	fetchBalances(ck)
 	fetchBalances(ck)
 
