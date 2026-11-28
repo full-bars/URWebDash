@@ -48,7 +48,8 @@ func newestClosedCandle(q queryRower, now time.Time) (reportedPrice, bool) {
 	for _, tf := range reportedPriceTimeframes {
 		p := reportedPrice{Timeframe: tf}
 		err := q.QueryRow(`SELECT close, ts, fetched_at FROM price_candles
-			WHERE timeframe = ? AND ts + ? <= ? ORDER BY ts DESC LIMIT 1`,
+			WHERE timeframe = ? AND ts + ? <= ? AND carried = 0
+			ORDER BY ts DESC, source = 'geckoterminal' DESC LIMIT 1`,
 			tf, candleSteps[tf], now.Unix()).Scan(&p.Close, &p.CandleTs, &p.FetchedAt)
 		if err == nil {
 			return p, true

@@ -19,7 +19,7 @@ func TestIndexHTML_GraphLabels(t *testing.T) {
 		"markets": {markets, []string{
 			`<span class="chart-title">SN25 <span class="mk-a">&alpha;</span> price</span>`,
 			`<i class="mk-sw mk-sw-line"></i>Price at interval end, USD</span>`,
-			`<span id="mk-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No stored interval</span>`,
+			`<span id="mk-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No traded interval stored</span>`,
 			`<i class="mk-sw mk-sw-bar"></i>Pool volume, USD &middot; reported, not liquidity</span>`,
 			`id="mk-xcap"`, `id="mk-tip"`,
 			`onblur="mkLeave(true)"`, `onpointerleave="mkLeave(false)"`,
@@ -29,7 +29,7 @@ func TestIndexHTML_GraphLabels(t *testing.T) {
 			`id="pa-plot" tabindex="0" role="group"`,
 			`aria-describedby="pa-readout" onkeydown="paKey(event)" onfocus="paFocusIn()"`,
 			`<i class="mk-sw mk-sw-line"></i>Price at interval end, USD</span>`,
-			`<span id="pa-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No stored interval</span>`,
+			`<span id="pa-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No traded interval stored</span>`,
 			`id="pa-cap"`, `id="pa-tip"`, `id="pa-readout" aria-live="polite"`,
 		}},
 	} {
@@ -71,7 +71,7 @@ func TestMarketsGapAndVolumeReadout(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	code := sliceBetween(t, indexHTML, "/* ---- markets ---- */", "/* ---- end markets ---- */")
+	code := priceSourcesJS(t) + sliceBetween(t, indexHTML, "/* ---- markets ---- */", "/* ---- end markets ---- */")
 	escFn := sliceBetween(t, indexHTML, "const esc=s=>", "\n")
 	runNode(t, node, escFn+`
 const TZ='UTC';
@@ -107,8 +107,8 @@ assert(!tip().hidden && tip().innerHTML.includes('Pool volume, USD ' + mkVolText
 assert(mkVolText(c9.volume) === '$1,243.56', 'exact volume: ' + mkVolText(c9.volume));
 key('ArrowRight');
 assert(MK.gap === 0, 'ArrowRight stops on the gap: ' + MK.gap);
-assert(ro().includes('No stored interval') && ro().includes('No data for this period') && ro().includes(mkIso(v.gaps[0][0]) + ' to ' + mkIso(v.gaps[0][1])), 'gap readout: ' + ro());
-assert(!ro().includes('$') && (ro().match(/>—</g) || []).length === 2, 'a gap has no value, only dashes: ' + ro());
+assert(ro().includes('No traded interval stored') && ro().includes('No data for this period') && ro().includes(mkIso(v.gaps[0][0]) + ' to ' + mkIso(v.gaps[0][1])), 'gap readout: ' + ro());
+assert(!ro().includes('$') && (ro().match(/>—</g) || []).length === 3, 'a gap has no value, only dashes: ' + ro());
 assert(!tip().hidden && tip().innerHTML.includes('No data for this period'), 'gap tip: ' + tip().innerHTML);
 assert(els['mk-over'].innerHTML.includes('class="mk-gapon"') && els['mk-vover'].innerHTML.includes('class="mk-gapon"') && els['mk-dot'].hidden, 'gap highlight in both panes');
 key('ArrowRight');
@@ -147,7 +147,7 @@ func TestPriceArchiveFocusReadout(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	code := sliceBetween(t, indexHTML, "/* ---- price archive ---- */", "/* ---- end price archive ---- */")
+	code := priceSourcesJS(t) + sliceBetween(t, indexHTML, "/* ---- price archive ---- */", "/* ---- end price archive ---- */")
 	csvField := sliceBetween(t, indexHTML, "function prCsvField(v){", "function prCsv(rows){")
 	runNode(t, node, `
 const els = {};
@@ -171,7 +171,7 @@ key('Home'); key('ArrowRight');
 assert(PA_SEL.idx === 1 && ro().includes('Interval 2 of 4') && ro().includes('Pool volume, USD (reported, not liquidity)') && ro().includes('$98,765.43'), 'interval readout: ' + ro());
 assert(!tip().hidden && tip().innerHTML.includes('Pool volume, USD $98,765.43') && tip().innerHTML.includes('Interval end $0.3'), 'interval tip: ' + tip().innerHTML);
 key('ArrowRight');
-assert(PA_SEL.gap === 0 && ro().includes('No stored interval') && ro().includes('No data for this period'), 'gap readout: ' + ro());
+assert(PA_SEL.gap === 0 && ro().includes('No traded interval stored') && ro().includes('No data for this period'), 'gap readout: ' + ro());
 assert(ro().includes(paIso(t0 + 2 * H) + ' to ' + paIso(t0 + 5 * H)) && !tip().hidden && tip().innerHTML.includes('No data for this period'), 'gap span and tip');
 assert(els['pa-chart'].innerHTML.includes('class="pa-gapon"'), 'gap highlight');
 key('ArrowRight'); assert(PA_SEL.idx === 2 && PA_SEL.gap === -1, 'past the gap');

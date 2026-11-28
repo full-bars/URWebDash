@@ -622,6 +622,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
           <button type="button" data-r="24h" aria-pressed="true" onclick="mkSelect('24h')">24H</button>
           <button type="button" data-r="7d" aria-pressed="false" onclick="mkSelect('7d')">7D</button>
           <button type="button" data-r="30d" aria-pressed="false" onclick="mkSelect('30d')">30D</button>
+          <button type="button" data-r="90d" aria-pressed="false" aria-label="90 days in 4-hour intervals" onclick="mkSelect('90d')">90D &middot; 4h</button>
           <button type="button" data-r="ALL" aria-pressed="false" onclick="mkSelect('ALL')">ALL</button>
         </div>
         <button class="btn btn-sm" type="button" id="mk-csv" onclick="mkDownload()" disabled>&#11015; CSV</button>
@@ -632,7 +633,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
           <svg class="mk-svg" id="mk-chart" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true"></svg>
           <svg class="mk-svg" id="mk-over" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true"></svg>
           <span class="mk-dot" id="mk-dot" hidden></span>
-          <div class="mk-legend" aria-hidden="true"><span><i class="mk-sw mk-sw-line"></i>Price at interval end, USD</span><span id="mk-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No stored interval</span></div>
+          <div class="mk-legend" aria-hidden="true"><span><i class="mk-sw mk-sw-line"></i>Price at interval end, USD</span><span id="mk-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No traded interval stored</span></div>
           <div class="mk-yl" id="mk-yl" aria-hidden="true"></div>
         </div>
         <div class="mk-vpane">
@@ -725,12 +726,13 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     <div class="chart-container pa-card">
       <div class="toolbar"><span class="chart-title">Price archive</span>
         <button class="btn btn-sm pa-tf primary" type="button" data-tf="1d" onclick="paSelect('1d')">Daily</button>
+        <button class="btn btn-sm pa-tf" type="button" data-tf="4h" onclick="paSelect('4h')">4-hour</button>
         <button class="btn btn-sm pa-tf" type="button" data-tf="1h" onclick="paSelect('1h')">Hourly</button>
         <button class="btn btn-sm pa-tf" type="button" data-tf="5m" onclick="paSelect('5m')">5 min</button>
         <button class="btn btn-sm" type="button" onclick="paDownload()">&#11015; CSV</button></div>
       <div class="sub" id="pa-info">&mdash;</div>
       <div class="pa-plot" id="pa-plot" tabindex="0" role="group" aria-roledescription="chart" aria-label="Alpha price at interval end over the stored history. Use the left and right arrow keys, Home and End to move between intervals and periods with no data." aria-describedby="pa-readout" onkeydown="paKey(event)" onfocus="paFocusIn()" onblur="paLeave(true)" onpointerdown="paPointer(event)" onpointermove="paPointer(event)" onpointerleave="paLeave(false)">
-        <div class="mk-legend" aria-hidden="true"><span><i class="mk-sw mk-sw-line"></i>Price at interval end, USD</span><span id="pa-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No stored interval</span></div>
+        <div class="mk-legend" aria-hidden="true"><span><i class="mk-sw mk-sw-line"></i>Price at interval end, USD</span><span id="pa-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No traded interval stored</span></div>
         <svg class="pa-chart" id="pa-chart" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true"></svg>
         <div class="mk-tip" id="pa-tip" hidden aria-hidden="true"></div>
       </div>
@@ -4012,15 +4014,36 @@ if(typeof document!=='undefined'&&document.addEventListener){
 }
 /* ---- end chart tips ---- */
 
+/* ---- price sources ---- */
+/* the interval size in words, so a 4-hour series is never called hourly */
+const TF_NAMES={'5m':'5-minute','1h':'hourly','4h':'4-hour','1d':'daily'};
+function tfName(tf){ return TF_NAMES[tf]||tf; }
+/* where a stored row came from, and why that source was chosen when another
+   source holds the same interval */
+function srcText(c){
+  if(!c||!c.source) return '—';
+  const also=Array.isArray(c.alsoStored)&&c.alsoStored.length?'; also stored: '+c.alsoStored.join(', '):'';
+  return c.source+(c.choice&&c.choice!=='only source'?' ('+c.choice+also+')':also?' ('+also.slice(2)+')':'');
+}
+/* HTML-safe text for the price archive readout, which builds raw HTML */
+function srcEsc(v){ return String(v==null?'':v).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+/* stored rows per source among the rows shown, in name order */
+function srcCounts(rows){
+  const n={}; (rows||[]).forEach(c=>{ const k=c.source||'unknown'; n[k]=(n[k]||0)+1; });
+  return Object.keys(n).sort().map(k=>k+' '+n[k]).join(', ');
+}
+/* ---- end price sources ---- */
+
 /* ---- price archive ---- */
 /* Stored candles from /api/price-archive, oldest first. A missing candle
    breaks the line, so a gap stays visible. Nothing is smoothed or filled. */
 let PA_TF='1d', PA=null, PA_SEL={idx:-1,gap:-1}, PA_BASE='';
-const PA_FIELDS=['timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','volume_usd','fetched_at_utc'];
+const PA_FIELDS=['timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','volume_usd','fetched_at_utc','source','source_choice','also_stored','trades','carried'];
 function paIso(sec){ return sec?new Date(sec*1000).toISOString():''; }
 function paCsv(candles){
   return [PA_FIELDS.join(',')].concat((candles||[]).map(c=>
-    [c.timeframe,paIso(c.t),c.open,c.high,c.low,c.close,c.volume,paIso(c.fetchedAt)].map(prCsvField).join(',')
+    [c.timeframe,paIso(c.t),c.open,c.high,c.low,c.close,c.volume,paIso(c.fetchedAt),c.source||'',c.choice||'',
+      (c.alsoStored||[]).join(' '),c.trades==null?'':c.trades,c.carried?'true':'false'].map(prCsvField).join(',')
   )).join('\r\n')+'\r\n';
 }
 /* SVG path over a w x h box. A new segment starts after each gap, and a lone
@@ -4046,8 +4069,9 @@ function paDate(sec){
   return new Date(sec*1000).toLocaleString(undefined,o);
 }
 /* the closes the chart draws, and the periods between them with no stored interval */
+/* a carried row holds the previous price, not a trade, so it is not drawn */
 function paSeries(){
-  const cs=((PA&&PA.candles)||[]).filter(c=>typeof c.close==='number'&&isFinite(c.close));
+  const cs=((PA&&PA.candles)||[]).filter(c=>!c.carried&&typeof c.close==='number'&&isFinite(c.close));
   const step=(PA&&PA.stepSeconds)||86400, gaps=[];
   for(let i=1;i<cs.length;i++) if(cs[i].t-cs[i-1].t>step) gaps.push([cs[i-1].t+step,cs[i].t]);
   return {cs,step,gaps};
@@ -4058,24 +4082,25 @@ function paVol(v){ return typeof v==='number'&&isFinite(v)&&v>=0?'$'+v.toLocaleS
 function paRender(){
   const set=(id,v)=>{ const el=document.getElementById(id); if(el) el.textContent=v; };
   const svg=document.getElementById('pa-chart'); if(!svg) return;
-  const cs=(PA&&PA.candles)||[];
+  const S=paSeries(), cs=S.cs, carried=((PA&&PA.candles)||[]).filter(c=>c.carried).length;
   const lg=document.getElementById('pa-leg-gap');
   if(!cs.length){
     svg.innerHTML=''; PA_BASE=''; PA_SEL={idx:-1,gap:-1};
     if(lg) lg.hidden=true;
-    set('pa-info','No intervals stored yet. The archive fills as the dashboard fetches prices.');
+    set('pa-info',carried?carried+' carried '+tfName((PA&&PA.timeframe)||PA_TF)+' intervals stored (no trade), so there is nothing to draw.':'No intervals stored yet. The archive fills as the dashboard fetches prices.');
     set('pa-first',''); set('pa-range',''); set('pa-last',''); set('pa-cap','');
     paCursor();
     return;
   }
-  const S=paSeries(), r=n=>Math.round(n*100)/100;
+  const r=n=>Math.round(n*100)/100;
   const closes=cs.map(c=>c.close);
   PA_BASE='<line class="pa-grid" x1="0" y1="159" x2="600" y2="159"/>'+
     S.gaps.map(g=>'<rect class="pa-gap" x="'+r(paX(S.cs,g[0]))+'" y="0" width="'+r(Math.max(paX(S.cs,g[1])-paX(S.cs,g[0]),1))+'" height="160"/>').join('')+
-    '<path class="pa-line" d="'+paPath(cs,PA.stepSeconds,600,160)+'"/>';
+    '<path class="pa-line" d="'+paPath(cs,S.step,600,160)+'"/>';
   if(lg) lg.hidden=!S.gaps.length;
   if(PA_SEL.idx>=S.cs.length||!(PA_SEL.gap<S.gaps.length)) PA_SEL={idx:-1,gap:-1};
-  set('pa-info',PA.count+' intervals stored since '+paDate(cs[0].t));
+  set('pa-info',cs.length+' '+tfName(PA.timeframe||PA_TF)+' intervals since '+paDate(cs[0].t)+'. Sources: '+srcCounts(cs)+'.'+
+    (carried?' '+carried+' carried interval'+(carried===1?'':'s')+' (no trade) not drawn.':''));
   set('pa-first',paDate(cs[0].t));
   set('pa-range','low '+paPrice(Math.min(...closes))+' · high '+paPrice(Math.max(...closes)));
   set('pa-last',paDate(cs[cs.length-1].t)+' · '+paPrice(closes[closes.length-1]));
@@ -4095,16 +4120,17 @@ function paCursor(){
   if(g){
     const x0=r(paX(S.cs,g[0])), w=r(Math.max(paX(S.cs,g[1])-paX(S.cs,g[0]),1));
     if(svg) svg.innerHTML=PA_BASE+'<rect class="pa-gapon" x="'+x0+'" y="0" width="'+w+'" height="160"/>';
-    if(ro) ro.innerHTML=[['No stored interval','No data for this period'],['From',paDate(g[0])],['To',paDate(g[1])],
-      ['UTC',paIso(g[0])+' to '+paIso(g[1])],['Interval end','—'],['Pool volume, USD','—']].map(cell).join('');
+    if(ro) ro.innerHTML=[['No traded interval stored','No data for this period'],['From',paDate(g[0])],['To',paDate(g[1])],
+      ['UTC',paIso(g[0])+' to '+paIso(g[1])],['Interval end','—'],['Pool volume, USD','—'],['Source','—']].map(cell).join('');
     showTip(x0+w/2,'<b>No data for this period</b><span>'+paDate(g[0])+' to '+paDate(g[1])+'</span>');
     return;
   }
   const i=PA_SEL.idx<0?S.cs.length-1:PA_SEL.idx, c=S.cs[i], x=r(paX(S.cs,c.t));
   if(svg) svg.innerHTML=PA_BASE+'<line class="pa-cur" x1="'+x+'" x2="'+x+'" y1="0" y2="160"/>';
   if(ro) ro.innerHTML=[[PA_SEL.idx<0?'Newest interval':'Interval '+(i+1)+' of '+S.cs.length,paDate(c.t)],['UTC',paIso(c.t)],
-    ['Interval end',paExact(c.close)],['Pool volume, USD (reported, not liquidity)',paVol(c.volume)]].map(cell).join('');
-  showTip(x,PA_SEL.idx<0?null:'<b>'+paDate(c.t)+'</b><span>Interval end '+paExact(c.close)+'</span><span>Pool volume, USD '+paVol(c.volume)+'</span>');
+    ['Interval end',paExact(c.close)],['Pool volume, USD (reported, not liquidity)',paVol(c.volume)],
+    ['Trades',c.trades==null?'—':String(c.trades)],['Source',srcEsc(srcText(c))]].map(cell).join('');
+  showTip(x,PA_SEL.idx<0?null:'<b>'+paDate(c.t)+'</b><span>Interval end '+paExact(c.close)+'</span><span>Pool volume, USD '+paVol(c.volume)+'</span><span>Source '+srcEsc(c.source||'—')+'</span>');
 }
 function paStops(S){
   return S.cs.map((c,i)=>({row:i,t:c.t})).concat(S.gaps.map((g,j)=>({gap:j,t:g[0]}))).sort((a,b)=>a.t-b.t);
@@ -4169,10 +4195,11 @@ const MK_RANGES={
   '24h':{tf:'1h',step:3600,span:86400,hist:'24h'},
   '7d': {tf:'1h',step:3600,span:7*86400,hist:'7d'},
   '30d':{tf:'1d',step:86400,span:30*86400,hist:'30d'},
+  '90d':{tf:'4h',step:14400,span:90*86400,hist:'30d'},
   'ALL':{tf:'1d',step:86400,span:0,hist:'30d'}
 };
 const MK_W=1000, MK_H=300, MK_VH=80;
-const MK_FIELDS=['source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','volume_usd'];
+const MK_FIELDS=['source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','volume_usd','price_source','source_choice','also_stored','trades'];
 let MK_RANGE='24h';
 let MK={arch:{},hist:{},view:null,idx:-1,gap:-1,seq:0,err:'',loadedAt:0,now:0};
 function mkNow(){ return MK.now||Math.floor(Date.now()/1000); }
@@ -4205,19 +4232,23 @@ function mkView(range,nowSec){
   const R=MK_RANGES[range]||MK_RANGES['24h'];
   const from=R.span?nowSec-R.span:-Infinity;
   const arch=MK.arch[R.tf];
-  let rows=((arch&&arch.candles)||[]).filter(c=>c&&c.t>=from&&c.t<=nowSec&&mkPx(c.close)!=null)
-    .map(c=>({t:c.t,timeframe:c.timeframe||R.tf,open:mkPx(c.open),high:mkPx(c.high),low:mkPx(c.low),close:c.close,volume:mkVolume(c.volume)}));
+  /* a carried row holds the previous price, not a trade: it is counted, not drawn */
+  const inRange=((arch&&arch.candles)||[]).filter(c=>c&&c.t>=from&&c.t<=nowSec&&mkPx(c.close)!=null);
+  const carried=inRange.filter(c=>c.carried).length;
+  let rows=inRange.filter(c=>!c.carried)
+    .map(c=>({t:c.t,timeframe:c.timeframe||R.tf,open:mkPx(c.open),high:mkPx(c.high),low:mkPx(c.low),close:c.close,volume:mkVolume(c.volume),
+      source:c.source||'',choice:c.choice||'',alsoStored:Array.isArray(c.alsoStored)?c.alsoStored:[],trades:typeof c.trades==='number'?c.trades:null}));
   let source='archive', step=(arch&&arch.stepSeconds)||R.step;
   if(!rows.length){
     /* the cache holds closes only; its candle size is read from the data,
        because a short range can be served from a longer cached one */
     const pts=(MK.hist[R.hist]||[]).filter(p=>p&&p.t>=from&&p.t<=nowSec&&mkPx(p.close)!=null).sort((a,b)=>a.t-b.t);
-    rows=pts.map(p=>({t:p.t,timeframe:'',open:null,high:null,low:null,close:p.close,volume:null}));
+    rows=pts.map(p=>({t:p.t,timeframe:'',open:null,high:null,low:null,close:p.close,volume:null,source:'geckoterminal',choice:'',alsoStored:[],trades:null}));
     source=rows.length?'cache':'none';
     let d=Infinity; for(let i=1;i<rows.length;i++) if(rows[i].t>rows[i-1].t) d=Math.min(d,rows[i].t-rows[i-1].t);
     step=isFinite(d)?d:R.step;
   }
-  const v={range,source,tf:source==='archive'?R.tf:'',step,rows,gaps:[],x0:from,x1:nowSec};
+  const v={range,source,tf:source==='archive'?R.tf:'',step,rows,gaps:[],x0:from,x1:nowSec,carried:source==='archive'?carried:0};
   if(!rows.length) return v;
   const first=rows[0].t, end=rows[rows.length-1].t+step;
   if(!R.span){ v.x0=first; v.x1=end; }
@@ -4268,12 +4299,13 @@ function mkBars(v){
 function mkDetail(v,c){
   return {time:typeof fmtTime==='function'?fmtTime(c.t*1000):mkIso(c.t),utc:mkIso(c.t),
     open:mkExact(c.open),high:mkExact(c.high),low:mkExact(c.low),close:mkExact(c.close),volume:mkVolText(c.volume),
-    candle:v.source==='archive'?c.timeframe+' stored interval':'interval-end price only, from the price cache'};
+    candle:v.source==='archive'?tfName(c.timeframe)+' stored interval ('+c.timeframe+')':'interval-end price only, from the price cache',
+    src:srcText(c),trades:c.trades==null?'—':String(c.trades)};
 }
 /* the 24h high and low from the stored hourly candles */
 function mkSession(nowSec){
   const a=MK.arch['1h'];
-  const cs=((a&&a.candles)||[]).filter(c=>c&&c.t>=nowSec-86400&&c.t<=nowSec);
+  const cs=((a&&a.candles)||[]).filter(c=>c&&!c.carried&&c.t>=nowSec-86400&&c.t<=nowSec);
   const hs=cs.map(c=>mkPx(c.high)).filter(x=>x!=null), ls=cs.map(c=>mkPx(c.low)).filter(x=>x!=null);
   return {n:cs.length,hi:hs.length?Math.max(...hs):null,lo:ls.length?Math.min(...ls):null};
 }
@@ -4295,7 +4327,8 @@ function mkStrip(){
 }
 function mkSourceText(v){
   const R=MK_RANGES[v.range];
-  if(v.source==='archive') return 'Source: stored '+v.tf+' intervals from the price archive of this dashboard.';
+  if(v.source==='archive') return 'Source: stored '+tfName(v.tf)+' intervals ('+v.tf+') from the price archive of this dashboard: '+srcCounts(v.rows)+
+    '. Where two sources hold an interval, bittensor.ai is shown for history and geckoterminal for the newest interval. Two sources are never mixed into one value.';
   if(v.source==='cache') return 'Source: the in-memory price cache, interval-end prices only. The archive has no '+R.tf+' interval for this range yet, so interval start, high, low and volume are not shown.';
   if(MK.err) return MK.err;
   if(MK.arch[R.tf]===undefined) return 'Loading stored intervals…';
@@ -4338,7 +4371,8 @@ function mkRender(){
   if(hd) hd.className='mk-hd'+(v.rows.length>1?(pct>=0?' up':' down'):'');
   const g=v.gaps.length;
   mkSet('mk-info',v.rows.length+(v.source==='archive'?' stored interval':' cached price')+(v.rows.length===1?'':'s')+', '+
-    mkIso(first.t)+' to '+mkIso(last.t)+'. '+(g?g+' shaded gap'+(g===1?'':'s')+' with no data.':'No gaps.'));
+    mkIso(first.t)+' to '+mkIso(last.t)+'. '+(g?g+' shaded gap'+(g===1?'':'s')+' with no data.':'No gaps.')+
+    (v.carried?' '+v.carried+' carried interval'+(v.carried===1?'':'s')+' (no trade) not drawn.':''));
   mkCursor();
 }
 /* the cursor, the dot, the on-chart tip and the readout. The latest interval
@@ -4369,8 +4403,8 @@ function mkCursor(){
     if(vover) vover.innerHTML='<rect class="mk-gapon" x="'+x0+'" y="0" width="'+w+'" height="'+MK_VH+'"/>';
     if(dot) dot.hidden=true;
     const when=t=>typeof fmtTime==='function'?fmtTime(t*1000):mkIso(t);
-    if(ro) ro.innerHTML=[['No stored interval','No data for this period'],['From',when(g[0])],['To',when(g[1])],
-      ['UTC',mkIso(g[0])+' to '+mkIso(g[1])],['Interval end','—'],['Pool volume, USD','—']].map(mkCell).join('');
+    if(ro) ro.innerHTML=[['No traded interval stored','No data for this period'],['From',when(g[0])],['To',when(g[1])],
+      ['UTC',mkIso(g[0])+' to '+mkIso(g[1])],['Interval end','—'],['Pool volume, USD','—'],['Source','—']].map(mkCell).join('');
     mkTip(x0+w/2,'<b>No data for this period</b><span>'+esc(when(g[0]))+' to '+esc(when(g[1]))+'</span><span>Price —, pool volume —</span>');
     return;
   }
@@ -4380,9 +4414,9 @@ function mkCursor(){
   if(dot){ dot.hidden=false; dot.style.left=(x/MK_W*100)+'%'; dot.style.top=(y/MK_H*100)+'%'; }
   const d=mkDetail(v,c);
   if(ro) ro.innerHTML=[[MK.idx<0?'Latest interval':'Interval '+(i+1)+' of '+v.rows.length,d.time],['UTC',d.utc],['Interval start',d.open],['High',d.high],
-    ['Low',d.low],['Interval end',d.close],['Pool volume, USD (reported, not liquidity)',d.volume],['Kind',d.candle]]
+    ['Low',d.low],['Interval end',d.close],['Pool volume, USD (reported, not liquidity)',d.volume],['Trades',d.trades],['Kind',d.candle],['Source',d.src]]
     .map(mkCell).join('');
-  mkTip(x,MK.idx<0?null:'<b>'+esc(d.time)+'</b><span>Interval end '+esc(d.close)+'</span><span>Pool volume, USD '+esc(d.volume)+'</span>');
+  mkTip(x,MK.idx<0?null:'<b>'+esc(d.time)+'</b><span>Interval end '+esc(d.close)+'</span><span>Pool volume, USD '+esc(d.volume)+'</span><span>Source '+esc(c.source||'—')+'</span>');
 }
 /* the keyboard and pointer stops: every interval and every period with no data, in time order */
 function mkStops(v){
@@ -4430,7 +4464,7 @@ function mkPointer(e){
 function mkCsv(v){
   const src=v&&v.source==='archive'?'price-archive':'price-cache';
   return [MK_FIELDS.join(',')].concat(((v&&v.rows)||[]).map(c=>
-    [src,c.timeframe,mkIso(c.t),c.open,c.high,c.low,c.close,c.volume].map(prCsvField).join(',')
+    [src,c.timeframe,mkIso(c.t),c.open,c.high,c.low,c.close,c.volume,c.source||'',c.choice||'',(c.alsoStored||[]).join(' '),c.trades==null?'':c.trades].map(prCsvField).join(',')
   )).join('\r\n')+'\r\n';
 }
 function mkDownload(){

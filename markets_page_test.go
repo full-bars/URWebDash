@@ -37,7 +37,7 @@ func TestIndexHTML_MarketsWiring(t *testing.T) {
 		}
 	}
 	section := sliceBetween(t, indexHTML, `<div id="section-markets" class="section">`, `<div id="section-payouts" class="section">`)
-	code := sliceBetween(t, indexHTML, "/* ---- markets ---- */", "/* ---- end markets ---- */")
+	code := priceSourcesJS(t) + sliceBetween(t, indexHTML, "/* ---- markets ---- */", "/* ---- end markets ---- */")
 	for name, text := range map[string]string{"section": section, "script": code} {
 		low := strings.ToLower(text)
 		for _, banned := range []string{"forecast", "predict", "apy", "interpolat", "smooth", "average", "earned", "networkname", "canvas"} {
@@ -108,7 +108,7 @@ func TestMarketsPageLogic(t *testing.T) {
 		Pool: "SN25 / TAO", Source: "geckoterminal pool 0-25", FetchedAt: time.Unix(1_762_560_000, 0).UTC().Format(time.RFC3339),
 	}})
 
-	code := sliceBetween(t, indexHTML, "/* ---- markets ---- */", "/* ---- end markets ---- */")
+	code := priceSourcesJS(t) + sliceBetween(t, indexHTML, "/* ---- markets ---- */", "/* ---- end markets ---- */")
 	csvField := sliceBetween(t, indexHTML, "function prCsvField(v){", "function prCsv(rows){")
 	escFn := sliceBetween(t, indexHTML, "const esc=s=>", "\n")
 	clock := sliceBetween(t, indexHTML, "function clockFormat(", "function clockSet(")
@@ -157,7 +157,7 @@ await mkSelect('24h');
 let v = MK.view;
 assert(v.source === 'archive' && v.rows.length === 24 && v.gaps.length === 0, '24h view: ' + v.source + ' ' + v.rows.length + ' gaps ' + v.gaps.length);
 assert(fetched.join() === '/api/price-archive?timeframe=1h', 'fetches: ' + fetched);
-assert(text('mk-source').startsWith('Source: stored 1h intervals'), 'source text: ' + text('mk-source'));
+assert(text('mk-source').startsWith('Source: stored hourly intervals (1h)'), 'source text: ' + text('mk-source'));
 const day = hours.filter(c => c.t >= MK.now - 86400);
 assert(text('mk-hi') === mkUsd(Math.max(...day.map(c => c.high))) && text('mk-lo') === mkUsd(Math.min(...day.map(c => c.low))), 'session hi/lo: ' + text('mk-hi') + ' ' + text('mk-lo'));
 assert(text('mk-hilo-sub') === 'Last 24h, 24 stored hourly intervals', 'session sub: ' + text('mk-hilo-sub'));
@@ -177,7 +177,7 @@ let prevented = 0; const key = k => mkKey({key: k, preventDefault(){ prevented++
 mkFocusIn(); assert(MK.idx === 23, 'focus idx ' + MK.idx);
 key('Home'); assert(MK.idx === 0, 'home idx ' + MK.idx);
 const c0 = day[0];
-for (const want of ['Interval 1 of 24', mkIso(c0.t), fmtTime(c0.t * 1000), mkExact(c0.open), mkExact(c0.high), mkExact(c0.low), mkExact(c0.close), mkVolText(c0.volume), '1h stored interval'])
+for (const want of ['Interval 1 of 24', mkIso(c0.t), fmtTime(c0.t * 1000), mkExact(c0.open), mkExact(c0.high), mkExact(c0.low), mkExact(c0.close), mkVolText(c0.volume), 'hourly stored interval (1h)', 'geckoterminal'])
   assert(html('mk-readout').includes(esc(want)), 'readout misses ' + want + ': ' + html('mk-readout'));
 assert(mkExact(0.123456789) === '$0.12345679' && mkExact(null) === '—', 'exact: ' + mkExact(0.123456789));
 key('ArrowLeft'); assert(MK.idx === 0, 'clamped at the first candle');
@@ -237,10 +237,10 @@ assert(text('mk-source').startsWith('Source: the in-memory price cache, interval
 assert(count(html('mk-vol'), /mk-bar/g) === 0 && html('mk-vl').includes('no volume'), 'no volume from the cache');
 assert(text('mk-hi') === '—' && text('mk-hilo-sub') === 'No stored hourly interval in the last 24h', 'session from the archive only');
 mkFocus(0);
-assert(html('mk-readout').includes('interval-end price only, from the price cache') && count(html('mk-readout'), />—</g) === 4, 'cache readout: ' + html('mk-readout'));
+assert(html('mk-readout').includes('interval-end price only, from the price cache') && count(html('mk-readout'), />—</g) === 5, 'cache readout: ' + html('mk-readout'));
 let csv = mkCsv(v).split('\r\n');
-assert(csv[0] === 'source,timeframe,time_utc,open_usd,high_usd,low_usd,close_usd,volume_usd' && csv.length === 26 && csv[25] === '', 'cache csv shape');
-assert(csv[1] === 'price-cache,,' + mkIso(CACHE['24h'][0].t) + ',,,,' + CACHE['24h'][0].close + ',', 'cache csv line: ' + csv[1]);
+assert(csv[0] === 'source,timeframe,time_utc,open_usd,high_usd,low_usd,close_usd,volume_usd,price_source,source_choice,also_stored,trades' && csv.length === 26 && csv[25] === '', 'cache csv shape');
+assert(csv[1] === 'price-cache,,' + mkIso(CACHE['24h'][0].t) + ',,,,' + CACHE['24h'][0].close + ',,geckoterminal,,,', 'cache csv line: ' + csv[1]);
 
 /* the 1h range has no 5m candles in the fixture archive, so it falls back too */
 routes['/api/price-archive?timeframe=5m'] = arch('5m'); routes['/api/price-history?range=1h'] = CACHE['24h'].slice(-12);
@@ -266,9 +266,9 @@ archRoutes(); MK.err = '';
 await mkSelect('24h');
 csv = mkCsv(MK.view).split('\r\n');
 const h0 = day[0];
-assert(csv.length === 26 && csv[1] === ['price-archive', '1h', mkIso(h0.t), h0.open, h0.high, h0.low, h0.close, h0.volume].join(','), 'archive csv: ' + csv[1]);
-const odd = {source: 'archive', rows: [{t: h0.t, timeframe: '=1h,"x"', open: 1, high: 2, low: 0.5, close: 1.5, volume: 0}]};
-assert(mkCsv(odd).split('\r\n')[1] === 'price-archive,"\'=1h,""x""",' + mkIso(h0.t) + ',1,2,0.5,1.5,0', 'escaping: ' + mkCsv(odd));
+assert(csv.length === 26 && csv[1] === ['price-archive', '1h', mkIso(h0.t), h0.open, h0.high, h0.low, h0.close, h0.volume, 'geckoterminal', 'only source', '', ''].join(','), 'archive csv: ' + csv[1]);
+const odd = {source: 'archive', rows: [{t: h0.t, timeframe: '=1h,"x"', open: 1, high: 2, low: 0.5, close: 1.5, volume: 0, source: '=src'}]};
+assert(mkCsv(odd).split('\r\n')[1] === 'price-archive,"\'=1h,""x""",' + mkIso(h0.t) + ',1,2,0.5,1.5,0,\'=src,,,','escaping: ' + mkCsv(odd));
 assert(mkCsv(null) === MK_FIELDS.join(',') + '\r\n', 'empty csv is the header only');
 
 /* refresh: a new quote redraws the strip, unknown values are a dash, never zero */
