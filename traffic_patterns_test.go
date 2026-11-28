@@ -2,6 +2,7 @@ package main
 
 import (
 	"os/exec"
+	"strconv"
 	"testing"
 )
 
@@ -12,7 +13,8 @@ func TestTrafficPatterns(t *testing.T) {
 	}
 	t.Setenv("TZ", "UTC")
 	code := sliceBetween(t, indexHTML, "function EPR(", "function servedPanelHTML(")
-	runNode(t, node, `process.env.TZ='UTC'; let clockChoice='24h'; const window={}; let D;`+funcBody(t, indexHTML, "function clockFormat(")+code+`
+	css := sliceBetween(t, indexHTML, ".srvd{--tp-pink", "@media(max-width:820px)")
+	runNode(t, node, `process.env.TZ='UTC'; let clockChoice='24h'; const window={}; let D; const css=`+strconv.Quote(css)+`;`+funcBody(t, indexHTML, "function clockFormat(")+code+`
 const check=(condition,message)=>{if(!condition) throw Error(message)};
 const start=Date.UTC(2030,0,6); // Sunday
 const iv=(from,to,bytes,kind='interval')=>({fromMillis:from,toMillis:to,bytes,kind});
@@ -28,7 +30,23 @@ const html=tpComparison([iv(prev,prev+3600000,100),iv(start,start+3600000,150)],
 check(html.includes('50.0% ahead') && html.includes('1.0 of 1.0 hours matched'),'matched comparison');
 check(tpComparison([iv(start,start+3600000,150)],start+3600000).includes('No matching'),'missing history');
 const gaps=tpComparison([iv(prev,prev+3600000,100),iv(prev+7200000,prev+10800000,100),iv(start,start+3600000,100),iv(start+7200000,start+10800000,100)],start+10800000);
-check((gaps.match(/class="tp-current"/g)||[]).length===2,'comparison breaks at gaps');
+check((gaps.match(/class="tp-current"/g)||[]).length===1 && gaps.includes('Sun this week: 200 B in 2.0 matched hours') && gaps.includes('2.0 of 3.0 hours matched'),'gap hour left out of the day bar');
+const day=86400000, spread=tpComparison([iv(prev,prev+3600000,100),iv(prev+2*day,prev+2*day+3600000,100),iv(start,start+3600000,100),iv(start+2*day,start+2*day+3600000,100)],start+2*day+3600000);
+check((spread.match(/class="tp-current"/g)||[]).length===2 && (spread.match(/class="tp-previous"/g)||[]).length===2 && (spread.match(/class="tp-gap"/g)||[]).length===1 && spread.includes('Mon: no hours measured in both weeks'),'day without matched hours is a gap group');
+const pair=tpComparison([iv(prev,prev+3600000,100),iv(start,start+3600000,150)],start+3600000);
+check(pair.includes('data-mode="bytes"') && pair.includes('aria-pressed="true" onclick="tpSetMode(\'bytes\')"') && pair.includes('>Sun</text>'),'default mode with local weekday label');
+check(/<rect class="tp-previous"[^>]*><title>Sun last week: 100 B in 1.0 matched hours<\/title>/.test(pair) && /<rect class="tp-current"[^>]*><title>Sun this week: 150 B in 1.0 matched hours<\/title>/.test(pair),'paired bars carry byte values');
+check(pair.includes('Both bars omit periods missing from either week.'),'bars wording');
+const unmatched=tpComparison([iv(prev,prev+3600000,100),iv(prev+2*3600000,prev+3*3600000,700),iv(start,start+3600000,100),iv(start+3600000,start+2*3600000,500)],start+3*3600000);
+check(unmatched.includes('Sun this week: 100 B in 1.0 matched hours') && unmatched.includes('Sun last week: 100 B in 1.0 matched hours') && unmatched.includes('this week 100 B, last week 100 B · even'),'unmatched hours do not inflate either bar');
+window.__tpMode='delta';
+const mixed=tpComparison([iv(prev,prev+3600000,100),iv(prev+day,prev+day+3600000,300),iv(start,start+3600000,150),iv(start+day,start+day+3600000,200)],start+day+3600000);
+check(mixed.includes('data-mode="delta"') && mixed.includes('aria-pressed="true" onclick="tpSetMode(\'delta\')"') && mixed.includes('Pink bars below the line'),'delta mode marker');
+check(/<rect class="tp-delta tp-ahead"[^>]*><title>Sun, 1.0 matched hours: this week 150 B, last week 100 B, difference \+50 B<\/title>/.test(mixed),'positive delta uses the accent');
+check(/<rect class="tp-delta tp-behind"[^>]*><title>Mon, 1.0 matched hours: this week 200 B, last week 300 B, difference -100 B<\/title>/.test(mixed),'negative delta bar');
+check(/\.srvd \.tp-behind\{fill:var\(--tp-pink\)\}/.test(css) && /\.srvd\{--tp-pink:#ED8FFF\}/.test(css),'negative bars use the pink token');
+check(mixed.includes('Matched hours: this week 350 B, last week 400 B · 12.5% behind'),'delta mode keeps matched totals');
+window.__tpMode=undefined;
 check(tpComparison([iv(prev,prev+3600000,100),iv(start,start+3600000,100)],start+3600000).includes('last week 100 B · even'),'equal weeks print even');
 const missingDay=tpBuckets([iv(start,start+3600000,100)],start+3*86400000);
 check(missingDay.days.some(d=>d.start===start+86400000 && d.ms===0),'missing day retained');
