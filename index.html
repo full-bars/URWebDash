@@ -4032,6 +4032,15 @@ function srcCounts(rows){
   const n={}; (rows||[]).forEach(c=>{ const k=c.source||'unknown'; n[k]=(n[k]||0)+1; });
   return Object.keys(n).sort().map(k=>k+' '+n[k]).join(', ');
 }
+/* how each source stands in this install (no key, blocked, rate limited), so a
+   missing source is named instead of silently absent */
+function srcStates(states){
+  if(!Array.isArray(states)||!states.length) return '';
+  return 'Source state: '+states.map(s=>s.source+' '+s.state+(s.detail?' ('+s.detail+')':'')).join(' · ')+'.';
+}
+/* interval volume of a row, or null when its source reports none (taostats
+   only gives a 24-hour figure, which is not this interval's volume) */
+function srcVol(c){ return c&&c.source==='taostats'?null:c.volume; }
 /* ---- end price sources ---- */
 
 /* ---- price archive ---- */
@@ -4042,7 +4051,7 @@ const PA_FIELDS=['timeframe','time_utc','open_usd','high_usd','low_usd','close_u
 function paIso(sec){ return sec?new Date(sec*1000).toISOString():''; }
 function paCsv(candles){
   return [PA_FIELDS.join(',')].concat((candles||[]).map(c=>
-    [c.timeframe,paIso(c.t),c.open,c.high,c.low,c.close,c.volume,paIso(c.fetchedAt),c.source||'',c.choice||'',
+    [c.timeframe,paIso(c.t),c.open,c.high,c.low,c.close,srcVol(c)==null?'':c.volume,paIso(c.fetchedAt),c.source||'',c.choice||'',
       (c.alsoStored||[]).join(' '),c.trades==null?'':c.trades,c.carried?'true':'false'].map(prCsvField).join(',')
   )).join('\r\n')+'\r\n';
 }
@@ -4087,7 +4096,8 @@ function paRender(){
   if(!cs.length){
     svg.innerHTML=''; PA_BASE=''; PA_SEL={idx:-1,gap:-1};
     if(lg) lg.hidden=true;
-    set('pa-info',carried?carried+' carried '+tfName((PA&&PA.timeframe)||PA_TF)+' intervals stored (no trade), so there is nothing to draw.':'No intervals stored yet. The archive fills as the dashboard fetches prices.');
+    set('pa-info',(carried?carried+' carried '+tfName((PA&&PA.timeframe)||PA_TF)+' intervals stored (no trade), so there is nothing to draw.':'No intervals stored yet. The archive fills as the dashboard fetches prices.')+
+      (PA&&PA.sourceStates?' '+srcStates(PA.sourceStates):''));
     set('pa-first',''); set('pa-range',''); set('pa-last',''); set('pa-cap','');
     paCursor();
     return;
@@ -4100,7 +4110,7 @@ function paRender(){
   if(lg) lg.hidden=!S.gaps.length;
   if(PA_SEL.idx>=S.cs.length||!(PA_SEL.gap<S.gaps.length)) PA_SEL={idx:-1,gap:-1};
   set('pa-info',cs.length+' '+tfName(PA.timeframe||PA_TF)+' intervals since '+paDate(cs[0].t)+'. Sources: '+srcCounts(cs)+'.'+
-    (carried?' '+carried+' carried interval'+(carried===1?'':'s')+' (no trade) not drawn.':''));
+    (carried?' '+carried+' carried interval'+(carried===1?'':'s')+' (no trade) not drawn.':'')+(PA.sourceStates?' '+srcStates(PA.sourceStates):''));
   set('pa-first',paDate(cs[0].t));
   set('pa-range','low '+paPrice(Math.min(...closes))+' · high '+paPrice(Math.max(...closes)));
   set('pa-last',paDate(cs[cs.length-1].t)+' · '+paPrice(closes[closes.length-1]));
@@ -4128,9 +4138,9 @@ function paCursor(){
   const i=PA_SEL.idx<0?S.cs.length-1:PA_SEL.idx, c=S.cs[i], x=r(paX(S.cs,c.t));
   if(svg) svg.innerHTML=PA_BASE+'<line class="pa-cur" x1="'+x+'" x2="'+x+'" y1="0" y2="160"/>';
   if(ro) ro.innerHTML=[[PA_SEL.idx<0?'Newest interval':'Interval '+(i+1)+' of '+S.cs.length,paDate(c.t)],['UTC',paIso(c.t)],
-    ['Interval end',paExact(c.close)],['Pool volume, USD (reported, not liquidity)',paVol(c.volume)],
+    ['Interval end',paExact(c.close)],['Pool volume, USD (reported, not liquidity)',paVol(srcVol(c))],
     ['Trades',c.trades==null?'—':String(c.trades)],['Source',srcEsc(srcText(c))]].map(cell).join('');
-  showTip(x,PA_SEL.idx<0?null:'<b>'+paDate(c.t)+'</b><span>Interval end '+paExact(c.close)+'</span><span>Pool volume, USD '+paVol(c.volume)+'</span><span>Source '+srcEsc(c.source||'—')+'</span>');
+  showTip(x,PA_SEL.idx<0?null:'<b>'+paDate(c.t)+'</b><span>Interval end '+paExact(c.close)+'</span><span>Pool volume, USD '+paVol(srcVol(c))+'</span><span>Source '+srcEsc(c.source||'—')+'</span>');
 }
 function paStops(S){
   return S.cs.map((c,i)=>({row:i,t:c.t})).concat(S.gaps.map((g,j)=>({gap:j,t:g[0]}))).sort((a,b)=>a.t-b.t);
@@ -4236,7 +4246,7 @@ function mkView(range,nowSec){
   const inRange=((arch&&arch.candles)||[]).filter(c=>c&&c.t>=from&&c.t<=nowSec&&mkPx(c.close)!=null);
   const carried=inRange.filter(c=>c.carried).length;
   let rows=inRange.filter(c=>!c.carried)
-    .map(c=>({t:c.t,timeframe:c.timeframe||R.tf,open:mkPx(c.open),high:mkPx(c.high),low:mkPx(c.low),close:c.close,volume:mkVolume(c.volume),
+    .map(c=>({t:c.t,timeframe:c.timeframe||R.tf,open:mkPx(c.open),high:mkPx(c.high),low:mkPx(c.low),close:c.close,volume:mkVolume(srcVol(c)),
       source:c.source||'',choice:c.choice||'',alsoStored:Array.isArray(c.alsoStored)?c.alsoStored:[],trades:typeof c.trades==='number'?c.trades:null}));
   let source='archive', step=(arch&&arch.stepSeconds)||R.step;
   if(!rows.length){
@@ -4328,11 +4338,12 @@ function mkStrip(){
 function mkSourceText(v){
   const R=MK_RANGES[v.range];
   if(v.source==='archive') return 'Source: stored '+tfName(v.tf)+' intervals ('+v.tf+') from the price archive of this dashboard: '+srcCounts(v.rows)+
-    '. Where two sources hold an interval, bittensor.ai is shown for history and geckoterminal for the newest interval. Two sources are never mixed into one value.';
+    '. Each interval comes from one source, in this order: bittensor.ai, taostats, geckoterminal. A carried interval (no trade) is filled from the next source that traded. Two sources are never mixed into one value. '+
+    srcStates((MK.arch[v.tf]||{}).sourceStates);
   if(v.source==='cache') return 'Source: the in-memory price cache, interval-end prices only. The archive has no '+R.tf+' interval for this range yet, so interval start, high, low and volume are not shown.';
   if(MK.err) return MK.err;
   if(MK.arch[R.tf]===undefined) return 'Loading stored intervals…';
-  return 'No stored interval and no cached price for this range yet. The archive fills as the dashboard fetches prices.';
+  return 'No stored interval and no cached price for this range yet. The archive fills as the dashboard fetches prices. '+srcStates(MK.arch[R.tf].sourceStates);
 }
 function mkRender(){
   mkStrip();

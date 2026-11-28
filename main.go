@@ -1177,8 +1177,8 @@ func serveHTTP(port string) {
 	   load never waits on the price API and never shows an empty chart */
 	go priceHistoryWarmer(db)
 	mux.HandleFunc("/api/price-archive", handlePriceArchive(db))
-	/* bittensor.ai fills the price history once per install, never per page load */
-	startBittensorAIBackfill(db)
+	/* the keyed sources (bittensor.ai, Taostats) fill the history once per install, never per page load */
+	startPriceSourceBackfill(db, os.Getenv)
 	/* buys and sells per rolling window, on a one-minute timer of its own */
 	startTradeFlowPoller(db)
 	mux.HandleFunc("/api/trade-flow", handleTradeFlow(db, time.Now))

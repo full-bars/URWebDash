@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
@@ -107,7 +108,7 @@ func ensurePriceArchiveSchema(db *sql.DB) error {
 	)`); err != nil {
 		return fmt.Errorf("price backfill schema: %w", err)
 	}
-	return nil
+	return ensureSourceStateSchema(db)
 }
 
 func tableHasColumn(db *sql.DB, table, col string) (bool, error) {
@@ -240,56 +241,54 @@ func readCandles(db *sql.DB, timeframe string) ([]priceCandle, error) {
 
 /* the reasons a served row names for its source */
 const (
-	choiceOnly    = "only source"
-	choiceHistory = "bittensor.ai preferred for history"
-	choiceNewest  = "geckoterminal preferred for the newest interval"
-	choiceTraded  = "traded interval preferred over a carried one"
+	choiceOnly     = "only source"
+	choicePriority = "first in source order"
+	choiceTraded   = "traded interval preferred over a carried one"
 )
 
 /*
-mergeSources picks one row per interval from rows sorted by time. A row with
+sourcePriority is the order in which sources fill one interval:
 
-	trades beats a carried one. Otherwise bittensor.ai wins for history and
-	GeckoTerminal wins for the newest interval, which is the freshest quote.
-	Values are never averaged: the chosen row is served as stored, and the other
-	sources are named in AlsoStored.
+	bittensor.ai first, Taostats second, and the GeckoTerminal live quote last.
+*/
+var sourcePriority = map[string]int{sourceBittensorAI: 0, sourceTaostats: 1, sourceGecko: 2}
+
+/*
+mergeSources picks one row per interval from rows sorted by time. A real
+
+	closed row beats a carried one, so a gap in a higher source is filled from
+	the next source that traded in that interval. Otherwise the source order
+	decides. Values are never averaged or mixed: the chosen row is served as
+	stored, and the other sources are named in AlsoStored.
 */
 func mergeSources(rows []priceCandle) []priceCandle {
 	out := []priceCandle{}
-	if len(rows) == 0 {
-		return out
-	}
-	newest := rows[len(rows)-1].T
 	for i := 0; i < len(rows); {
 		j := i
 		for j < len(rows) && rows[j].T == rows[i].T {
 			j++
 		}
-		out = append(out, pickSource(rows[i:j], rows[i].T == newest))
+		out = append(out, pickSource(rows[i:j]))
 		i = j
 	}
 	return out
 }
 
-func sourceRank(c priceCandle, newest bool) int {
-	pref := sourceBittensorAI
-	if newest {
-		pref = sourceGecko
+func sourceRank(c priceCandle) int {
+	r, ok := sourcePriority[c.Source]
+	if !ok {
+		r = len(sourcePriority)
 	}
-	r := 0
 	if c.Carried {
 		r += 10
-	}
-	if c.Source != pref {
-		r++
 	}
 	return r
 }
 
-func pickSource(group []priceCandle, newest bool) priceCandle {
+func pickSource(group []priceCandle) priceCandle {
 	best := group[0]
 	for _, c := range group[1:] {
-		if sourceRank(c, newest) < sourceRank(best, newest) {
+		if sourceRank(c) < sourceRank(best) {
 			best = c
 		}
 	}
@@ -297,22 +296,19 @@ func pickSource(group []priceCandle, newest bool) priceCandle {
 		best.Choice = choiceOnly
 		return best
 	}
-	carriedOther := false
+	skippedCarried := false
 	for _, c := range group {
 		if c.Source != best.Source {
 			best.AlsoStored = append(best.AlsoStored, c.Source)
-			if c.Carried && !best.Carried {
-				carriedOther = true
+			if c.Carried && !best.Carried && sourcePriority[c.Source] < sourcePriority[best.Source] {
+				skippedCarried = true
 			}
 		}
 	}
-	switch {
-	case carriedOther:
+	if skippedCarried {
 		best.Choice = choiceTraded
-	case newest:
-		best.Choice = choiceNewest
-	default:
-		best.Choice = choiceHistory
+	} else {
+		best.Choice = choicePriority
 	}
 	return best
 }
@@ -325,7 +321,9 @@ type priceArchivePayload struct {
 	Count int    `json:"count"`
 	/* stored rows per source, before the merge */
 	Sources map[string]int `json:"sources"`
-	Candles []priceCandle  `json:"candles"`
+	/* every source in priority order, with its state in this install */
+	SourceStates []sourceState `json:"sourceStates"`
+	Candles      []priceCandle `json:"candles"`
 }
 
 /*
@@ -336,6 +334,10 @@ handlePriceArchive serves the stored candles of one timeframe (daily by
 	count 0 and an empty list, never null.
 */
 func handlePriceArchive(db *sql.DB) http.HandlerFunc {
+	return handlePriceArchiveEnv(db, os.Getenv)
+}
+
+func handlePriceArchiveEnv(db *sql.DB, getenv func(string) string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		tf := strings.TrimSpace(r.URL.Query().Get("timeframe"))
@@ -367,7 +369,8 @@ func handlePriceArchive(db *sql.DB) http.HandlerFunc {
 			candles = mergeSources(rows)
 		}
 		_ = json.NewEncoder(w).Encode(priceArchivePayload{
-			Timeframe: tf, StepSeconds: step, View: view, Count: len(candles), Sources: sources, Candles: candles,
+			Timeframe: tf, StepSeconds: step, View: view, Count: len(candles), Sources: sources,
+			SourceStates: priceSourceStates(db, getenv), Candles: candles,
 		})
 	}
 }

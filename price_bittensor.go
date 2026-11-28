@@ -6,19 +6,17 @@ package main
 // history has many holes. bittensor.ai serves candles built from the pool
 // state, one row per interval. Its free tier allows 10 requests a minute and
 // 500 a day, so this file makes one request per interval size (5m, 1h, 4h, 1d)
-// once per install, and again only when the owner asks for a refresh. It never
-// runs on a page load and never polls.
+// once per install, and again only when the owner asks for a refresh. Every
+// request counts against a budget of four a day per install (price_sources.go).
+// It never runs on a page load and never polls.
 
 import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -89,10 +87,18 @@ parseBittensorAICandles keeps final, closed rows with a full USD price. A
 	holds the previous price, not a trade, and the charts do not draw it.
 */
 func parseBittensorAICandles(raw []byte, step int64, now time.Time) (bittensorAIParse, error) {
+	/* the API wraps the rows in {"data": [...]}; a saved copy may be the bare list */
 	var body struct {
 		Data []bittensorAICandle `json:"data"`
 	}
-	if err := json.Unmarshal(raw, &body); err != nil {
+	raw = bytes.TrimSpace(raw)
+	var err error
+	if len(raw) > 0 && raw[0] == '[' {
+		err = json.Unmarshal(raw, &body.Data)
+	} else {
+		err = json.Unmarshal(raw, &body)
+	}
+	if err != nil {
 		return bittensorAIParse{}, fmt.Errorf("bittensor.ai candles: %w", err)
 	}
 	var out bittensorAIParse
@@ -122,11 +128,8 @@ func parseBittensorAICandles(raw []byte, step int64, now time.Time) (bittensorAI
 	return out, nil
 }
 
-/* errBittensorAIRateLimited stops the rest of a backfill run */
-var errBittensorAIRateLimited = errors.New("bittensor.ai: rate limited (HTTP 429)")
-
 /* fetchBittensorAI makes one request for one interval size */
-func fetchBittensorAI(client *http.Client, key, interval string) ([]byte, error) {
+func fetchBittensorAI(client *http.Client, key, interval string, now time.Time) ([]byte, error) {
 	url := bittensorAIBaseURL + "?interval=" + interval + "&countback=" + strconv.Itoa(bittensorAICountback)
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -140,11 +143,10 @@ func fetchBittensorAI(client *http.Client, key, interval string) ([]byte, error)
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests {
-		return nil, errBittensorAIRateLimited
-	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("bittensor.ai %s: HTTP %d", interval, resp.StatusCode)
+		e := classifySourceResponse(sourceBittensorAI, resp, now)
+		e.Detail = interval + ": " + e.Detail
+		return nil, e
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 }
@@ -156,82 +158,23 @@ func backfillDone(db *sql.DB, source, tf string) bool {
 	return err == nil && n > 0
 }
 
-/* bittensorAIRun is the outcome of one backfill run, for logs and tests */
-type bittensorAIRun struct {
-	Requests int
-	Stored   map[string]int
-}
-
 /*
 runBittensorAIBackfill fetches each interval size that has no finished
 
-	backfill yet (or all of them when refresh is set), one request each. It
-	stops at the first 429. An interval size whose request failed is not marked
-	done, so the next start tries it again, once.
+	backfill yet (or all of them on a refresh), one request each, within the
+	daily budget of this install. A fresh install makes four requests once.
 */
-func runBittensorAIBackfill(db *sql.DB, client *http.Client, key string, refresh bool, now func() time.Time, sleep func(time.Duration)) (bittensorAIRun, error) {
-	run := bittensorAIRun{Stored: map[string]int{}}
+func runBittensorAIBackfill(db *sql.DB, client *http.Client, key string, refresh bool, now func() time.Time, sleep func(time.Duration)) (sourceRun, error) {
 	if db == nil || key == "" {
-		return run, nil
+		return sourceRun{Stored: map[string]int{}}, nil
 	}
-	var errs []error
-	for _, tf := range bittensorAIIntervals {
-		if !refresh && backfillDone(db, sourceBittensorAI, tf) {
-			continue
-		}
-		if run.Requests > 0 {
-			sleep(bittensorAISpacing)
-		}
-		run.Requests++
-		raw, err := fetchBittensorAI(client, key, tf)
-		if errors.Is(err, errBittensorAIRateLimited) {
-			return run, errors.Join(append(errs, err)...)
-		}
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		step := candleSteps[tf]
-		p, err := parseBittensorAICandles(raw, step, now())
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		added, err := storeSourceCandles(db, sourceBittensorAI, tf, step, p.Candles, now())
-		if err != nil {
-			errs = append(errs, fmt.Errorf("bittensor.ai %s store: %w", tf, err))
-			continue
-		}
-		run.Stored[tf] = added
-		log.Printf("[price] bittensor.ai %s: %d rows read, %d new stored, %d carried, %d skipped (partial, not final or no price)",
-			tf, len(p.Candles), added, p.Carried, p.Skipped)
-		if _, err := db.Exec(`INSERT INTO price_source_backfill (source, timeframe, fetched_at, stored)
-			VALUES (?, ?, ?, ?) ON CONFLICT(source, timeframe) DO UPDATE SET fetched_at = excluded.fetched_at, stored = excluded.stored`,
-			sourceBittensorAI, tf, now().Unix(), added); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return run, errors.Join(errs...)
-}
-
-/*
-startBittensorAIBackfill runs the backfill once in the background when
-
-	BITTENSOR_AI_API_KEY is set. BITTENSOR_AI_REFRESH=1 asks again for every
-	interval size on this start, which adds only intervals not stored yet.
-*/
-func startBittensorAIBackfill(db *sql.DB) {
-	key := strings.TrimSpace(os.Getenv("BITTENSOR_AI_API_KEY"))
-	if key == "" {
-		log.Printf("[price] bittensor.ai backfill off: BITTENSOR_AI_API_KEY is not set")
-		return
-	}
-	refresh := os.Getenv("BITTENSOR_AI_REFRESH") == "1"
-	go func() {
-		client := &http.Client{Timeout: 20 * time.Second}
-		run, err := runBittensorAIBackfill(db, client, key, refresh, time.Now, time.Sleep)
-		if err != nil {
-			log.Printf("[price] bittensor.ai backfill: %d requests, error: %v", run.Requests, err)
-		}
-	}()
+	return runSourceBackfill(db, sourceAdapter{
+		name:       sourceBittensorAI,
+		timeframes: bittensorAIIntervals,
+		spacing:    bittensorAISpacing,
+		fetch:      func(tf string) ([]byte, error) { return fetchBittensorAI(client, key, tf, now()) },
+		parse: func(raw []byte, tf string, at time.Time) (bittensorAIParse, error) {
+			return parseBittensorAICandles(raw, candleSteps[tf], at)
+		},
+	}, refresh, now, sleep)
 }

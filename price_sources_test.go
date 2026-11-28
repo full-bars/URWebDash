@@ -152,15 +152,17 @@ func TestBittensorAIBackfillIngestAndDedupe(t *testing.T) {
 	if err != nil || run.Requests != 0 || len(fx.paths) != 4 {
 		t.Fatalf("second start: %d requests, err %v", run.Requests, err)
 	}
-	/* a refresh asks again and adds nothing that is already stored */
-	run, err = runBittensorAIBackfill(db, http.DefaultClient, "test-key", true, fixedNow, noSleep)
-	if err != nil || run.Requests != 4 || run.Stored["1h"] != 0 || countCandles(t, db, "1h") != 4 {
+	/* a refresh the next day asks again; it adds only rows that closed since
+	   (one row that was still open), never a second copy of a stored one */
+	run, err = runBittensorAIBackfill(db, http.DefaultClient, "test-key", true, func() time.Time { return srcNow.Add(25 * time.Hour) }, noSleep)
+	if err != nil || run.Requests != 4 || run.Stored["1h"] != 1 || countCandles(t, db, "1h") != 5 {
 		t.Fatalf("refresh: %d requests, %v stored, err %v", run.Requests, run.Stored, err)
 	}
 }
 
-// A 429 stops the run at once, and nothing is marked done, so the next start
-// tries again. No key means no request at all.
+// A 429 stops the run at once, and nothing is marked done. No key means no
+// request at all. A server error for one size does not stop the others, and
+// no error text carries the auth header.
 func TestBittensorAIBackfillRateLimitAndNoKey(t *testing.T) {
 	db := priceArchiveDB(t)
 	fx := &fixtureServer{status: http.StatusTooManyRequests}
@@ -179,20 +181,22 @@ func TestBittensorAIBackfillRateLimitAndNoKey(t *testing.T) {
 			t.Errorf("%s marked done after a 429", tf)
 		}
 	}
-	/* a server error for one size does not stop the others, and is not marked done */
+
+	db2 := priceArchiveDB(t)
 	fx.mu.Lock()
 	fx.status, fx.paths = http.StatusBadGateway, nil
 	fx.mu.Unlock()
-	run, err = runBittensorAIBackfill(db, http.DefaultClient, "k", false, fixedNow, func(time.Duration) { slept++ })
+	slept = 0
+	run, err = runBittensorAIBackfill(db2, http.DefaultClient, "secret-k", false, fixedNow, func(time.Duration) { slept++ })
 	if err == nil || run.Requests != 4 || slept != 3 {
 		t.Fatalf("502: %d requests, %d sleeps, err %v", run.Requests, slept, err)
 	}
-	if strings.Contains(err.Error(), "Bearer") {
-		t.Error("an error message must not carry the auth header")
+	if strings.Contains(err.Error(), "Bearer") || strings.Contains(err.Error(), "secret-k") {
+		t.Error("an error message must not carry the auth header or the key")
 	}
 }
 
-// One row per interval: bittensor.ai for history, GeckoTerminal for the
+// One row per interval: bittensor.ai before GeckoTerminal, also for the
 // newest interval, a traded row over a carried one, and values as stored.
 func TestMergeSourcesPreference(t *testing.T) {
 	n := func(v int64) *int64 { return &v }
@@ -212,10 +216,10 @@ func TestMergeSourcesPreference(t *testing.T) {
 		close  float64
 		choice string
 	}{
-		{100, sourceBittensorAI, 1.0, choiceHistory},
+		{100, sourceBittensorAI, 1.0, choicePriority},
 		{200, sourceGecko, 2.0, choiceOnly},
 		{300, sourceGecko, 3.3, choiceTraded},
-		{400, sourceGecko, 4.4, choiceNewest},
+		{400, sourceBittensorAI, 4.0, choicePriority},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d rows, want %d", len(got), len(want))
@@ -289,7 +293,7 @@ func TestPriceArchiveHandlerSources(t *testing.T) {
 		p.Sources[sourceBittensorAI] != 3 || p.Sources[sourceGecko] != 2 {
 		t.Fatalf("merged payload: %d %+v", code, p)
 	}
-	wantSrc := []string{sourceBittensorAI, sourceBittensorAI, sourceGecko}
+	wantSrc := []string{sourceBittensorAI, sourceBittensorAI, sourceBittensorAI}
 	for i, c := range p.Candles {
 		if c.T != int64(14400*(i+1)) || c.Source != wantSrc[i] || c.Choice == "" {
 			t.Errorf("merged %d: %+v", i, c)
@@ -320,9 +324,9 @@ func TestPriceArchiveHandlerSources(t *testing.T) {
 	}
 }
 
-// The price stored for an epoch never comes from a carried row, and for the
-// newest interval GeckoTerminal is used when both sources hold it.
-func TestEpochPriceSkipsCarriedAndPrefersNewestQuote(t *testing.T) {
+// The price stored for an epoch never comes from a carried row, and when two
+// sources hold the newest interval the source order decides.
+func TestEpochPriceSkipsCarriedAndFollowsSourceOrder(t *testing.T) {
 	db := priceArchiveDB(t)
 	at := time.Unix(hourTs(10), 0)
 	if _, err := storeSourceCandles(db, sourceBittensorAI, "1h", 3600, []priceCandle{
@@ -340,8 +344,14 @@ func TestEpochPriceSkipsCarriedAndPrefersNewestQuote(t *testing.T) {
 	if _, err := storeCandles(db, "1h", 3600, []priceCandle{{T: hourTs(8), Close: 0.85}}, at); err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := newestClosedCandle(db, at); p.Close != 0.85 {
-		t.Errorf("newest interval held by both sources: got %v, want the geckoterminal 0.85", p.Close)
+	if p, _ := newestClosedCandle(db, at); p.Close != 0.8 {
+		t.Errorf("newest interval held by both sources: got %v, want the bittensor.ai 0.8", p.Close)
+	}
+	if _, err := storeSourceCandles(db, sourceTaostats, "1h", 3600, []priceCandle{{T: hourTs(8), Close: 0.82}}, at); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := newestClosedCandle(db, at); p.Close != 0.8 {
+		t.Errorf("taostats must not beat bittensor.ai: got %v", p.Close)
 	}
 }
 
@@ -375,9 +385,9 @@ const assert = (ok, msg) => { if (!ok) throw Error(msg); };
 const S4 = 14400, t0 = 1764000000 - (1764000000 % S4);
 const row = (i, source, extra) => Object.assign({t: t0 + i * S4, timeframe: '4h', source, open: 1, high: 1.2, low: 0.9, close: 1 + i / 100,
   volume: 10, trades: 3, carried: false, choice: 'only source'}, extra || {});
-const candles = [row(0, 'bittensor.ai'), row(1, 'bittensor.ai', {choice: 'bittensor.ai preferred for history', alsoStored: ['geckoterminal']}),
-  row(2, 'bittensor.ai', {carried: true, trades: 0}), row(3, 'bittensor.ai'), row(4, 'geckoterminal', {choice: 'geckoterminal preferred for the newest interval', alsoStored: ['bittensor.ai'], trades: null})];
-MK.arch['4h'] = {timeframe: '4h', stepSeconds: S4, count: 5, candles};
+const candles = [row(0, 'bittensor.ai'), row(1, 'bittensor.ai', {choice: 'first in source order', alsoStored: ['geckoterminal']}),
+  row(2, 'bittensor.ai', {carried: true, trades: 0}), row(3, 'bittensor.ai'), row(4, 'geckoterminal', {choice: 'traded interval preferred over a carried one', alsoStored: ['bittensor.ai'], trades: null})];
+MK.arch['4h'] = {timeframe: '4h', stepSeconds: S4, count: 5, candles, sourceStates: [{source: 'bittensor.ai', state: 'ok'}, {source: 'taostats', state: 'unavailable', detail: 'HTTP 403, Cloudflare 1010'}, {source: 'geckoterminal', state: 'ok'}]};
 MK.now = t0 + 5 * S4;
 MK_RANGE = '90d'; mkRender();
 const v = MK.view;
@@ -387,13 +397,13 @@ assert(v.gaps.some(g => g[0] === t0 + 2 * S4 && g[1] === t0 + 3 * S4), 'the carr
 const st = els['mk-source'].textContent;
 assert(st.startsWith('Source: stored 4-hour intervals (4h)') && !st.includes('hourly') && st.includes('bittensor.ai 3, geckoterminal 1'), 'source text: ' + st);
 assert(els['mk-info'].textContent.includes('1 carried interval (no trade) not drawn.'), 'info: ' + els['mk-info'].textContent);
-assert(els['mk-readout'].innerHTML.includes('geckoterminal (geckoterminal preferred for the newest interval; also stored: bittensor.ai)'), 'readout: ' + els['mk-readout'].innerHTML);
+assert(els['mk-readout'].innerHTML.includes('geckoterminal (traded interval preferred over a carried one; also stored: bittensor.ai)'), 'readout: ' + els['mk-readout'].innerHTML);
 assert(els['mk-readout'].innerHTML.includes('4-hour stored interval (4h)'), 'kind: ' + els['mk-readout'].innerHTML);
 mkFocus(1);
-assert(els['mk-readout'].innerHTML.includes('bittensor.ai (bittensor.ai preferred for history; also stored: geckoterminal)'), 'history readout');
+assert(els['mk-readout'].innerHTML.includes('bittensor.ai (first in source order; also stored: geckoterminal)'), 'history readout');
 const csv = mkCsv(v).split('\r\n');
 assert(csv[0] === 'source,timeframe,time_utc,open_usd,high_usd,low_usd,close_usd,volume_usd,price_source,source_choice,also_stored,trades', 'mk header: ' + csv[0]);
-assert(csv[2].endsWith(',bittensor.ai,bittensor.ai preferred for history,geckoterminal,3') && csv[4].endsWith(',geckoterminal,geckoterminal preferred for the newest interval,bittensor.ai,'), 'mk rows: ' + csv[2] + ' / ' + csv[4]);
+assert(csv[2].endsWith(',bittensor.ai,first in source order,geckoterminal,3') && csv[4].endsWith(',geckoterminal,traded interval preferred over a carried one,bittensor.ai,'), 'mk rows: ' + csv[2] + ' / ' + csv[4]);
 assert(csv.length === 6, 'carried rows stay out of the chart CSV: ' + csv.length);
 
 /* the price archive card */
@@ -401,10 +411,13 @@ PA_TF = '4h'; PA = {timeframe: '4h', stepSeconds: S4, count: 5, candles};
 paRender();
 assert(els['pa-info'].textContent.startsWith('4 4-hour intervals since') && els['pa-info'].textContent.includes('1 carried interval (no trade) not drawn.'), 'pa info: ' + els['pa-info'].textContent);
 assert(paSeries().gaps.length === 1, 'pa gap: ' + JSON.stringify(paSeries().gaps));
-assert(els['pa-readout'].innerHTML.includes('<span class="mk-rv">geckoterminal (geckoterminal preferred'), 'pa readout: ' + els['pa-readout'].innerHTML);
+assert(els['pa-readout'].innerHTML.includes('<span class="mk-rv">geckoterminal (traded interval preferred'), 'pa readout: ' + els['pa-readout'].innerHTML);
 const pcsv = paCsv(candles).split('\r\n');
 assert(pcsv[0].endsWith(',fetched_at_utc,source,source_choice,also_stored,trades,carried'), 'pa header: ' + pcsv[0]);
-assert(pcsv[3].endsWith(',bittensor.ai,only source,,0,true') && pcsv[5].endsWith(',geckoterminal,geckoterminal preferred for the newest interval,bittensor.ai,,false'), 'pa rows: ' + pcsv[3] + ' / ' + pcsv[5]);
+assert(pcsv[3].endsWith(',bittensor.ai,only source,,0,true') && pcsv[5].endsWith(',geckoterminal,traded interval preferred over a carried one,bittensor.ai,,false'), 'pa rows: ' + pcsv[3] + ' / ' + pcsv[5]);
+assert(st.includes('in this order: bittensor.ai, taostats, geckoterminal') && st.endsWith('Source state: bittensor.ai ok · taostats unavailable (HTTP 403, Cloudflare 1010) · geckoterminal ok.'), 'state line: ' + st);
+assert(srcVol({source: 'taostats', volume: 5000}) === null && srcVol({source: 'bittensor.ai', volume: 5}) === 5, 'taostats has no interval volume');
+assert(srcStates(undefined) === '', 'no states, no text');
 assert(srcEsc('<b>') === '&lt;b&gt;' && srcText({source: 'x<y'}) === 'x<y', 'escaping');
 `)
 }

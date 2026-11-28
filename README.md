@@ -16,7 +16,7 @@ Self-hosted wallet and payout stats dashboard for [URnetwork](https://ur.io) pro
 - Persistent price archive: every completed alpha price interval the dashboard fetches is kept in SQLite (`GET /api/price-archive`), with a long-term price chart and CSV download on the Payout Report page
 - Markets page: SN25 alpha quote strip, a chart of the price at each interval end from the price archive with 1h to all-time ranges, aligned pool volume, keyboard interval readout and CSV export of the selected range
 - Trade mix: buy and sell transaction counts per rolling pool window, stored about once a minute in SQLite (`GET /api/trade-flow`), with a chart of the stored snapshots on the Markets page
-- Price sources: the price archive keeps bittensor.ai and GeckoTerminal intervals side by side, labels each row with its source, and fills history once from bittensor.ai. Markets adds a 90-day range in 4-hour intervals
+- Price sources: the price archive keeps bittensor.ai, Taostats and GeckoTerminal intervals side by side and labels each row with its source. The two keyed sources are optional and use this install's own keys (see [Price sources and API keys](#price-sources-and-api-keys)). Markets adds a 90-day range in 4-hour intervals
 - Optional Discord notifications on new/completed payments and traffic spikes — configured from the dashboard's 🔔 Webhook section or the `DISCORD_WEBHOOK_URL` env var
 - Configurable webhook notification layouts (10 formats, defaulting to an iOS-safe Discord rich embed) persisted via `GET/POST /api/webhook-style` or the `WEBHOOK_STYLE` env var
 - Live block progression: the active theme card (blocks done, remaining blocks, epoch percentage) advances on every 12-second chain block without a page refresh
@@ -162,6 +162,27 @@ Port binding controls exposure (`0.0.0.0` inside the container is normal):
 | `3001:3001` | all interfaces, public too if the host has a public IP or port-forward |
 
 Docker uninstall: `docker rm -f urwebdash`, add `-v urwebdash-data` to also drop the data.
+
+## Price sources and API keys
+
+The Markets and Payout Report charts use stored price history. Two keyed sources are optional:
+
+- [bittensor.ai](https://bittensor.ai/api-plans), set with `BITTENSOR_AI_API_KEY`
+- [Taostats](https://taostats.io/pro/api-keys), set with `TAOSTATS_API_KEY`
+
+Neither source is required. Without keys the dashboard uses the GeckoTerminal quote, which has no key.
+
+Each install uses its own keys. Do not copy a key to another install or share one with other people. All installs that use a key spend the same limits, so a shared key soon stops working for everyone. The dashboard never ships or stores a key. It reads the keys only from its own environment.
+
+Where to put the keys:
+
+- **Docker Compose**: add the lines to the `.env` file next to `docker-compose.yml`. Compose loads that file through `env_file`. Commented examples are in `example.env`.
+- **docker run**: add `-e BITTENSOR_AI_API_KEY=...` and `-e TAOSTATS_API_KEY=...`.
+- **systemd services**: put the lines in a file only you can read, for example `~/.urwebdash/price-keys.env` with `chmod 600`. Then run `sudo systemctl edit urwebdash-serve`, add `[Service]` and `EnvironmentFile=/home/YOUR_USER/.urwebdash/price-keys.env`, and restart the service.
+
+The dashboard fills the history once per install, on the first start with a key. It asks bittensor.ai at most four times a day and keeps the result in its own database, so restarts do not ask again. To ask again, start once with `BITTENSOR_AI_REFRESH=1` or `TAOSTATS_REFRESH=1`. The same daily limit applies.
+
+Each interval comes from one source, in this order: bittensor.ai, Taostats, GeckoTerminal. The dashboard never mixes values from two sources into one interval. When a key is missing, or a source refuses the request (HTTP 403, Cloudflare block 1010, or rate limit 429), the dashboard uses the next source. The chart readout names the source of each interval and the state of each source. An interval that no source holds stays a visible gap. The page does not fail.
 
 ## Reference
 
