@@ -171,6 +171,7 @@ details.legacy-hist[open]>summary{color:var(--text)}
 .srvd .srvd-gap{position:absolute;top:0;bottom:0;background:var(--muted);opacity:.18}
 .srvd .srvd-axis{display:flex;justify-content:space-between;margin:4px 0 0 70px;font-size:11px;color:var(--muted)}
 .epr{opacity:.65;font-weight:400;font-size:.82em;white-space:nowrap;margin-left:6px}
+.ep-pend{display:block;opacity:.7;font-weight:400;font-size:.78em;line-height:1.4;margin-top:2px;white-space:normal}
 .srvd.srvd-grow .srvd-bar2{transform-origin:bottom;animation:srvdGrow .8s cubic-bezier(.2,.8,.2,1) both}
 @keyframes srvdGrow{from{transform:scaleY(0);opacity:0}to{transform:scaleY(1)}}
 .srvd .srvd-pop{animation:srvdPop 1.4s cubic-bezier(.2,.8,.2,1)}
@@ -719,7 +720,7 @@ window.URTHEMES = window.URTHEMES || {};
 
     render: function (D) {
       var max = Math.max.apply(null, D.epochs.map(function (e) { return e.points; })) || 1;
-      var rows = D.epochs.map(function (e) {
+      var rows = EP_ROWS(D, function (e) {
         var bar = Math.round(e.points / max * 80);
         return '<tr><td>epoch ' + e.epoch + EPR(e) + '</td>' +
           '<td class="right blue">' + (e.points ? f(e.points, 2) : '<span class="dim">0</span>') + '</td>' +
@@ -727,7 +728,10 @@ window.URTHEMES = window.URTHEMES || {};
           '<td class="right dim">' + (e.alpha == null ? '\u2014' : f(e.alpha, 2)) + '</td>' +
           '<td class="dim">' + e.settlement + (e.epoch >= 4 ? ' \u00b7 pending' : ' \u00b7 cohort only') + '</td>' +
           '<td style="width:120px"><div style="height:6px;background:#3b82f6;opacity:.75;width:' + bar + 'px"></div></td></tr>';
-      }).join('');
+      }, function (p, note) {
+        return '<tr><td>epoch ' + p.epoch + EPR(p) + note + '</td><td class="right dim">\u2014</td><td class="right dim">\u2014</td>' +
+          '<td class="right dim">\u2014</td><td class="amber">finalizing</td><td></td></tr>';
+      });
 
       return '<div class="th-legacy">' +
         '<div class="cards">' +
@@ -815,12 +819,14 @@ window.URTHEMES['hero'] = {
       var h = Math.max(3, Math.round(e.points / max * 84));
       return '<div class="bcol"><div class="b" style="height:' + h + 'px"></div><div class="bl">' + e.epoch + '</div></div>';
     }).join('');
-    var rows = D.epochs.map(function (e) {
+    var rows = EP_ROWS(D, function (e) {
       var pts = e.points ? DS_FMT(e.points, 2) : '<span class="dim">0</span>';
       return '<tr><td>epoch ' + e.epoch + EPR(e) + '</td><td class="violet">' + pts + '</td><td class="dim">' +
         (e.shareBps / 100).toFixed(2) + '%</td><td class="dim">—</td><td class="dim">' + e.settlement +
         (e.epoch >= 4 ? ' · pending' : ' · cohort') + '</td></tr>';
-    }).join('');
+    }, function (p, note) {
+      return '<tr><td>epoch ' + p.epoch + EPR(p) + note + '</td><td class="dim">—</td><td class="dim">—</td><td class="dim">—</td><td class="amber">finalizing</td></tr>';
+    });
     return '<div class="tx-hero">' +
       '<div class="k">Current epoch · subnet 25</div>' +
       '<div class="row1"><span class="n">' + D.epoch.n + '</span><span class="pill">earning</span>' +
@@ -888,12 +894,14 @@ window.URTHEMES['console'] = {
 .tx-console .muted{color:#5c6873;font-size:11px}`,
   render: function (D) {
     var max = Math.max.apply(null, D.epochs.map(function (e) { return e.points; })) || 1;
-    var rows = D.epochs.map(function (e) {
+    var rows = EP_ROWS(D, function (e) {
       var w = Math.round(e.points / max * 90);
       return '<tr><td>' + e.epoch + EPR(e) + '</td><td>' + (e.points ? DS_FMT(e.points, 2) : '0') + '</td>' +
         '<td><span class="spark" style="width:' + w + 'px"></span></td><td>' + e.shareBps + '</td><td>—</td>' +
         '<td class="muted">' + e.settlement + (e.epoch >= 4 ? ' · pending' : '') + '</td></tr>';
-    }).join('');
+    }, function (p, note) {
+      return '<tr><td>' + p.epoch + EPR(p) + note + '</td><td>—</td><td></td><td>—</td><td>—</td><td>finalizing</td></tr>';
+    });
     return '<div class="tx-console">' +
       '<div class="bar"><div><span class="dot"></span>urwebdash · sn25</div>' +
       '<div>chain 964 · netuid 25 · block ' + DS_FMT(D.epoch.head) + '</div></div>' +
@@ -1011,10 +1019,12 @@ window.URTHEMES['urnetwork'] = {
       var h = Math.max(2, Math.round(e.points / max * 66));
       return '<i class="' + (e.points ? '' : 'zero') + '" style="height:' + h + 'px"></i>';
     }).join('');
-    var rows = D.epochs.map(function (e) {
+    var rows = EP_ROWS(D, function (e) {
       return '<tr><td>' + e.epoch + EPR(e) + '</td><td>' + (e.points ? DS_FMT(e.points, 2) : '0') + '</td><td>' +
         (e.shareBps / 100).toFixed(2) + '%</td><td><span class="pill">—</span></td><td>' + e.settlement + '</td></tr>';
-    }).join('');
+    }, function (p, note) {
+      return '<tr><td>' + p.epoch + EPR(p) + note + '</td><td>—</td><td>—</td><td><span class="pill">—</span></td><td>finalizing</td></tr>';
+    });
     return '<div class="th-urnetwork">' +
       '<div class="hd"><span class="mark"></span><span class="word">urnetwork</span>' +
         '<span class="net">subnet 25 · alpha · block ' + DS_FMT(D.epoch.head) + '</span></div>' +
@@ -1074,10 +1084,12 @@ window.URTHEMES = window.URTHEMES || {};
     ].map(function (phase) {
       return '<li class="' + (e.phase === phase[0] ? 'live' : '') + '"><span>' + phase[1] + (e.phase === phase[0] ? ' · LIVE' : '') + '</span><small>' + phase[2] + '</small></li>';
     }).join('');
-    var rows = D.epochs.map(function (row) {
+    var rows = EP_ROWS(D, function (row) {
       var alpha = row.alpha == null ? '— <small>not reported</small>' : num(row.alpha, 2);
       return '<tr><th scope="row">' + esc(row.epoch) + EPR(row) + '</th><td>' + num(row.points, 2) + '</td><td>' + num(row.shareBps / 100, 2) + '%</td><td>' + alpha + '</td><td>' + esc(row.settlement) + '</td></tr>';
-    }).join('');
+    }, function (p, note) {
+      return '<tr><th scope="row">' + esc(p.epoch) + EPR(p) + note + '</th><td>—</td><td>—</td><td>—</td><td>finalizing</td></tr>';
+    });
     var bars = D.epochs.map(function (row) {
       var width = Math.max(0, Math.min(100, (Number(row.points) || 0) / max * 100));
       return '<div class="barrow"><span>Epoch ' + esc(row.epoch) + EPR(row) + '</span><span class="track"><i style="width:' + width + '%"></i></span><b>' + num(row.points, 2) + '</b></div>';
@@ -1284,14 +1296,16 @@ window.URTHEMES = window.URTHEMES || {};
         return '<li class="' + (i === live ? 'on' : '') + '"><span class="rn">' + rn[i] + '</span><h3>' + nm +
           (i === live ? ' · now' : '') + '</h3><p>' + sub[i] + ' ' + H.esc(pt[i]) + '.</p></li>';
       }).join('');
-      var rows = D.epochs.map(function (r) {
+      var rows = EP_ROWS(D, function (r) {
         var w2 = Math.max(r.points / max * 100, r.points > 0 ? 1.5 : 0);
         return '<tr><td class="ep">' + r.epoch + EPR(r) + '</td><td>' + H.n(r.points, 2) + '</td>' +
           '<td class="bar"><div><i style="width:' + w2.toFixed(2) + '%"></i></div></td>' +
           '<td>' + H.share(r.shareBps) + '</td>' +
           '<td class="al">' + H.alphaCell(D, r) + '</td>' +
           '<td>' + H.esc(r.settlement) + '</td></tr>';
-      }).join('');
+      }, function (p, note) {
+        return '<tr><td class="ep">' + p.epoch + EPR(p) + note + '</td><td>—</td><td class="bar"></td><td>—</td><td class="al">—</td><td>finalizing</td></tr>';
+      });
       return `<div class="tx-editorial"><div class="w">
 <div class="kick">Subnet 25 · Weekly epoch report</div>
 <h1>Epoch ${e.n} is <em>${H.n(e.pct, 2)}%</em> earned, and closes ${H.esc(e.closeAt)}.</h1>
@@ -1397,10 +1411,12 @@ window.URTHEMES = window.URTHEMES || {};
           '<circle cx="' + x + '" cy="' + y.toFixed(1) + '" r="' + (r.points > 0 ? 7 : 5) + '" fill="' + (r.points > 0 ? '#34e0c0' : '#081a19') + '" stroke="#34e0c0" stroke-width="2"/>' +
           '<text x="' + x + '" y="114" text-anchor="middle">epoch ' + r.epoch + '</text>';
       });
-      var rows = D.epochs.map(function (r) {
+      var rows = EP_ROWS(D, function (r) {
         return '<div class="rw"><b>' + r.epoch + '</b>' + EPR(r) + '<span>' + H.n(r.points, 2) + '</span><span class="x">' + H.share(r.shareBps) +
           ' share</span><span class="x">' + H.esc(r.settlement) + '</span><span class="al">' + H.alphaCell(D, r) + '</span><span class="x"></span></div>';
-      }).join('');
+      }, function (p, note) {
+        return '<div class="rw"><b>' + p.epoch + '</b>' + EPR(p) + '<span>—</span><span class="x">— share</span><span class="x">finalizing</span><span class="al">—</span><span class="x"></span>' + note + '</div>';
+      });
       return `<div class="tx-orbit">
 <div class="top">
 <div class="ring"><svg viewBox="0 0 240 240" role="img" aria-label="Epoch ${e.n} is ${e.pct}% done">${inner}${arcs}${prog}${dot}</svg>
@@ -1514,12 +1530,15 @@ window.URTHEMES = window.URTHEMES || {};
       }).join('');
       var log = '<li class="now"><div class="ln"><b>Epoch ' + e.n + '</b><span>earning · ' + H.n(e.pct, 2) + '% · closes ' + H.esc(e.closeAt) + '</span></div>' +
         '<div class="meta"><span>points pending</span><span class="al">alpha — ' + H.esc(a.thisEpoch) + '</span></div></li>';
-      log += D.epochs.map(function (r) {
+      log += EP_ROWS(D, function (r) {
         var wd = Math.max(r.points / max * 100, r.points > 0 ? 1.5 : 0);
         return '<li class="' + (r.points > 0 ? 'hit' : '') + '"><div class="ln"><b>Epoch ' + r.epoch + '</b>' + EPR(r) + '<span>settlement ' + H.esc(r.settlement) + '</span></div>' +
           '<div class="pb"><div><i style="width:' + wd.toFixed(2) + '%"></i></div><strong>' + H.n(r.points, 2) + '</strong></div>' +
           '<div class="meta"><span>share ' + H.share(r.shareBps) + '</span><span class="al">alpha ' + (r.alpha == null ? '\u2014 ' + H.alphaWhy(D) : H.n(r.alpha, 2)) + '</span></div></li>';
-      }).join('');
+      }, function (p, note) {
+        return '<li><div class="ln"><b>Epoch ' + p.epoch + '</b>' + EPR(p) + '<span>finalizing</span></div>' + note +
+          '<div class="meta"><span>share —</span><span class="al">alpha —</span></div></li>';
+      });
       return `<div class="tx-timeline"><div class="in">
 <div class="hd"><h1>Epoch <b>${e.n}</b> · ${H.n(e.pct, 2)}%</h1><span>${H.n(e.elapsedBlocks, 0)} of ${H.n(e.tBlocks, 0)} blocks done, ${H.n(e.leftBlocks, 0)} left · closes ${H.esc(e.closeAt)}</span></div>
 <div class="track">${segs}${ticks}<div class="head" style="left:${headx}%">block ${H.n(e.head, 0)}</div></div>
@@ -3157,6 +3176,26 @@ function EPR(e){
   const full=ms=>clockFormat(new Date(ms),undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
   return ' <small class="epr" title="'+full(e.startMillis)+' to '+full(e.endMillis)+'">'+d(e.startMillis)+' \u2013 '+d(e.endMillis)+'</small>';
 }
+/* The epoch that has closed but is not finalized yet. /account/epochs lists
+   finalized epochs only, so the payload carries the last running figure the
+   server sent for it. It is null once the real row is in the list. */
+function EP_PENDING(D_){
+  const p=D_&&D_.served&&D_.served.pending;
+  if(!p||!p.epoch||p.bytes==null) return null;
+  if((D_.epochs||[]).some(e=>e.epoch===p.epoch)) return null;
+  return {epoch:p.epoch,startMillis:p.startMillis,endMillis:p.endMillis,servedBytes:p.bytes,asOfMillis:p.asOfMillis};
+}
+function EP_NOTE(p){
+  const at=p.asOfMillis?', counted through '+clockFormat(new Date(p.asOfMillis),undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'}):'';
+  return 'Epoch '+p.epoch+' is finalizing: '+svBytes(p.servedBytes)+' served'+at+'. The figure is provisional until the epoch finalizes.';
+}
+/* Rows of a finalized-epochs table: the finalizing epoch first, when there is
+   one, then the finalized rows. row draws a finalized row as before. pend(p,
+   note) draws the finalizing row in the theme's own columns. */
+function EP_ROWS(D_,row,pend,list){
+  const p=EP_PENDING(D_);
+  return (p?pend(p,'<small class="ep-pend">'+EP_NOTE(p)+'</small>'):'')+(list||D_.epochs||[]).map(row).join('');
+}
 function SV_WEEK(){ return (D&&D.served&&D.served.block)?svBytes(D.served.block.blockBytes):'\u2014'; }
 function SV_TOTAL(){ return (D&&D.served&&D.served.total&&D.served.total.bytes!=null)?svBytes(D.served.total.bytes):'\u2014'; }
 function svBytes(b){
@@ -3441,7 +3480,8 @@ function servedPanelHTML(D,withCards){
   const table=rows?'<table><thead><tr><th>Counted between ('+tz+')</th><th class="r">Served</th><th class="r">Rate</th></tr></thead><tbody>'+rows+'</tbody></table>':'<div class="srvd-sub">One sample so far. Intervals appear once a second one arrives.</div>';
   const patterns=tpPanels(ivs,S.weeks,b.asOfMillis,b.blockStartMillis);
   const eps=(D.epochs||[]).filter(e=>e.servedBytes!=null).slice(0,12);
-  const epTable=eps.length?'<table><thead><tr><th>Epoch</th><th class="r">Served</th></tr></thead><tbody>'+eps.map(e=>'<tr><td>epoch '+e.epoch+EPR(e)+'</td><td class="r">'+svBytes(e.servedBytes)+'</td></tr>').join('')+'</tbody></table>':'<div class="srvd-sub">No finalized epoch reports served bytes yet.</div>';
+  const pend=EP_PENDING(D);
+  const epTable=(eps.length||pend)?'<table><thead><tr><th>Epoch</th><th class="r">Served</th></tr></thead><tbody>'+EP_ROWS(D,e=>'<tr><td>epoch '+e.epoch+EPR(e)+'</td><td class="r">'+svBytes(e.servedBytes)+'</td></tr>',p=>'<tr><td>epoch '+p.epoch+EPR(p)+' <span class="dim">finalizing</span></td><td class="r">'+svBytes(p.servedBytes)+'</td></tr>',eps)+'</tbody></table>'+(pend?'<div class="srvd-sub">'+EP_NOTE(pend)+'</div>':''):'<div class="srvd-sub">No finalized epoch reports served bytes yet.</div>';
   const btn=(w,t)=>'<button class="btn btn-sm'+(win===w?' active':'')+'" onclick="svSetWin(\''+w+'\')">'+t+'</button>';
   return '<section class="srvd">'+head+'<div class="srvd-sub">Counted through '+svTime(b.asOfMillis)+' '+tz+' ('+svAgo(b.asOfMillis)+'). The server reports served bytes with a delay, so the newest figure is not live.</div>'+
     (withCards?'<div class="srvd-cards">'+cards+'</div>':'')+

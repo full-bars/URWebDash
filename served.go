@@ -281,6 +281,46 @@ type servedPayload struct {
 	Last24h   *servedWindow    `json:"last24h"` // nil until a sample from a day ago in the same block exists
 	Total     *servedTotal     `json:"total"`   // everything the server has counted so far
 	Weeks     []servedWeek     `json:"weeks"`   // one entry per week, oldest first
+	Pending   *servedPending   `json:"pending"` // the closed epoch that is not finalized yet, nil otherwise
+}
+
+// servedPending is the epoch that has closed but that /account/epochs does not
+// list yet, because it lists finalized epochs only. Its bytes are the last
+// running figure the server sent for it, so they are provisional until the
+// epoch finalizes and the real row replaces this one.
+type servedPending struct {
+	Epoch       int64 `json:"epoch"`
+	Bytes       int64 `json:"bytes"`
+	AsOfMillis  int64 `json:"asOfMillis"`
+	StartMillis int64 `json:"startMillis"`
+	EndMillis   int64 `json:"endMillis"`
+}
+
+// servedPendingEpoch finds the newest sample of an epoch older than the block
+// the newest sample is in, and returns it when that epoch is not finalized.
+func servedPendingEpoch(db *sql.DB, newest servedSample) (*servedPending, error) {
+	var p servedPending
+	var start, end sql.NullInt64
+	err := db.QueryRow(`SELECT epoch, epoch_bytes, as_of_millis, epoch_start_millis, epoch_end_millis
+		FROM block_samples
+		WHERE epoch IS NOT NULL AND epoch < ? AND epoch_bytes IS NOT NULL
+		ORDER BY as_of_millis DESC LIMIT 1`, newest.BlockEpoch).
+		Scan(&p.Epoch, &p.Bytes, &p.AsOfMillis, &start, &end)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var done int
+	if err := db.QueryRow(`SELECT count(*) FROM epoch_stats WHERE epoch = ? AND finalized = 1`, p.Epoch).Scan(&done); err != nil {
+		return nil, err
+	}
+	if done > 0 {
+		return nil, nil
+	}
+	p.StartMillis, p.EndMillis = start.Int64, end.Int64
+	return &p, nil
 }
 
 // servedWeek is the bytes served in one Sunday-to-Sunday week.
@@ -681,6 +721,11 @@ func buildServedPayload(db *sql.DB) (servedPayload, error) {
 			return p, err
 		} else {
 			p.Weeks = w
+		}
+		if pe, err := servedPendingEpoch(db, last); err != nil {
+			return p, err
+		} else {
+			p.Pending = pe
 		}
 	}
 	p.Intervals = servedIntervals(samples)
