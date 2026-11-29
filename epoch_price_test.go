@@ -16,10 +16,17 @@ func priceEpoch(epoch int64, alphaRao *int64) epochRow {
 
 func rao(v int64) *int64 { return &v }
 
+/* seedCandle stores a closed row of geckoterminal, fetched when its interval ended */
 func seedCandle(t *testing.T, db *sql.DB, tf string, ts int64, close float64) {
 	t.Helper()
+	seedCandleAt(t, db, tf, ts, close, ts+candleSteps[tf])
+}
+
+/* seedCandleAt is seedCandle with an explicit fetch time */
+func seedCandleAt(t *testing.T, db *sql.DB, tf string, ts int64, close float64, fetchedAt int64) {
+	t.Helper()
 	if _, err := db.Exec(`INSERT INTO price_candles (timeframe, ts, open, high, low, close, volume, fetched_at)
-		VALUES (?, ?, 1, 1, 1, ?, 1, ?)`, tf, ts, close, ts+candleSteps[tf]+60); err != nil {
+		VALUES (?, ?, 1, 1, 1, ?, 1, ?)`, tf, ts, close, fetchedAt); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -65,7 +72,7 @@ func TestReportedPrice_FirstAlphaStoresOnce(t *testing.T) {
 		t.Fatalf("no alpha yet, want no price: %+v", got)
 	}
 	mustStore(t, db, priceNow, priceEpoch(5, rao(2_000_000_000)))
-	want := reportedPrice{Close: 0.45, Timeframe: "1h", CandleTs: now - 3600, FetchedAt: now + 60}
+	want := reportedPrice{Close: 0.45, Timeframe: "1h", CandleTs: now - 3600, FetchedAt: now}
 	if got := priceEvents(t, db); len(got) != 1 || got[0] != want {
 		t.Fatalf("want one event %+v, got %+v", want, got)
 	}
@@ -86,7 +93,7 @@ func TestReportedPrice_FirstAlphaStoresOnce(t *testing.T) {
 	}
 	e := eps[0]
 	if e.ReportedPriceUsd == nil || *e.ReportedPriceUsd != 0.45 ||
-		*e.ReportedPriceCandleMs != (now-3600)*1000 || *e.ReportedPriceFetchedMs != (now+60)*1000 {
+		*e.ReportedPriceCandleMs != (now-3600)*1000 || *e.ReportedPriceFetchedMs != now*1000 {
 		t.Fatalf("epoch view price: %+v", e)
 	}
 	d, _, _ := buildDashData(db, "")
@@ -111,6 +118,37 @@ func TestReportedPrice_TimeframeFallback(t *testing.T) {
 	if len(got) != 2 || got[0].Timeframe != "5m" || got[0].Close != 0.35 ||
 		got[1].Timeframe != "1d" || got[1].Close != 0.30 {
 		t.Fatalf("fallback order: %+v", got)
+	}
+}
+
+// A candle the warmer stored after this epoch's clock is not used: a stored
+// epoch price is never revisited, so a fetch that lands while the epoch
+// transaction waits for the write lock must not decide it.
+func TestReportedPrice_IgnoresCandleFetchedAfterNow(t *testing.T) {
+	db := servedTestDB(t)
+	now := priceNow.Unix()
+	seedCandleAt(t, db, "1h", now-3600, 0.45, now+5)
+	seedCandleAt(t, db, "1h", now-7200, 0.40, now-3600)
+	mustStore(t, db, priceNow, priceEpoch(9, nil))
+	mustStore(t, db, priceNow, priceEpoch(9, rao(1)))
+	got := priceEvents(t, db)
+	want := reportedPrice{Close: 0.40, Timeframe: "1h", CandleTs: now - 7200, FetchedAt: now - 3600}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("want %+v, got %+v", want, got)
+	}
+}
+
+// A zero close is not a price, so the newest usable closed candle is used.
+func TestReportedPrice_IgnoresZeroClose(t *testing.T) {
+	db := servedTestDB(t)
+	now := priceNow.Unix()
+	seedCandle(t, db, "1h", now-3600, 0)
+	seedCandle(t, db, "1h", now-7200, 0.40)
+	mustStore(t, db, priceNow, priceEpoch(10, nil))
+	mustStore(t, db, priceNow, priceEpoch(10, rao(1)))
+	got := priceEvents(t, db)
+	if len(got) != 1 || got[0].Close != 0.40 || got[0].CandleTs != now-7200 {
+		t.Fatalf("want the older usable candle, got %+v", got)
 	}
 }
 

@@ -41,16 +41,19 @@ type queryRower interface {
 /*
 newestClosedCandle returns the newest candle that had closed by now, from the
 
-	first timeframe that has one. ok is false when the archive holds no candle
-	(or no archive table exists yet): the price then stays unknown.
+	first timeframe that has one. A candle fetched after now is not used: the
+	warmer can commit one while an epoch transaction waits for the write lock,
+	and a stored epoch price is never revisited. A zero close is not used
+	either. ok is false when the archive holds no such candle (or no archive
+	table exists yet): the price then stays unknown.
 */
 func newestClosedCandle(q queryRower, now time.Time) (reportedPrice, bool) {
 	for _, tf := range reportedPriceTimeframes {
 		p := reportedPrice{Timeframe: tf}
 		err := q.QueryRow(`SELECT close, ts, fetched_at FROM price_candles
-			WHERE timeframe = ? AND ts + ? <= ? AND carried = 0
+			WHERE timeframe = ? AND ts + ? <= ? AND carried = 0 AND close > 0 AND fetched_at <= ?
 			ORDER BY ts DESC, CASE source WHEN 'bittensor.ai' THEN 0 WHEN 'taostats' THEN 1 ELSE 2 END LIMIT 1`,
-			tf, candleSteps[tf], now.Unix()).Scan(&p.Close, &p.CandleTs, &p.FetchedAt)
+			tf, candleSteps[tf], now.Unix(), now.Unix()).Scan(&p.Close, &p.CandleTs, &p.FetchedAt)
 		if err == nil {
 			return p, true
 		}

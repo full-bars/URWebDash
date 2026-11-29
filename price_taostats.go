@@ -11,8 +11,9 @@ package main
 // pool state sample per bucket, priced in TAO, with no volume and no trade
 // count. To store a USD price, the same window of /v1/price/history for TAO
 // is read and each sample is priced with the TAO/USD point nearest to it. A
-// sample with no TAO/USD point within taostatsRateMaxSkew is dropped, and its
-// interval stays a gap for the next source.
+// sample with no TAO/USD point within taostatsRateMaxSkew is returned as
+// pending, so its interval stays open for a later run instead of being
+// recorded as having no row.
 //
 // A stored Taostats row is a pool snapshot, not an OHLC interval: open, high,
 // low and close all hold the one sampled price.
@@ -25,6 +26,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"time"
 )
@@ -71,23 +73,26 @@ func parseTaostatsTime(s string) (time.Time, error) {
 parseTaostatsPools turns pool samples into one snapshot row per interval
 
 	start. A sample belongs to the interval it falls in, and when two samples
-	fall in one interval the later one is kept. Samples outside the window, in
-	an interval that has not ended, or with no TAO/USD point near them are
-	dropped.
+	fall in one interval the later one is kept. Samples outside the window are
+	dropped. A sample in an interval that has not ended, or with no TAO/USD
+	point near it, is returned as pending: the pool endpoint did answer for that
+	interval, so it must not be recorded as "no row" while the rate or the final
+	sample may still arrive. Only a sample the source never sent leaves a slot
+	without an answer.
 */
-func parseTaostatsPools(poolsRaw, ratesRaw []byte, w fillWindow, now time.Time) ([]priceCandle, error) {
+func parseTaostatsPools(poolsRaw, ratesRaw []byte, w fillWindow, now time.Time) (fillResult, error) {
 	var pools struct {
 		Data []taostatsPoolRow `json:"data"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(poolsRaw), &pools); err != nil {
-		return nil, fmt.Errorf("taostats pools: %w", err)
+		return fillResult{}, fmt.Errorf("taostats pools: %w", err)
 	}
 	var rates struct {
 		Data []taostatsPriceRow `json:"data"`
 	}
 	if len(bytes.TrimSpace(ratesRaw)) > 0 {
 		if err := json.Unmarshal(bytes.TrimSpace(ratesRaw), &rates); err != nil {
-			return nil, fmt.Errorf("taostats tao price: %w", err)
+			return fillResult{}, fmt.Errorf("taostats tao price: %w", err)
 		}
 	}
 	type point struct {
@@ -119,17 +124,26 @@ func parseTaostatsPools(poolsRaw, ratesRaw []byte, w fillWindow, now time.Time) 
 		usd float64
 	}
 	bySlot := map[int64]sample{}
+	pending := map[int64]bool{}
 	for _, r := range pools.Data {
 		t, err := parseTaostatsTime(r.Timestamp)
 		if err != nil || !r.Price.ok || r.Price.v <= 0 {
 			continue
 		}
 		slot := (t.Unix() / w.Step) * w.Step
-		if slot < w.From || slot > w.To || slot+w.Step > now.Unix() {
+		if slot < w.From || slot > w.To {
+			continue
+		}
+		if slot+w.Step > now.Unix() {
+			/* still open: a later request gets the final sample */
+			pending[slot] = true
 			continue
 		}
 		tao, ok := rateAt(t.Unix())
 		if !ok {
+			/* the pool answered but the TAO/USD point is not there yet: ask
+			   again later instead of closing the interval for good */
+			pending[slot] = true
 			continue
 		}
 		if prev, seen := bySlot[slot]; seen && prev.at >= t.Unix() {
@@ -137,11 +151,17 @@ func parseTaostatsPools(poolsRaw, ratesRaw []byte, w fillWindow, now time.Time) 
 		}
 		bySlot[slot] = sample{t.Unix(), r.Price.v * tao}
 	}
-	out := make([]priceCandle, 0, len(bySlot))
+	var res fillResult
 	for slot, s := range bySlot {
-		out = append(out, priceCandle{T: slot, Source: sourceTaostats, Open: s.usd, High: s.usd, Low: s.usd, Close: s.usd})
+		res.Candles = append(res.Candles, priceCandle{T: slot, Source: sourceTaostats, Open: s.usd, High: s.usd, Low: s.usd, Close: s.usd})
 	}
-	return out, nil
+	for slot := range pending {
+		if _, stored := bySlot[slot]; !stored {
+			res.Pending = append(res.Pending, slot)
+		}
+	}
+	sort.Slice(res.Pending, func(i, j int) bool { return res.Pending[i] < res.Pending[j] })
+	return res, nil
 }
 
 /* taostatsGet sends one gated request with the Taostats headers */
@@ -227,9 +247,5 @@ func fetchTaostatsWindow(client *http.Client, key string, w fillWindow, ask func
 	if err != nil {
 		return fillResult{}, err
 	}
-	candles, err := parseTaostatsPools(pools, rates, w, now)
-	if err != nil {
-		return fillResult{}, err
-	}
-	return fillResult{Candles: candles}, nil
+	return parseTaostatsPools(pools, rates, w, now)
 }

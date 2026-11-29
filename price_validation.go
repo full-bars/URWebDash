@@ -16,6 +16,10 @@ package main
 //   - When no majority agrees (two rows more than 5% apart, or most rows off
 //     the median), the interval is disputed. The higher-priority source is kept
 //     and the readout says so.
+//   - A row whose close is zero, negative or non-finite is never served as a
+//     traded interval. When no valid row exists, the fallback can only be a
+//     carried row that holds a usable price; an interval with nothing else is
+//     not served, so the gap filler can replace it.
 // Values are never averaged into a served row. The served row is one real row.
 
 import (
@@ -84,7 +88,7 @@ func median(v []float64) float64 {
 validateSlot labels the rows of one interval and picks the served one. It
 
 	returns the labelled rows (same order as given), the index of the served row,
-	and false when no row may be served (every row is stale).
+	and false when no row may be served (no valid row and no usable carried one).
 */
 func validateSlot(group []priceCandle, tf string, now time.Time) ([]priceCandle, int, bool) {
 	rows := append([]priceCandle(nil), group...)
@@ -131,7 +135,8 @@ func validateSlot(group []priceCandle, tf string, now time.Time) ([]priceCandle,
 	}
 
 	/* served row: the best-ranked valid row that is not an outlier, else the
-	   best-ranked row that is not stale (a carried one) */
+	   best-ranked carried row with a usable price. A traded row whose close is
+	   zero or non-finite is never served as a traded interval. */
 	chosen := -1
 	for _, i := range valid {
 		if !rows[i].Outlier && (chosen < 0 || sourceRank(rows[i]) < sourceRank(rows[chosen])) {
@@ -140,7 +145,10 @@ func validateSlot(group []priceCandle, tf string, now time.Time) ([]priceCandle,
 	}
 	if chosen < 0 {
 		for i := range rows {
-			if !rows[i].Stale && (chosen < 0 || sourceRank(rows[i]) < sourceRank(rows[chosen])) {
+			if rows[i].Stale || !rows[i].Carried || rows[i].Close <= 0 || !finite(rows[i].Close) {
+				continue
+			}
+			if chosen < 0 || sourceRank(rows[i]) < sourceRank(rows[chosen]) {
 				chosen = i
 			}
 		}

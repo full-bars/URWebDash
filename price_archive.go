@@ -9,6 +9,8 @@ package main
 // stored: the archive starts when the dashboard first saw a candle.
 
 import (
+	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -135,12 +137,47 @@ func tableHasColumn(db *sql.DB, table, col string) (bool, error) {
 	return false, rows.Err()
 }
 
+/*
+migratePriceCandlesSource rebuilds price_candles with the source column. The
+write lock is taken before the schema is read, so a second process that saw
+the old layout outside a transaction waits here and then rechecks under the
+lock: a table another process already migrated is left as it is, with its
+sources and carried flags. Without the recheck the second process would
+rebuild the new table, name every row geckoterminal and lose the carried
+flags, and collide on the primary key when two sources share an interval.
+*/
 func migratePriceCandlesSource(db *sql.DB) error {
-	tx, err := db.Begin()
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer conn.Close()
+	/* a deferred transaction does not lock until its first real write, and
+	   DROP TABLE IF EXISTS on a missing table is no write in WAL: BEGIN
+	   IMMEDIATE takes the write lock before the check below */
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(ctx, `ROLLBACK`)
+		}
+	}()
+	var has int
+	if err := conn.QueryRowContext(ctx,
+		`SELECT count(*) FROM pragma_table_info('price_candles') WHERE name = 'source'`).Scan(&has); err != nil {
+		return err
+	}
+	if has > 0 {
+		/* another process migrated it while this one waited for the lock */
+		if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+			return err
+		}
+		committed = true
+		return nil
+	}
 	for _, stmt := range []string{
 		`DROP TABLE IF EXISTS price_candles_v2`,
 		fmt.Sprintf(priceCandlesDDL, "price_candles_v2"),
@@ -149,11 +186,15 @@ func migratePriceCandlesSource(db *sql.DB) error {
 		`DROP TABLE price_candles`,
 		`ALTER TABLE price_candles_v2 RENAME TO price_candles`,
 	} {
-		if _, err := tx.Exec(stmt); err != nil {
+		if _, err := conn.ExecContext(ctx, stmt); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }
 
 /*
@@ -166,13 +207,41 @@ func storeCandles(db *sql.DB, timeframe string, step int64, candles []priceCandl
 	return storeSourceCandles(db, sourceGecko, timeframe, step, candles, now)
 }
 
-/*
-storeSourceCandles writes closed candles under one source name. A row of
+/* storeCandlesAt is storeCandles with the closure cutoff and fetched_at apart */
+func storeCandlesAt(db *sql.DB, timeframe string, step int64, candles []priceCandle, cutoff, fetchedAt time.Time) (int, error) {
+	return storeSourceCandlesAt(db, sourceGecko, timeframe, step, candles, cutoff, fetchedAt)
+}
 
-	another source for the same interval is never touched, and a row this source
-	already stored is kept as it is.
+/*
+storableCandle reports whether a row may be written: the close is a finite
+price above zero, no OHLC value is non-finite or negative, and the high is not
+below the low. The source parsers check their rows too; this is the last guard
+before the archive, so one bad upstream row cannot reach a served series or
+break the archive JSON.
 */
+func storableCandle(c priceCandle) bool {
+	for _, v := range []float64{c.Open, c.High, c.Low, c.Close} {
+		if !finite(v) || v < 0 {
+			return false
+		}
+	}
+	return c.Close > 0 && c.High >= c.Low
+}
+
 func storeSourceCandles(db *sql.DB, source, timeframe string, step int64, candles []priceCandle, now time.Time) (int, error) {
+	return storeSourceCandlesAt(db, source, timeframe, step, candles, now, now)
+}
+
+/*
+storeSourceCandlesAt writes closed candles under one source name, with the
+closure cutoff and the fetch time kept apart: a candle counts as closed when it
+ended by the cutoff, and fetched_at says when the answer was stored. The caller
+passes the request start as the cutoff, so a response that lands after a
+boundary does not archive a candle that was still open when it was asked for.
+A row of another source for the same interval is never touched, and a row this
+source already stored is kept as it is.
+*/
+func storeSourceCandlesAt(db *sql.DB, source, timeframe string, step int64, candles []priceCandle, cutoff, fetchedAt time.Time) (int, error) {
 	if db == nil || source == "" || timeframe == "" || step <= 0 || len(candles) == 0 {
 		return 0, nil
 	}
@@ -190,8 +259,13 @@ func storeSourceCandles(db *sql.DB, source, timeframe string, step int64, candle
 	defer stmt.Close()
 	added := 0
 	for _, c := range candles {
-		if c.T <= 0 || c.T+step > now.Unix() {
+		if c.T <= 0 || c.T+step > cutoff.Unix() || !storableCandle(c) {
 			continue
+		}
+		vol := c.Volume
+		if !finite(vol) {
+			/* a volume the source did not give is stored as unset */
+			vol = 0
 		}
 		var trades any
 		if c.Trades != nil {
@@ -201,7 +275,7 @@ func storeSourceCandles(db *sql.DB, source, timeframe string, step int64, candle
 		if c.Carried {
 			carried = 1
 		}
-		res, err := stmt.Exec(timeframe, c.T, source, c.Open, c.High, c.Low, c.Close, c.Volume, now.Unix(), trades, carried)
+		res, err := stmt.Exec(timeframe, c.T, source, c.Open, c.High, c.Low, c.Close, vol, fetchedAt.Unix(), trades, carried)
 		if err != nil {
 			return 0, err
 		}
@@ -376,10 +450,19 @@ func handlePriceArchiveFill(db *sql.DB, getenv func(string) string, filler *gapF
 		if len(gaps) > 0 {
 			filler.kick(now, false)
 		}
-		_ = json.NewEncoder(w).Encode(priceArchivePayload{
+		/* encode into a buffer first: a row the JSON encoder refuses must not
+		   leave an empty 200 body, which the page reads as a broken archive */
+		payload := priceArchivePayload{
 			Timeframe: tf, StepSeconds: step, View: view, Count: len(candles), Sources: sources,
 			SourceStates: priceSourceStates(db, getenv), Coverage: coverageWithChecks(readCoverage(db, tf), check),
 			WindowFrom: from, WindowTo: to, Gaps: gaps, Validation: check, Candles: candles,
-		})
+		}
+		var buf bytes.Buffer
+		if err := json.NewEncoder(&buf).Encode(payload); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "price archive encode failed"})
+			return
+		}
+		_, _ = w.Write(buf.Bytes())
 	}
 }
