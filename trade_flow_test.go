@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -301,5 +302,123 @@ func TestTradeFlowNullRoundTrip(t *testing.T) {
 	code, body := tradeFlowGet(t, db, time.Unix(1_800_000_060, 0), "")
 	if code != 200 || !strings.Contains(body, `"window":"h1","buys":3,"sells":null,"buyers":null,"sellers":null,"uniqueTraders":null,"volumeUsd":null`) {
 		t.Fatalf("null round trip: %s", body)
+	}
+}
+
+/* a busy-database error shaped like the one modernc sqlite returns (code 5) */
+type fakeBusyError struct{ code int }
+
+func (e fakeBusyError) Error() string { return "database is locked (5) (SQLITE_BUSY)" }
+func (e fakeBusyError) Code() int     { return e.code }
+
+// A busy write is retried and the retry can land: one attempt plus one per
+// delay, no more.
+func TestRetryBusyWriteRetriesBusyThenSucceeds(t *testing.T) {
+	calls := 0
+	stored, err := retryBusyWrite([]time.Duration{time.Millisecond, time.Millisecond}, func() (bool, error) {
+		calls++
+		if calls < 3 {
+			return false, fakeBusyError{5}
+		}
+		return true, nil
+	})
+	if err != nil || !stored || calls != 3 {
+		t.Fatalf("stored %v err %v calls %d, want a third-try success", stored, err, calls)
+	}
+}
+
+// Any failure that is not SQLite being busy is returned at once, untouched.
+func TestRetryBusyWriteDoesNotRetryOtherFailures(t *testing.T) {
+	want := errors.New("no such table: trade_flow")
+	calls := 0
+	stored, err := retryBusyWrite([]time.Duration{time.Millisecond, time.Millisecond}, func() (bool, error) {
+		calls++
+		return false, want
+	})
+	if !errors.Is(err, want) || stored || calls != 1 {
+		t.Fatalf("stored %v err %v calls %d, want the first error at once", stored, err, calls)
+	}
+}
+
+// A lock that never clears is a returned error after the bounded attempts,
+// never a silent drop and never an endless loop.
+func TestRetryBusyWriteGivesUpBounded(t *testing.T) {
+	calls := 0
+	start := time.Now()
+	stored, err := retryBusyWrite([]time.Duration{time.Millisecond, time.Millisecond}, func() (bool, error) {
+		calls++
+		return false, fakeBusyError{6}
+	})
+	if err == nil || stored || calls != 3 {
+		t.Fatalf("stored %v err %v calls %d, want the busy error after 3 attempts", stored, err, calls)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("took %s, want a bounded wait", d)
+	}
+}
+
+// A cold boot has several writers on one SQLite file, and SQLite refuses a
+// write that upgrades a read transaction after another writer committed. The
+// first snapshot must wait that out instead of losing the minute.
+func TestStoreTradeFlowRetryWaitsOutConcurrentWriter(t *testing.T) {
+	old := tradeFlowStoreRetryDelays
+	tradeFlowStoreRetryDelays = []time.Duration{300 * time.Millisecond}
+	t.Cleanup(func() { tradeFlowStoreRetryDelays = old })
+
+	path := filepath.Join(t.TempDir(), "flow.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := ensureTradeFlowSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	other, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { other.Close() })
+	held, err := other.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := held.Exec(`INSERT INTO trade_flow (ts, win, fetched_at) VALUES (1, 'h1', 1)`); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Unix(1_800_000_000, 0)
+	snap := tradeFlowSnapshot{T: now.Unix(), FetchedAt: now.Unix()}
+	for _, name := range tradeFlowWindows {
+		snap.Windows = append(snap.Windows, tradeFlowWindow{Window: name})
+	}
+	/* the setup reproduces the lost write: without the retry the store fails */
+	if _, err := storeTradeFlow(db, snap); err == nil || !isBusyDB(err) {
+		t.Fatalf("store while the file is held: err %v, want a busy error", err)
+	}
+	type result struct {
+		stored bool
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		stored, err := storeTradeFlowRetry(db, snap)
+		done <- result{stored, err}
+	}()
+	/* let the first attempt meet the held file, then let the writer finish */
+	time.Sleep(100 * time.Millisecond)
+	if err := held.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-done:
+		if r.err != nil || !r.stored {
+			t.Fatalf("stored %v err %v, want the snapshot kept after the retry", r.stored, r.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("storeTradeFlowRetry did not finish")
+	}
+	if snaps, rows := countTradeFlow(t, db); snaps != 1 || rows != len(tradeFlowWindows) {
+		t.Fatalf("stored %d snapshots %d rows, want 1 and %d", snaps, rows, len(tradeFlowWindows))
 	}
 }
