@@ -230,9 +230,18 @@ func ep(label, url string, archive bool) rpcEndpoint { return rpcEndpoint{label,
 
 func useRPC(t *testing.T, eps ...rpcEndpoint) {
 	t.Helper()
-	old, oldSel := rpcEndpoints, rpcSel
+	old, oldSel, oldPool := rpcEndpoints, rpcSel, rpcLivePool
 	rpcEndpoints, rpcSel = eps, &rpcSelector{}
-	t.Cleanup(func() { rpcEndpoints, rpcSel = old, oldSel })
+	/* a fresh pool per test, with the refill run inline, so no socket or
+	   goroutine outlives the test that opened it */
+	pool := newRPCPool()
+	pool.bg = func(f func()) { f() }
+	pool.logf = func(string, ...any) {}
+	rpcLivePool = pool
+	t.Cleanup(func() {
+		pool.closeAll()
+		rpcEndpoints, rpcSel, rpcLivePool = old, oldSel, oldPool
+	})
 }
 
 /* ---------- newest quote preference ---------- */
@@ -401,8 +410,19 @@ func TestRateLimitAnd1010CoolDown(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "HTTP 429") || !strings.Contains(err.Error(), "Cloudflare 1010") {
 		t.Fatalf("err = %v", err)
 	}
-	/* inside the cooldown: no connection at all, an immediate fall-through */
-	clk.add(rpcCooldown - time.Second)
+	/* a 429 upgrade with no Retry-After cools down for wsRateLimitCooldown,
+	   the 1010 block for the longer rpcCooldown */
+	sel.mu.Lock()
+	hl, hb := *sel.health[limited.url], *sel.health[blocked.url]
+	sel.mu.Unlock()
+	if !hl.RateLimited || !hl.Down.Equal(clk.now().Add(wsRateLimitCooldown)) {
+		t.Fatalf("429 health = %+v", hl)
+	}
+	if hb.RateLimited || !hb.Down.Equal(clk.now().Add(rpcCooldown)) {
+		t.Fatalf("1010 health = %+v", hb)
+	}
+	/* inside both cooldowns: no connection at all, an immediate fall-through */
+	clk.add(wsRateLimitCooldown - time.Second)
 	if _, err := fetchRPCQuote(context.Background(), sel, eps, clk.now); err == nil || !strings.Contains(err.Error(), "cooldown") {
 		t.Fatalf("err in cooldown = %v", err)
 	}
@@ -413,6 +433,9 @@ func TestRateLimitAnd1010CoolDown(t *testing.T) {
 	_, _ = fetchRPCQuote(context.Background(), sel, eps, clk.now)
 	if n := atomic.LoadInt32(&limited.conns); n != 2 {
 		t.Fatalf("after the cooldown the endpoint must be tried again, conns = %d", n)
+	}
+	if n := atomic.LoadInt32(&blocked.conns); n != 1 {
+		t.Fatalf("the 1010 endpoint must still be cooling down, conns = %d", n)
 	}
 }
 

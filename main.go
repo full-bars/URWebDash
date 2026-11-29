@@ -1142,15 +1142,9 @@ func serveHTTP(port string) {
 	} else {
 		fmt.Printf("[price] startup warm: alpha $%.4f\n", doc.AlphaUSD)
 	}
-	go func() {
-		t := time.NewTicker(10 * time.Minute)
-		defer t.Stop()
-		for range t.C {
-			if _, _, err := cachedPrice(); err != nil {
-				fmt.Printf("[price] refresh failed: %v\n", err)
-			}
-		}
-	}()
+	/* keep live quotes moving on the warm pooled sockets, faster while the
+	   visible Markets page sends heartbeats */
+	go runLivePricePoll()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/update", updates.handle)
@@ -1172,6 +1166,7 @@ func serveHTTP(port string) {
 	alertSampleSource = func() (alertSample, error) { return buildAlertSample(db) }
 	mux.HandleFunc("/api/price", handlePrice)
 	mux.HandleFunc("/api/price-history", handlePriceHistory)
+	mux.HandleFunc("/api/price-live", handlePriceLive)
 	mux.HandleFunc("/api/dash-data", handleDashData(db, token))
 	/* every range is fetched in the background and served from memory, so a page
 	   load never waits on the price API and never shows an empty chart */

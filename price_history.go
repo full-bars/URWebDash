@@ -263,6 +263,10 @@ func fetchGeckoWindow(client *http.Client, w fillWindow, ask func() error, now t
 	if err != nil {
 		return fillResult{}, err
 	}
+	if e := classifySourceBodyRateLimit(sourceGecko, resp.Header, raw, now); e != nil {
+		e.Detail = w.TF + ": " + e.Detail
+		return fillResult{}, e
+	}
 	var out struct {
 		Data struct {
 			Attributes struct {

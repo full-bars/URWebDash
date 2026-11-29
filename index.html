@@ -4047,6 +4047,7 @@ function srcVol(c){ return c&&c.source==='taostats'?null:c.volume; }
    partial interval, or a taostats pool snapshot (one sampled price) */
 function srcState(c){
   if(!c) return '—';
+  if(c.live) return 'live tail point (one quote, not a closed interval)';
   if(c.cache) return 'interval-end price from the cache';
   if(c.partial) return 'partial (interval not final)';
   if(c.carried) return 'carried (no trade, previous price)';
@@ -4265,7 +4266,7 @@ const MK_RANGES={
 const MK_W=1000, MK_H=300, MK_VH=80;
 const MK_FIELDS=['source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','volume_usd','price_source','interval_state','source_choice','also_stored','trades','endpoint','validation_status','sources_agreed'];
 let MK_RANGE='24h';
-let MK={arch:{},hist:{},view:null,idx:-1,gap:-1,seq:0,err:'',loadedAt:0,now:0};
+let MK={arch:{},hist:{},view:null,idx:-1,gap:-1,seq:0,err:'',loadedAt:0,now:0,live:[],liveAt:0,pool:null};
 function mkNow(){ return MK.now||Math.floor(Date.now()/1000); }
 /* a price is known only when it is a positive finite number */
 function mkPx(v){ return typeof v==='number'&&isFinite(v)&&v>0?v:null; }
@@ -4312,15 +4313,28 @@ function mkView(range,nowSec){
     let d=Infinity; for(let i=1;i<rows.length;i++) if(rows[i].t>rows[i-1].t) d=Math.min(d,rows[i].t-rows[i-1].t);
     step=isFinite(d)?d:R.step;
   }
-  const v={range,source,tf:source==='archive'?R.tf:'',step,rows,gaps:[],x0:from,x1:nowSec,carried:source==='archive'?carried:0};
+  /* the live tail: quotes polled after the last stored interval. They are
+     drawn on the line but are never candles, so they carry no open, high,
+     low or volume */
+  const lastT=rows.length?rows[rows.length-1].t:-Infinity;
+  const tail=(MK.live||[]).filter(p=>p&&p.t>lastT&&p.t>=from&&p.t<=nowSec&&mkPx(p.close)!=null)
+    .map(p=>({t:p.t,timeframe:'live',open:null,high:null,low:null,close:p.close,volume:null,source:p.source||'',choice:'',alsoStored:[],trades:null,
+      endpoint:p.endpoint||'',block:p.block||0,pool:p.pool||'',live:true}));
+  if(!rows.length&&tail.length){ source='live'; step=R.step; }
+  rows=rows.concat(tail);
+  const v={range,source,tf:source==='archive'?R.tf:'',step,rows,gaps:[],x0:from,x1:nowSec,carried:source==='archive'?carried:0,live:tail.length};
   if(!rows.length) return v;
-  const first=rows[0].t, end=rows[rows.length-1].t+step;
+  const first=rows[0].t, end=rows[rows.length-1].t+(rows[rows.length-1].live?0:step);
   if(!R.span){ v.x0=first; v.x1=end; }
   if(first-v.x0>step) v.gaps.push([v.x0,first]);
-  for(let i=1;i<rows.length;i++) if(rows[i].t-rows[i-1].t>step) v.gaps.push([rows[i-1].t+step,rows[i].t]);
+  for(let i=1;i<rows.length;i++) if(mkBreak(rows[i-1],rows[i],step)) v.gaps.push([rows[i-1].t+step,rows[i].t]);
   if(v.x1-end>step) v.gaps.push([end,v.x1]);
   return v;
 }
+/* a missing period between two rows. The first live point may follow the
+   last closed interval by up to two intervals, because the current interval
+   is still open */
+function mkBreak(prev,c,step){ return c.t-prev.t>(c.live&&!prev.live?2*step:step); }
 function mkX(v,t){ return v.x1===v.x0?MK_W/2:(t-v.x0)/(v.x1-v.x0)*MK_W; }
 function mkYScale(v){
   const cs=v.rows.map(c=>c.close);
@@ -4333,7 +4347,7 @@ function mkYScale(v){
    is a dot, so nothing is drawn across a missing period */
 function mkRuns(v){
   const runs=[];
-  v.rows.forEach((c,i)=>{ if(i===0||c.t-v.rows[i-1].t>v.step) runs.push([]); runs[runs.length-1].push(c); });
+  v.rows.forEach((c,i)=>{ if(i===0||mkBreak(v.rows[i-1],c,v.step)) runs.push([]); runs[runs.length-1].push(c); });
   return runs;
 }
 function mkPaths(v){
@@ -4363,9 +4377,10 @@ function mkBars(v){
 function mkDetail(v,c){
   return {time:typeof fmtTime==='function'?fmtTime(c.t*1000):mkIso(c.t),utc:mkIso(c.t),
     open:mkExact(c.open),high:mkExact(c.high),low:mkExact(c.low),close:mkExact(c.close),volume:mkVolText(c.volume),
-    candle:v.source==='archive'?tfName(c.timeframe)+' stored interval ('+c.timeframe+')':'interval-end price only, from the price cache',
+    candle:c.live?'live quote, not stored as a candle':v.source==='archive'?tfName(c.timeframe)+' stored interval ('+c.timeframe+')':'interval-end price only, from the price cache',
     src:srcText(c),state:srcState(c),trades:c.trades==null?'—':String(c.trades),
-    endpoint:c.endpoint||'—',check:srcCheck(c),chips:srcChips(c),agree:srcAgree(c)};
+    endpoint:c.endpoint?c.endpoint+(c.block?' at block #'+c.block:'')+(c.pool?' ('+c.pool+')':''):'—',
+    check:srcCheck(c),chips:srcChips(c),agree:srcAgree(c)};
 }
 /* the 24h high and low from the stored hourly candles */
 function mkSession(nowSec){
@@ -4402,13 +4417,23 @@ function mkQuoteSource(p){
     if(p.taoUsdSource) bits.push('TAO/USD from '+p.taoUsdSource);
   }
   if(p.fallback) bits.push('Fallback: '+p.fallback);
+  if(p.poolState) bits.push('RPC pool: '+p.poolState);
   return bits.join(' · ');
 }
 function mkSourceText(v){
+  return mkSourceBase(v)+(v.live?' '+mkLiveText(v.live):'');
+}
+/* the live tail and the pool that served it, named under the chart */
+function mkLiveText(n){
+  const pl=MK.pool, pool=!pl||!pl.active?'no warm RPC endpoint':pl.standby?'RPC active '+pl.active+', warm standby '+pl.standby:'single RPC endpoint '+pl.active+', no warm standby';
+  return 'Live tail: '+n+' quote'+(n===1?'':'s')+' after the last stored interval. They are not stored as candles. Polling every '+(MK.interval||30)+' s. Now: '+pool+'.';
+}
+function mkSourceBase(v){
   const R=MK_RANGES[v.range];
-  if(v.source==='archive') return 'Source: stored '+tfName(v.tf)+' intervals ('+v.tf+') from the price archive of this dashboard: '+srcCounts(v.rows)+
+  if(v.source==='archive') return 'Source: stored '+tfName(v.tf)+' intervals ('+v.tf+') from the price archive of this dashboard: '+srcCounts(v.rows.filter(c=>!c.live))+
     '. Each interval comes from one source, in this order: bittensor.ai, taostats, geckoterminal. A carried interval (no trade) is filled from the next source that traded. Two sources are never mixed into one value. '+
     srcCoverage(MK.arch[v.tf])+(srcValidation(MK.arch[v.tf])?' '+srcValidation(MK.arch[v.tf]):'')+' '+srcStates((MK.arch[v.tf]||{}).sourceStates);
+  if(v.source==='live') return 'Source: live quotes only. The archive and the price cache have no interval for this range yet.';
   if(v.source==='cache') return 'Source: the in-memory price cache, interval-end prices only. The archive has no '+R.tf+' interval for this range yet, so interval start, high, low and volume are not shown.';
   if(MK.err) return MK.err;
   if(MK.arch[R.tf]===undefined) return 'Loading stored intervals…';
@@ -4450,7 +4475,8 @@ function mkRender(){
   const hd=mkSet('mk-range-chg',v.rows.length>1?(pct>=0?'+':'')+pct.toFixed(2)+'% over the range shown':'');
   if(hd) hd.className='mk-hd'+(v.rows.length>1?(pct>=0?' up':' down'):'');
   const g=v.gaps.length;
-  mkSet('mk-info',v.rows.length+(v.source==='archive'?' stored interval':' cached price')+(v.rows.length===1?'':'s')+', '+
+  const nk=v.rows.length-(v.live||0);
+  mkSet('mk-info',(nk?nk+(v.source==='archive'?' stored interval':' cached price')+(nk===1?'':'s'):'')+(v.live?(nk?' and ':'')+v.live+' live quote'+(v.live===1?'':'s'):'')+', '+
     mkIso(first.t)+' to '+mkIso(last.t)+'. '+(g?g+' shaded gap'+(g===1?'':'s')+' with no data.':'No gaps.')+
     (v.carried?' '+v.carried+' carried interval'+(v.carried===1?'':'s')+' (no trade) not drawn.':''));
   mkCursor();
@@ -4497,6 +4523,10 @@ function mkCursor(){
   if(ro) ro.innerHTML=[[MK.idx<0?'Latest interval':'Interval '+(i+1)+' of '+v.rows.length,d.time],['UTC',d.utc],['Interval start',d.open],['High',d.high],
     ['Low',d.low],['Interval end',d.close],['Pool volume, USD (reported, not liquidity)',d.volume],['Trades',d.trades],['Kind',d.candle],['State',d.state],['Source',d.src],['Endpoint',d.endpoint],['Check',d.check],['Sources agreed',d.agree]]
     .map(mkCell).join('');
+  if(c.live){
+    mkTip(x,MK.idx<0?null:'<b>'+esc(d.time)+'</b><span>Live quote '+esc(d.close)+'</span><span>Source: '+esc(c.source||'—')+'</span><span>Endpoint: '+esc(d.endpoint)+'</span><span>'+esc(d.state)+'</span>');
+    return;
+  }
   mkTip(x,MK.idx<0?null:'<b>'+esc(d.time)+'</b><span>Source: '+esc(c.source||'—')+(c.endpoint?' · endpoint '+esc(c.endpoint):'')+'</span><span>'+esc(d.state)+'</span><span>'+(d.chips?d.chips+' ':'')+esc(d.agree)+'</span><span>Open '+esc(d.open)+' · high '+esc(d.high)+' · low '+esc(d.low)+'</span><span>Interval end '+esc(d.close)+'</span><span>Pool volume, USD '+esc(d.volume)+'</span>');
 }
 /* the keyboard and pointer stops: every interval and every period with no data, in time order */
@@ -4545,11 +4575,13 @@ function mkPointer(e){
 function mkCsv(v){
   const src=v&&v.source==='archive'?'price-archive':'price-cache';
   const rows=[MK_FIELDS.join(',')].concat(((v&&v.rows)||[]).map(c=>
-    [src,c.timeframe,mkIso(c.t),c.open,c.high,c.low,c.close,c.volume,c.source||'',srcState(c),c.choice||'',(c.alsoStored||[]).join(' '),c.trades==null?'':c.trades,c.endpoint||'',srcStatus(c).join(' '),srcAgreeCsv(c)].map(prCsvField).join(',')
+    [c.live?'live-tail':src,c.timeframe,mkIso(c.t),c.open,c.high,c.low,c.close,c.volume,c.source||'',
+      c.live?srcState(c)+(c.block?' at block #'+c.block:''):srcState(c),c.choice||'',(c.alsoStored||[]).join(' '),c.trades==null?'':c.trades,c.endpoint||'',srcStatus(c).join(' '),srcAgreeCsv(c)].map(prCsvField).join(',')
   ));
-  /* the live quote as its own last row, so the file names the endpoint that served it */
+  /* the live quote as its own last row, so the file names the endpoint that
+     served it. A live tail already ends with it. */
   const p=(typeof D!=='undefined'&&D&&D.price)||{}, at=Date.parse(p.fetchedAt);
-  if(rows.length>1&&p.fetchedAt&&!isNaN(at)&&p.alphaUsd>0)
+  if(rows.length>1&&!(v&&v.live)&&p.fetchedAt&&!isNaN(at)&&p.alphaUsd>0)
     rows.push(['live-quote','',mkIso(Math.floor(at/1000)),'','','',p.alphaUsd,'',p.source||'',
       p.block?'live quote at block #'+p.block:'live quote','','','',p.sourceEndpoint||'','',''].map(prCsvField).join(','));
   return rows.join('\r\n')+'\r\n';
@@ -4578,13 +4610,26 @@ function mkLoad(){
     }, ()=>{ MK.err='Could not load the price archive.'; })
     .then(()=>{ MK.loadedAt=Date.now(); if(seq===MK.seq) mkRender(); });
 }
+/* the live tail and the pool state. It never starts a price fetch: the
+   server polls on its own and this reads what it stored */
+function mkLoadLive(){
+  if(document.hidden) return Promise.resolve();
+  MK.liveAt=Date.now();
+  return fetch('/api/price-live?watch=1',{cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
+    .then(d=>{ if(d&&Array.isArray(d.points)){ MK.live=d.points; MK.pool=d.pool||null; MK.interval=d.intervalSeconds; mkRender(); } })
+    .catch(()=>{});
+}
+function mkLiveTick(){
+  const el=document.getElementById('section-markets');
+  if(!document.hidden&&el&&el.classList&&el.classList.contains('active')) mkLoadLive();
+}
 function mkSelect(range){
   if(!MK_RANGES[range]) return;
   MK_RANGE=range; MK.idx=-1; MK.gap=-1;
   mkRender();
   return mkLoad();
 }
-function mkOpen(){ if(typeof tfOpen==='function') tfOpen(); mkRender(); return mkLoad(); }
+function mkOpen(){ if(typeof tfOpen==='function') tfOpen(); mkRender(); mkLoadLive(); return mkLoad(); }
 /* every dashboard refresh redraws the quote strip; the stored candles are
    asked again at most every five minutes while the page is open */
 function renderMarkets(){
@@ -4594,6 +4639,8 @@ function renderMarkets(){
   if(el&&el.classList&&el.classList.contains('active')&&Date.now()-MK.loadedAt>300000) mkLoad();
 }
 /* ---- end markets ---- */
+setInterval(mkLiveTick, 5000);
+document.addEventListener('visibilitychange', mkLiveTick);
 
 /* ---- trade mix ---- */
 /* Buys and sells per rolling window from /api/trade-flow. The rows show the

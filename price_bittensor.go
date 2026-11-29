@@ -162,6 +162,10 @@ func fetchBittensorAIWindow(client *http.Client, key string, w fillWindow, ask f
 	if err != nil {
 		return fillResult{}, err
 	}
+	if e := classifySourceBodyRateLimit(sourceBittensorAI, resp.Header, raw, now); e != nil {
+		e.Detail = w.TF + ": " + e.Detail
+		return fillResult{}, e
+	}
 	p, err := parseBittensorAICandles(raw, w.Step, now)
 	if err != nil {
 		return fillResult{}, err

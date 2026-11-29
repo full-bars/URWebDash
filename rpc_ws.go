@@ -5,8 +5,8 @@ package main
 // Only what one short-lived request needs is here: the RFC 6455 upgrade, masked
 // client text frames, server text frames (with continuation), ping/pong, a size
 // cap and a clean close. It uses the standard library alone, so no WebSocket
-// module enters go.mod. A connection lives for one explicit refresh and is
-// closed when that refresh ends. Nothing keeps a socket open between refreshes.
+// module enters go.mod. The warm pool (rpc_pool.go) keeps up to two of these
+// connections open between lookups and closes one as soon as it fails.
 
 import (
 	"bufio"
@@ -48,22 +48,38 @@ const (
 type rpcHandshakeError struct {
 	Status int
 	Head   string
+	/* the raw Retry-After header of a refused upgrade, if any */
+	RetryAfter string
 }
 
 func (e *rpcHandshakeError) Error() string {
 	if e.Status == http.StatusForbidden && strings.Contains(e.Head, "1010") {
 		return "HTTP 403, Cloudflare 1010"
 	}
+	if e.Status == http.StatusTooManyRequests {
+		return "websocket upgrade refused: HTTP 429, rate limited"
+	}
 	return fmt.Sprintf("websocket upgrade refused: HTTP %d", e.Status)
 }
 
 /* rpcError is a JSON-RPC error object */
 type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
 }
 
-func (e *rpcError) Error() string { return fmt.Sprintf("rpc error %d: %s", e.Code, e.Message) }
+/* Never surface provider-supplied error text: it can contain secrets or data. */
+func (e *rpcError) Error() string {
+	if ok, _ := rpcErrorRateLimit(e); ok {
+		return fmt.Sprintf("rpc error %d: rate limited", e.Code)
+	}
+	msg := strings.ToLower(e.Message)
+	if e.Code == -32601 || (strings.Contains(msg, "method") && strings.Contains(msg, "is not found")) {
+		return fmt.Sprintf("rpc error %d: method not found", e.Code)
+	}
+	return fmt.Sprintf("rpc error %d", e.Code)
+}
 
 type wsConn struct {
 	conn    net.Conn
@@ -150,7 +166,7 @@ func (c *wsConn) upgrade(u *url.URL) error {
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		head, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		resp.Body.Close()
-		return &rpcHandshakeError{Status: resp.StatusCode, Head: string(head)}
+		return &rpcHandshakeError{Status: resp.StatusCode, Head: string(head), RetryAfter: resp.Header.Get("Retry-After")}
 	}
 	sum := sha1.Sum([]byte(key + wsGUID))
 	if resp.Header.Get("Sec-WebSocket-Accept") != base64.StdEncoding.EncodeToString(sum[:]) {
@@ -299,6 +315,16 @@ func (c *wsConn) call(method string, params []any, out any) error {
 		return json.Unmarshal(env.Result, out)
 	}
 	return fmt.Errorf("%s: no reply among %d messages", method, wsMaxSkipped)
+}
+
+/*
+ping sends a WebSocket ping with a short deadline. The pong is skipped by
+
+	the next read, so it needs no reader of its own.
+*/
+func (c *wsConn) ping() error {
+	_ = c.conn.SetWriteDeadline(time.Now().Add(c.timeout))
+	return c.writeFrame(wsOpPing, nil)
 }
 
 /* close sends a normal close frame with a short deadline and drops the socket */

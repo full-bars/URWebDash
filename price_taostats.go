@@ -166,7 +166,15 @@ func taostatsGet(client *http.Client, key, base string, q url.Values, what strin
 		e.Detail = what + ": " + e.Detail
 		return nil, e
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	if e := classifySourceBodyRateLimit(sourceTaostats, resp.Header, raw, now); e != nil {
+		e.Detail = what + ": " + e.Detail
+		return nil, e
+	}
+	return raw, nil
 }
 
 /*

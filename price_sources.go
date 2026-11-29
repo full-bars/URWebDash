@@ -12,7 +12,7 @@ package main
 // protect the provider's free tier and other users behind the same
 // IP: a daily request budget per source that holds across restarts, a rolling
 // one-minute budget at the provider's published rate (Taostats 5, bittensor.ai
-// 10), the Retry-After of a 429, and a stored "unavailable" state after 401,
+// 10), the Retry-After of a 429 (five minutes when it has none), and a stored "unavailable" state after 401,
 // 403 or a Cloudflare 1010 block, which only an explicit refresh clears.
 
 import (
@@ -22,7 +22,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -39,7 +38,7 @@ sourceMinuteBudget is the most requests one source may get from this install
 var sourceMinuteBudget = map[string]int{sourceTaostats: 5, sourceBittensorAI: 10}
 
 /* used when a 429 has no usable Retry-After */
-const defaultRetryAfter = time.Hour
+const defaultRetryAfter = restRateLimitCooldown
 
 /* the states a keyed source can be in, as served to the page */
 const (
@@ -70,10 +69,15 @@ classifySourceResponse turns a non-200 response into a sourceFetchError. Only
 func classifySourceResponse(source string, resp *http.Response, now time.Time) *sourceFetchError {
 	head, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 	e := &sourceFetchError{Source: source, Status: resp.StatusCode}
+	limited, cool := restRateLimit(resp.StatusCode, resp.Header, head, now)
 	switch {
-	case resp.StatusCode == http.StatusTooManyRequests:
-		e.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), now)
-		e.Detail = fmt.Sprintf("HTTP 429, retry after %s", e.RetryAfter)
+	case limited:
+		/* a 429, or a rate-limit code in the error body of another status */
+		e.RetryAfter = cool
+		if e.RetryAfter <= 0 {
+			e.RetryAfter = time.Second
+		}
+		e.Detail = fmt.Sprintf("HTTP %d, rate limited, retry after %s", resp.StatusCode, e.RetryAfter)
 	case resp.StatusCode == http.StatusForbidden && strings.Contains(string(head), "1010"):
 		e.Blocked = true
 		e.Detail = fmt.Sprintf("HTTP %d, Cloudflare 1010 (this install is blocked)", resp.StatusCode)
@@ -86,14 +90,26 @@ func classifySourceResponse(source string, resp *http.Response, now time.Time) *
 	return e
 }
 
-/* parseRetryAfter reads seconds or an HTTP date, and falls back to one hour */
-func parseRetryAfter(v string, now time.Time) time.Duration {
-	v = strings.TrimSpace(v)
-	if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-		return time.Duration(n) * time.Second
+/* Some sources return a rate-limit error object with HTTP 200. */
+func classifySourceBodyRateLimit(source string, header http.Header, body []byte, now time.Time) *sourceFetchError {
+	if !bodyHasErrorKey(body) {
+		return nil
 	}
-	if t, err := http.ParseTime(v); err == nil && t.After(now) {
-		return t.Sub(now)
+	limited, cool := restRateLimit(http.StatusOK, header, body, now)
+	if !limited {
+		return nil
+	}
+	if cool <= 0 {
+		cool = time.Second
+	}
+	return &sourceFetchError{Source: source, Status: http.StatusOK, RetryAfter: cool,
+		Detail: fmt.Sprintf("HTTP 200, rate limited, retry after %s", cool)}
+}
+
+/* parseRetryAfter reads seconds or an HTTP date, and falls back to restRateLimitCooldown */
+func parseRetryAfter(v string, now time.Time) time.Duration {
+	if d, ok := retryAfterValue(v, now); ok && d > 0 {
+		return d
 	}
 	return defaultRetryAfter
 }

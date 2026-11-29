@@ -127,6 +127,8 @@ type dashPrice struct {
 	AlphaTAO       float64 `json:"alphaTao,omitempty"`
 	TaoUSDSource   string  `json:"taoUsdSource,omitempty"`
 	Fallback       string  `json:"fallback,omitempty"`
+	/* the warm RPC pool: active and standby endpoints, or the single one */
+	PoolState string `json:"poolState,omitempty"`
 }
 
 type dashData struct {
@@ -370,6 +372,7 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 			Source: doc.Source, FetchedAt: doc.FetchedAt,
 			SourceFamily: doc.SourceFamily, SourceEndpoint: doc.SourceEndpoint, Block: doc.Block,
 			AlphaTAO: doc.AlphaTAO, TaoUSDSource: doc.TAOUSDSource, Fallback: doc.Fallback,
+			PoolState: doc.PoolState,
 		}
 		for cur, rate := range doc.FX {
 			d.FX[cur] = rate

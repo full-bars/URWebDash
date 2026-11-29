@@ -45,7 +45,7 @@ func TestIndexHTML_TradeMixWiring(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"function mkOpen(){ if(typeof tfOpen==='function') tfOpen(); mkRender(); return mkLoad(); }",
+		"function mkOpen(){ if(typeof tfOpen==='function') tfOpen(); mkRender(); mkLoadLive(); return mkLoad(); }",
 		"  mkRender();\n  if(typeof renderTradeFlow==='function') renderTradeFlow();\n",
 		".tf-sw-buy{background:#4ade80}.tf-sw-sell{background:#ED8FFF}",
 		"@media (max-width:600px){.tf-row{grid-template-columns:1fr auto}",

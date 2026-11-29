@@ -101,6 +101,8 @@ type rpcHealth struct {
 	ProbedAt time.Time
 	Down     time.Time /* skipped until this time */
 	LastErr  string
+	/* the last failure was a rate limit, and Down is its cooldown */
+	RateLimited bool
 }
 
 /*
@@ -244,20 +246,50 @@ func (s *rpcSelector) noteSuccess(ep rpcEndpoint, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h := s.get(ep.URL)
-	h.LastErr = ""
+	h.LastErr, h.RateLimited = "", false
 	s.sticky, s.lastUsed, s.lastErr = ep.URL, ep.Label, ""
 }
 
-/* noteFailure puts the endpoint in cooldown and drops it as the sticky choice */
-func (s *rpcSelector) noteFailure(ep rpcEndpoint, err error, now time.Time) {
+/*
+noteFailure puts the endpoint in cooldown and drops it as the sticky choice.
+
+	A rate limit cools down for its Retry-After, else wsRateLimitCooldown. Any
+	other failure cools down for rpcCooldown. It returns the cooldown end and
+	whether the failure was a rate limit.
+*/
+func (s *rpcSelector) noteFailure(ep rpcEndpoint, err error, now time.Time) (time.Time, bool) {
+	limited, cool := rpcFailureCooldown(err, now)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h := s.get(ep.URL)
-	h.Down, h.LastErr = now.Add(rpcCooldown), err.Error()
+	h.Down, h.LastErr, h.RateLimited = now.Add(cool), err.Error(), limited
 	if s.sticky == ep.URL {
 		s.sticky = ""
 	}
 	s.lastUsed, s.lastErr = ep.Label, err.Error()
+	return h.Down, limited
+}
+
+/*
+rpcFailureCooldown sorts one failure: a JSON-RPC rate-limit error or a refused
+
+	upgrade with HTTP 429 is a rate limit, and anything else is a plain failure.
+*/
+func rpcFailureCooldown(err error, now time.Time) (bool, time.Duration) {
+	var re *rpcError
+	if errors.As(err, &re) {
+		if ok, d := rpcErrorRateLimit(re); ok {
+			return true, d
+		}
+	}
+	var he *rpcHandshakeError
+	if errors.As(err, &he) && he.Status == 429 {
+		if d, ok := retryAfterValue(he.RetryAfter, now); ok {
+			return true, d
+		}
+		return true, wsRateLimitCooldown
+	}
+	return false, rpcCooldown
 }
 
 /* rpcSourceLabel is the name hover, focus and CSV show for one endpoint */
@@ -317,26 +349,43 @@ type rpcSystemHealth struct {
 	ShouldHavePeers bool `json:"shouldHavePeers"`
 }
 
+/* rpcConn is one open JSON-RPC connection. wsConn is the real one, tests use fakes */
+type rpcConn interface {
+	call(method string, params []any, out any) error
+	ping() error
+	close()
+}
+
+/* checkHealth makes the system_health call and returns its round trip */
+func checkHealth(c rpcConn) (time.Duration, error) {
+	start := time.Now()
+	var h rpcSystemHealth
+	if err := c.call("system_health", nil, &h); err != nil {
+		return 0, fmt.Errorf("system_health: %w", err)
+	}
+	rtt := time.Since(start)
+	if rtt <= 0 {
+		rtt = time.Nanosecond
+	}
+	if h.IsSyncing || (h.ShouldHavePeers && h.Peers == 0) {
+		return rtt, fmt.Errorf("node not healthy (syncing %v, peers %d)", h.IsSyncing, h.Peers)
+	}
+	return rtt, nil
+}
+
 /*
 quoteFromConn reads the price on one open connection: a health check when the
 
 	measurement is due, then the best block hash, its header, and the runtime
 	price at that same hash, so the price and the block number match.
 */
-func quoteFromConn(c *wsConn, probe bool) (rpcQuote, error) {
+func quoteFromConn(c rpcConn, probe bool) (rpcQuote, error) {
 	var q rpcQuote
 	if probe {
-		start := time.Now()
-		var h rpcSystemHealth
-		if err := c.call("system_health", nil, &h); err != nil {
-			return q, fmt.Errorf("system_health: %w", err)
-		}
-		q.RTT = time.Since(start)
-		if q.RTT <= 0 {
-			q.RTT = time.Nanosecond
-		}
-		if h.IsSyncing || (h.ShouldHavePeers && h.Peers == 0) {
-			return q, fmt.Errorf("node not healthy (syncing %v, peers %d)", h.IsSyncing, h.Peers)
+		rtt, err := checkHealth(c)
+		q.RTT = rtt
+		if err != nil {
+			return q, err
 		}
 	}
 	var hash string
@@ -354,7 +403,7 @@ func quoteFromConn(c *wsConn, probe bool) (rpcQuote, error) {
 	}
 	var n int64
 	if _, err := fmt.Sscanf(hdr.Number, "0x%x", &n); err != nil || n <= 0 {
-		return q, fmt.Errorf("chain_getHeader: bad block number %q", hdr.Number)
+		return q, fmt.Errorf("chain_getHeader: bad block number")
 	}
 	var res string
 	if err := c.call("state_call", []any{"SwapRuntimeApi_current_alpha_price", scaleU16(snNetuid), hash}, &res); err != nil {
@@ -369,7 +418,8 @@ func quoteFromConn(c *wsConn, probe bool) (rpcQuote, error) {
 }
 
 /*
-fetchRPCQuote opens one connection per attempt, at most rpcMaxAttempts
+fetchRPCQuote is the one-shot path with no pool. The live quote uses the warm
+pool (rpc_pool.go) instead. fetchRPCQuote opens one connection per attempt, at most rpcMaxAttempts
 
 	attempts, and closes each one before it returns. A failed endpoint goes
 	into cooldown and the next candidate is tried. When every attempt fails,
@@ -427,12 +477,17 @@ func rpcSourceState(now time.Time) sourceState {
 		st.State, st.Detail = stateUnavailable, "off (PRICE_RPC=off)"
 		return st
 	}
+	/* read before rpcSel.mu: the pool takes its own lock first, then the selector's */
+	pool := rpcLivePool.status()
 	rpcSel.mu.Lock()
 	defer rpcSel.mu.Unlock()
 	if rpcSel.lastErr != "" {
 		st.State, st.Detail = stateError, "last try "+rpcSel.lastUsed+": "+rpcSel.lastErr
 	} else if rpcSel.lastUsed != "" {
 		st.Detail = "live quote via " + rpcSourceLabel(rpcSel.lastUsed) + ", not used for history"
+	}
+	if pool.Active != "" {
+		st.Detail += ", " + pool.text()
 	}
 	st.UpdatedAt = now.Unix()
 	return st
