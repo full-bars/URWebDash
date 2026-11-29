@@ -1149,9 +1149,9 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <div class="sub mk-info" id="tao-info">&mdash;</div>
       <div class="sub mk-info" id="tao-status">&mdash;</div>
       <ul class="mk-notes">
-        <li>TAO/USD history uses verified TAO/USD sources ranked by coverage and fidelity (CoinGecko TAO/USD OHLC candles and market chart, plus Taostats TAO price history when configured). TAO intervals are never derived from SN25 alpha data or metadata endpoints.</li>
+        <li>TAO/USD history uses verified TAO/USD sources ranked equally by coverage, fidelity, finality, alignment, freshness, measured latency and remaining budget headroom (Coinbase and Kraken OHLC candles, CoinGecko TAO/USD OHLC candles and market chart, plus Taostats TAO price history when configured). Near-equal sources take turns, and TAO intervals are never derived from SN25 alpha data or metadata endpoints.</li>
         <li>Live Quotes and the dashed held-current-quote overlay apply only to the short 1H observation window. Wider ranges (24H, 7D, 30D, ALL) show stored archive history or an explicit empty state.</li>
-        <li>CSV exports raw TAO/USD records for the selected range with each row's source, endpoint and kind (never the visual-only held quote overlay).</li>
+        <li>CSV exports raw TAO/USD records for the selected range with each row's source, endpoint, kind and the source candle width in seconds (never the visual-only held quote overlay).</li>
       </ul>
     </div>
     <div class="chart-container mk-card tf-card" id="tf-card">
@@ -5349,6 +5349,14 @@ function mkLegend(v){
   if(v.mode==='tape'&&v.maxVol!=null) parts.push(['━','volume',v.maxVol?'Volume bar relative to largest in range':'All reported volumes are zero']);
   if(v.mode!=='tape'&&v.mode!=='live'&&v.maxVol!=null) parts.push(['▮','volume','Volume bars, USD · tick: zero']);
   if(v.gaps.length&&v.mode!=='live') parts.push(['···','gap','No stored interval']);
+  /* TAO passes one entry per source so the legend names the datum's source,
+     endpoint, kind and the candle width that source actually served */
+  if(v.legendSources&&v.legendSources.length){
+    for(const s of v.legendSources){
+      const width=s.granularity&&typeof taoGranLabel==='function'?' · '+taoGranLabel(s.granularity)+' candles':'';
+      parts.push(['◆','source',s.source+(s.endpoint?' · '+s.endpoint:'')+' · '+s.kind+width]);
+    }
+  }
   return parts.map(([glyph,cls,label])=>'<span><b class="mk-legend-glyph '+cls+'" aria-hidden="true">'+esc(glyph)+'</b>'+esc(label)+'</span>').join('');
 }
 function mkChartKey(v){
@@ -6509,11 +6517,11 @@ const TAO_RANGES={
 };
 const TAO_MODE_KEY='urwebdash.markets.tao.view';
 const TAO_NO_HISTORY='no source returned TAO history for this range';
-const TAO_FIELDS=['asset','source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','price_source','interval_state','endpoint','kind'];
+const TAO_FIELDS=['asset','source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','price_source','interval_state','endpoint','kind','granularity_seconds'];
 let TAO_RANGE='24h', TAO_MODE='close';
 try{ const saved=localStorage.getItem(TAO_MODE_KEY); if(Object.hasOwn(MK_MODES,saved)) TAO_MODE=saved; }catch(_){}
 if(TAO_MODE==='live') TAO_RANGE='1h';
-let TAO={arch:{},archAt:{},raw:null,view:null,scale:null,idx:-1,gap:-1,hover:false,heldHover:false,seq:0,liveSeq:0,err:'',loadedAt:0,now:0,live:[],current:null,liveLoaded:false,liveLoading:false,liveErr:false,interval:30,cgLatency:null,cgChecked:0,lastLiveTs:0,lastCheckedTs:0,lastChangedTs:0,liveNew:null,tapeView:null,tapePage:0,chartKey:''};
+let TAO={arch:{},archAt:{},raw:null,view:null,scale:null,idx:-1,gap:-1,hover:false,heldHover:false,seq:0,liveSeq:0,err:'',loadedAt:0,now:0,live:[],current:null,liveLoaded:false,liveLoading:false,liveErr:false,interval:30,cgLatency:null,cgChecked:0,quoteSource:'',lastLiveTs:0,lastCheckedTs:0,lastChangedTs:0,liveNew:null,tapeView:null,tapePage:0,chartKey:''};
 function taoNow(){ return TAO.now||Math.floor(Date.now()/1000); }
 function taoTfName(tf){ return tf==='30m'?'30-minute':tf==='4d'?'4-day':tfName(tf); }
 function taoRowMeta(c){
@@ -6523,9 +6531,34 @@ function taoRowMeta(c){
   if(!endpoint){
     if(c&&c.live) endpoint=source.includes('geckoterminal')?'/api/v2/networks/bittensor/pools/0-25':'/api/v3/simple/price';
     else if(source==='taostats') endpoint='/v1/price/history';
+    else if(source==='coinbase') endpoint='/products/TAO-USD/candles';
+    else if(source==='kraken') endpoint='/0/public/OHLC';
     else if(source==='coingecko') endpoint=kind==='price sample'?'/api/v3/coins/bittensor/market_chart':'/api/v3/coins/bittensor/ohlc';
   }
-  return {source,endpoint,kind};
+  const granularity=Number(c&&c.granularity)||0;
+  return {source,endpoint,kind,granularity};
+}
+function taoGranLabel(sec){
+  const s=Number(sec)||0;
+  if(!s) return '';
+  if(s%86400===0) return (s/86400)+'d';
+  if(s%3600===0) return (s/3600)+'h';
+  return (s/60)+'m';
+}
+function taoWidthText(c,step){
+  const m=taoRowMeta(c), tf=(c&&c.timeframe)||'';
+  if(!m.granularity) return '';
+  if(!step||m.granularity===step) return taoTfName(tf)+' ('+tf+')';
+  return taoGranLabel(m.granularity)+' source candles aggregated to '+taoTfName(tf)+' ('+tf+')';
+}
+function taoSourcesMeta(rows){
+  const seen=new Map();
+  for(const c of (rows||[])){
+    const m=taoRowMeta(c);
+    const key=m.source+'|'+m.endpoint+'|'+m.kind+'|'+m.granularity;
+    if(!seen.has(key)) seen.set(key,{source:m.source,endpoint:m.endpoint,kind:m.kind,granularity:m.granularity});
+  }
+  return Array.from(seen.values());
 }
 function taoSourceSummary(rows){
   const counts=new Map();
@@ -6807,6 +6840,7 @@ function taoReadFields(v,c,row,isHeld){
       fields.push(['Sampled price (USD)',mkExact(c.close)]);
     }
     fields.push(['Kind',m.kind+' ('+taoTfName(c.timeframe)+', '+c.timeframe+')']);
+    if(m.kind==='OHLC candle'&&m.granularity) fields.push(['Interval width',taoWidthText(c,v.step)]);
   }
   fields.push(['Source',m.source]);
   if(m.endpoint) fields.push(['Endpoint',m.endpoint]);
@@ -6832,6 +6866,7 @@ function taoTipContent(v,c,isHeld){
   const meta=['Asset: TAO/USD','Source: '+m.source];
   if(m.endpoint) meta.push('Endpoint: '+m.endpoint);
   meta.push('Kind: '+m.kind);
+  if(m.kind==='OHLC candle'&&m.granularity) meta.push('Interval width: '+taoWidthText(c,v.step));
   if(c.disputed) meta.push('Validation: disputed (>10% spread across cached sources)');
   else if(c.compared>1) meta.push('Validation: '+c.agreed+' of '+c.compared+' cached sources agree');
   if(c.live&&v&&v.held&&v.rows[v.rows.length-1]===c) meta.push('Held through '+mkIso(v.held.to)+' (current quote held; not a new quote)');
@@ -6928,7 +6963,7 @@ function taoRender(){
   mkSet('tao-source',v.effectiveLive?'Source: /api/tao-live'+(v.rows.length?' · '+taoSourceSummary(v.rows):''):
     emptyArchive?'Source: /api/tao-archive?timeframe='+v.tf+' ('+TAO_NO_HISTORY+')':
     'Source: stored '+taoTfName(v.tf)+' TAO intervals ('+v.tf+') from /api/tao-archive · '+taoSourceSummary(v.rows)+'.');
-  mkHTML('tao-legend',mkLegend({...v,mode:v.effectiveLive?'live':v.mode}));
+  mkHTML('tao-legend',mkLegend({...v,mode:v.effectiveLive?'live':v.mode,legendSources:taoSourcesMeta(v.rows)}));
   let note='';
   if(emptyArchive) note=TAO_NO_HISTORY+' — '+taoAttemptSummary(v);
   else if(v.stale&&v.staleEnd) note='Stale TAO data: latest '+(v.effectiveLive?'live quote':'stored interval')+' ended '+mkIso(v.staleEnd)+' ('+mkAge(v.staleAge)+' ago).';
@@ -6956,7 +6991,7 @@ function taoRender(){
   mkSet('tao-info',info);
   const latTxt=TAO.cgLatency!=null?TAO.cgLatency+' ms':'never measured';
   const chkTxt=TAO.cgChecked?tfWhen(TAO.cgChecked)+' ('+mkIso(TAO.cgChecked)+')':'never checked';
-  mkSet('tao-status','CoinGecko TAO/USD latency: '+latTxt+' · Last checked: '+chkTxt+' · Poll interval: '+(TAO.interval||30)+' s.');
+  mkSet('tao-status',(TAO.quoteSource?TAO.quoteSource+' TAO/USD quote latency':'TAO/USD quote latency')+': '+latTxt+' · Last checked: '+chkTxt+' · Poll interval: '+(TAO.interval||30)+' s.');
   taoCursor();
   if(typeof msRender==='function'&&MS_STYLE==='compare') msRender();
 }
@@ -7014,7 +7049,7 @@ function taoCsv(v){
   const rows=[TAO_FIELDS.join(',')].concat(((v&&v.rows)||[]).map(c=>{
     const m=taoRowMeta(c);
     return ['TAO/USD',c.live?'tao-live-tail':'tao-archive',c.timeframe||'',mkIso(c.t),c.open,c.high,c.low,c.close,m.source,
-      c.live?'live quote (not a closed interval)':'closed TAO interval',m.endpoint,m.kind].map(prCsvField).join(',');
+      c.live?'live quote (not a closed interval)':'closed TAO interval',m.endpoint,m.kind,m.granularity||''].map(prCsvField).join(',');
   }));
   return rows.join('\r\n')+'\r\n';
 }
@@ -7061,7 +7096,7 @@ function taoLoadLive(){
       const prevSig=mkLiveDataSig(prevPts), prevChecked=TAO.lastCheckedTs||0;
       const prevCurClose=TAO.current?TAO.current.close:null;
       const prevCur=TAO.current?TAO.current.t+':'+TAO.current.close:'';
-      const prevMeta=(TAO.interval||30)+'|'+(TAO.cgLatency??'')+'|'+(TAO.cgChecked||0);
+      const prevMeta=(TAO.interval||30)+'|'+(TAO.cgLatency??'')+'|'+(TAO.cgChecked||0)+'|'+(TAO.quoteSource||'');
       const wasLoaded=!!TAO.liveLoaded, hadErr=!!TAO.liveErr;
       const rawNext=mkValidLive(d.points);
       const rawMaxT=rawNext.reduce((m,p)=>p.t>m?p.t:m,0);
@@ -7070,12 +7105,13 @@ function taoLoadLive(){
       const nextSig=mkLiveDataSig(merged);
       const nextCurClose=d.current?d.current.close:null;
       const nextCur=d.current?d.current.t+':'+d.current.close:'';
-      const nextInterval=d.intervalSeconds||30, nextLat=d.coingeckoLatency??null, nextChk=d.coingeckoChecked||0;
+      const nextInterval=d.intervalSeconds||30, nextLat=d.quoteLatency??d.coingeckoLatency??null, nextChk=d.quoteChecked||d.coingeckoChecked||0;
+      const nextQuoteSrc=d.quoteSource||(d.current&&d.current.source)||'';
       const srvChecked=Number.isSafeInteger(d.lastCheckedAt)&&d.lastCheckedAt>0?d.lastCheckedAt:0;
       const nextChanged=nextLast?nextLast.t:(d.current&&d.current.t?d.current.t:0);
       const nextChecked=srvChecked?Math.max(srvChecked,nextChanged):
         (d.lastCheckedAt===0&&!merged.length&&!d.current?0:Math.max(taoNow(),rawMaxT,nextChanged));
-      const nextMeta=nextInterval+'|'+(nextLat??'')+'|'+nextChk;
+      const nextMeta=nextInterval+'|'+(nextLat??'')+'|'+nextChk+'|'+nextQuoteSrc;
       const prevTs=Math.max(TAO.lastLiveTs||0,prevLast?prevLast.t:0);
       const isNew=!!(nextLast&&wasLoaded&&nextLast.t>prevTs);
       if(nextLast){
@@ -7098,7 +7134,7 @@ function taoLoadLive(){
       const heldChanged=!!(isLiveActive&&(merged.length||d.current)&&nextChecked!==prevChecked);
       TAO.live=merged; TAO.current=d.current||null; TAO.interval=nextInterval;
       TAO.lastCheckedTs=nextChecked; TAO.lastChangedTs=nextChanged;
-      TAO.cgLatency=nextLat; TAO.cgChecked=nextChk;
+      TAO.cgLatency=nextLat; TAO.cgChecked=nextChk; TAO.quoteSource=nextQuoteSrc;
       TAO.liveLoaded=true; TAO.liveLoading=false; TAO.liveErr=false;
       if(isLiveActive&&(dataChanged||!wasLoaded||hadErr||heldChanged)){
         taoRender();
@@ -7108,7 +7144,7 @@ function taoLoadLive(){
       }else if(metaChanged){
         const latTxt=TAO.cgLatency!=null?TAO.cgLatency+' ms':'never measured';
         const chkTxt=TAO.cgChecked?tfWhen(TAO.cgChecked)+' ('+mkIso(TAO.cgChecked)+')':'never checked';
-        mkSet('tao-status','CoinGecko TAO/USD latency: '+latTxt+' · Last checked: '+chkTxt+' · Poll interval: '+(TAO.interval||30)+' s.');
+        mkSet('tao-status',(TAO.quoteSource?TAO.quoteSource+' TAO/USD quote latency':'TAO/USD quote latency')+': '+latTxt+' · Last checked: '+chkTxt+' · Poll interval: '+(TAO.interval||30)+' s.');
         if(isLiveActive) taoUpdateLiveBar(TAO.view);
       }else if(isLiveActive){
         taoUpdateLiveBar(TAO.view);

@@ -10,6 +10,8 @@ package main
 //   - Verified TAO/USD historical sources stored in tao_price_candles:
 //       * CoinGecko /api/v3/coins/bittensor/ohlc (OHLC candle: 30m, 4h, 4d)
 //       * CoinGecko /api/v3/coins/bittensor/market_chart (price sample)
+//       * Coinbase Exchange /products/TAO-USD/candles (OHLC candle, keyless)
+//       * Kraken /0/public/OHLC (OHLC candle, keyless)
 //       * Taostats /v1/price/history?asset=TAO (price sample, when TAOSTATS_API_KEY is set)
 //   - Metadata-only endpoints (Taostats /v1/coingecko/asset and /v1/coingecko/pair),
 //     SN25 alpha endpoints (bittensor.ai, GeckoTerminal pool OHLCV), and chain-only
@@ -21,6 +23,9 @@ package main
 // (OHLC candle over price sample), finality, timestamp alignment, freshness,
 // measured latency from real calls, and remaining published rate-limit headroom,
 // with immediate zero-sleep failover on error, 429/403/Cloudflare 1010 or cooldown.
+// Near-equal candidates rotate by persisted least-recently-used state, so one
+// provider cannot be picked run after run. Failures feed the shared REST
+// cooldown registry as well as the per-source state.
 // Overlap validation runs strictly on cached rows (2 sources: 10% direct dispute
 // threshold; 3+ sources: median outlier), and never averages or blends rows.
 
@@ -48,6 +53,10 @@ import (
 var (
 	taoOHLCBaseURL        = "https://api.coingecko.com/api/v3/coins/bittensor/ohlc"
 	taoMarketChartBaseURL = "https://api.coingecko.com/api/v3/coins/bittensor/market_chart"
+	taoCoinbaseBaseURL    = "https://api.exchange.coinbase.com/products/TAO-USD/candles"
+	taoKrakenBaseURL      = "https://api.kraken.com/0/public/OHLC"
+	/* Kraken's published row cap per answer, plus the still-open row */
+	taoKrakenMaxRows = 720
 )
 
 const (
@@ -60,11 +69,18 @@ const (
 	taoEndpointCoinGeckoMarketChart = "/api/v3/coins/bittensor/market_chart"
 	taoEndpointCoinGeckoSimplePrice = "/api/v3/simple/price"
 	taoEndpointGeckoTerminalPool    = "/api/v2/networks/bittensor/pools/0-25"
+	taoEndpointCoinbaseCandles      = "/products/TAO-USD/candles"
+	taoEndpointKrakenOHLC           = "/0/public/OHLC"
 	taoEndpointTaostatsPriceHistory = "/v1/price/history"
 
 	/* Real published per-minute ceilings (never invent smaller caps). */
-	taoCoinGeckoPerMinLimit = 30 /* CoinGecko Demo/Public published ceiling: 30 req/min */
-	taoTaostatsPerMinLimit  = 5  /* Taostats Free tier published ceiling: 5 req/min */
+	taoCoinGeckoPerMinLimit = 30  /* CoinGecko Demo/Public published ceiling: 30 req/min */
+	taoTaostatsPerMinLimit  = 5   /* Taostats Free tier published ceiling: 5 req/min */
+	taoCoinbasePerMinLimit  = 600 /* Coinbase Exchange public REST: 10 req/s per IP */
+	taoKrakenPerMinLimit    = 60  /* Kraken public REST: 1 req/s */
+
+	/* Real published page sizes, used for pagination, never as a history cap. */
+	taoCoinbaseMaxCandles = 300 /* Coinbase Exchange candles endpoint */
 
 	/* Cross-source overlap threshold: 10% for two-source dispute and 3+ median outlier. */
 	taoDisputeThreshold = 0.10
@@ -73,6 +89,13 @@ const (
 
 	/* a keyed source block lifts after this long, so a temporary refusal recovers */
 	taoBlockedCooldown = 6 * time.Hour
+
+	/* a publication lag this close is not a reason to keep a source out of the
+	   rotation; a source hours behind still ranks below */
+	taoFreshnessBand = 30 * time.Minute
+
+	/* a 5xx or transport failure parks the host briefly, so a dead endpoint is not hammered */
+	taoTransientCooldown = 2 * time.Minute
 )
 
 var taoCandleSteps = map[string]int64{
@@ -124,6 +147,10 @@ func isVerifiedTaoHistorySource(source, endpoint string) bool {
 	switch src {
 	case sourceCoinGecko:
 		return ep == taoEndpointCoinGeckoOHLC || ep == taoEndpointCoinGeckoMarketChart
+	case sourceCoinbase:
+		return strings.EqualFold(ep, taoEndpointCoinbaseCandles)
+	case sourceKraken:
+		return strings.EqualFold(ep, taoEndpointKrakenOHLC)
 	case sourceTaostats:
 		return ep == taoEndpointTaostatsPriceHistory
 	default:
@@ -138,6 +165,10 @@ func taoDefaultEndpoint(source, kind string) string {
 			return taoEndpointCoinGeckoMarketChart
 		}
 		return taoEndpointCoinGeckoOHLC
+	case sourceCoinbase:
+		return taoEndpointCoinbaseCandles
+	case sourceKraken:
+		return taoEndpointKrakenOHLC
 	case sourceTaostats:
 		return taoEndpointTaostatsPriceHistory
 	default:
@@ -146,7 +177,7 @@ func taoDefaultEndpoint(source, kind string) string {
 }
 
 func taoDefaultKind(source, endpoint string) string {
-	if endpoint == taoEndpointCoinGeckoOHLC {
+	if endpoint == taoEndpointCoinGeckoOHLC || endpoint == taoEndpointCoinbaseCandles || endpoint == taoEndpointKrakenOHLC {
 		return taoKindOHLC
 	}
 	if endpoint == taoEndpointCoinGeckoMarketChart || endpoint == taoEndpointTaostatsPriceHistory || source == sourceTaostats {
@@ -175,6 +206,9 @@ type taoCandle struct {
 	Choice     string   `json:"choice,omitempty"`
 	AlsoStored []string `json:"alsoStored,omitempty"`
 	Excluded   []string `json:"excluded,omitempty"`
+	/* the candle width the source actually served, in seconds; 0 when a price
+	   sample carries no interval or the row predates this column */
+	Granularity int64 `json:"granularity,omitempty"`
 }
 
 func ensureTaoPriceSchema(db *sql.DB) error {
@@ -191,6 +225,7 @@ func ensureTaoPriceSchema(db *sql.DB) error {
 			close REAL NOT NULL,
 			fetched_at INTEGER NOT NULL,
 			carried INTEGER NOT NULL DEFAULT 0,
+			granularity INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (timeframe, ts, source)
 		)`,
 		`CREATE TABLE IF NOT EXISTS tao_source_requests (
@@ -205,6 +240,13 @@ func ensureTaoPriceSchema(db *sql.DB) error {
 			until INTEGER NOT NULL DEFAULT 0,
 			updated_at INTEGER NOT NULL
 		)`,
+		/* persisted round-robin: the least recently used near-equal source is
+		   picked first, so no provider is chosen run after run */
+		`CREATE TABLE IF NOT EXISTS tao_source_rotation (
+			source TEXT PRIMARY KEY,
+			last_used INTEGER NOT NULL DEFAULT 0,
+			uses INTEGER NOT NULL DEFAULT 0
+		)`,
 	} {
 		if _, err := db.Exec(stmt); err != nil {
 			return fmt.Errorf("tao price schema: %w", err)
@@ -218,6 +260,7 @@ func ensureTaoPriceSchema(db *sql.DB) error {
 		{"endpoint", `ALTER TABLE tao_price_candles ADD COLUMN endpoint TEXT NOT NULL DEFAULT ''`},
 		{"kind", `ALTER TABLE tao_price_candles ADD COLUMN kind TEXT NOT NULL DEFAULT 'OHLC candle'`},
 		{"carried", `ALTER TABLE tao_price_candles ADD COLUMN carried INTEGER NOT NULL DEFAULT 0`},
+		{"granularity", `ALTER TABLE tao_price_candles ADD COLUMN granularity INTEGER NOT NULL DEFAULT 0`},
 	} {
 		has, err := tableHasColumn(db, "tao_price_candles", col.name)
 		if err != nil {
@@ -294,16 +337,17 @@ func parseCoinGeckoTaoOHLC(raw []byte, tf string, step int64, now time.Time) ([]
 			continue /* interval still open: never store a partial candle */
 		}
 		out = append(out, taoCandle{
-			T:         start,
-			Timeframe: tf,
-			Source:    sourceCoinGecko,
-			Endpoint:  taoEndpointCoinGeckoOHLC,
-			Kind:      taoKindOHLC,
-			Open:      o,
-			High:      h,
-			Low:       l,
-			Close:     c,
-			FetchedAt: now.Unix(),
+			T:           start,
+			Timeframe:   tf,
+			Source:      sourceCoinGecko,
+			Endpoint:    taoEndpointCoinGeckoOHLC,
+			Kind:        taoKindOHLC,
+			Open:        o,
+			High:        h,
+			Low:         l,
+			Close:       c,
+			FetchedAt:   now.Unix(),
+			Granularity: step,
 		})
 	}
 	return out, nil
@@ -434,8 +478,8 @@ func storeTaoCandles(db *sql.DB, tf string, step int64, candles []taoCandle, now
 	/* Never overwrite a closed OHLC candle or another source's row; allow
 	   upgrading a same-source price sample or carried row to a closed OHLC candle. */
 	stmt, err := tx.Prepare(`INSERT INTO tao_price_candles
-		(timeframe, ts, source, endpoint, kind, open, high, low, close, fetched_at, carried)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		(timeframe, ts, source, endpoint, kind, open, high, low, close, fetched_at, carried, granularity)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(timeframe, ts, source) DO UPDATE SET
 			endpoint = excluded.endpoint,
 			kind = excluded.kind,
@@ -444,7 +488,8 @@ func storeTaoCandles(db *sql.DB, tf string, step int64, candles []taoCandle, now
 			low = excluded.low,
 			close = excluded.close,
 			fetched_at = excluded.fetched_at,
-			carried = excluded.carried
+			carried = excluded.carried,
+			granularity = excluded.granularity
 		WHERE (excluded.kind = 'OHLC candle' AND tao_price_candles.kind != 'OHLC candle')
 		   OR (excluded.carried = 0 AND tao_price_candles.carried != 0)`)
 	if err != nil {
@@ -468,6 +513,10 @@ func storeTaoCandles(db *sql.DB, tf string, step int64, candles []taoCandle, now
 		if ep == "" {
 			ep = taoDefaultEndpoint(src, kind)
 		}
+		gran := c.Granularity
+		if gran <= 0 && kind == taoKindOHLC {
+			gran = step
+		}
 		carried := 0
 		if c.Carried {
 			carried = 1
@@ -486,7 +535,7 @@ func storeTaoCandles(db *sql.DB, tf string, step int64, candles []taoCandle, now
 		if fetchedAt <= 0 {
 			fetchedAt = now.Unix()
 		}
-		res, err := stmt.Exec(tf, c.T, src, ep, kind, o, h, l, c.Close, fetchedAt, carried)
+		res, err := stmt.Exec(tf, c.T, src, ep, kind, o, h, l, c.Close, fetchedAt, carried, gran)
 		if err != nil {
 			return 0, err
 		}
@@ -502,7 +551,7 @@ func readTaoCandles(db *sql.DB, tf string) ([]taoCandle, error) {
 	if db == nil {
 		return out, nil
 	}
-	rows, err := db.Query(`SELECT ts, source, endpoint, kind, open, high, low, close, fetched_at, carried
+	rows, err := db.Query(`SELECT ts, source, endpoint, kind, open, high, low, close, fetched_at, carried, granularity
 		FROM tao_price_candles WHERE timeframe = ? ORDER BY ts ASC, source ASC`, tf)
 	if err != nil {
 		return nil, err
@@ -511,7 +560,7 @@ func readTaoCandles(db *sql.DB, tf string) ([]taoCandle, error) {
 	for rows.Next() {
 		c := taoCandle{Timeframe: tf}
 		var carried int64
-		if err := rows.Scan(&c.T, &c.Source, &c.Endpoint, &c.Kind, &c.Open, &c.High, &c.Low, &c.Close, &c.FetchedAt, &carried); err != nil {
+		if err := rows.Scan(&c.T, &c.Source, &c.Endpoint, &c.Kind, &c.Open, &c.High, &c.Low, &c.Close, &c.FetchedAt, &carried, &c.Granularity); err != nil {
 			return nil, err
 		}
 		c.Carried = carried != 0
@@ -520,6 +569,10 @@ func readTaoCandles(db *sql.DB, tf string) ([]taoCandle, error) {
 		}
 		if c.Endpoint == "" {
 			c.Endpoint = taoDefaultEndpoint(c.Source, c.Kind)
+		}
+		if c.Granularity <= 0 && c.Kind == taoKindOHLC {
+			/* rows stored before the column existed were native-width candles */
+			c.Granularity = taoCandleSteps[tf]
 		}
 		out = append(out, c)
 	}
@@ -695,6 +748,11 @@ func validateTaoSlot(group []taoCandle) ([]taoCandle, int, bool) {
 validateTaoRows validates overlapping cached TAO rows without making any API
 calls. Two sources compare directly with a 10% dispute threshold; three or
 more use median outlier. Values are never averaged or blended.
+
+Rows are grouped by the archive bucket start, not by the raw stored
+timestamp: CoinGecko reports 4-day intervals one day off the epoch grid, and
+a source that folds 1-day rows into a 4-day candle starts on the grid. Both
+describe the same interval, so they must compare with each other.
 */
 func validateTaoRows(rows []taoCandle) (all []taoCandle, merged []taoCandle, sum validationSummary) {
 	all = make([]taoCandle, 0, len(rows))
@@ -704,9 +762,17 @@ func validateTaoRows(rows []taoCandle) (all []taoCandle, merged []taoCandle, sum
 		Disputed:        []int64{},
 		BySource:        map[string]sourceValidation{},
 	}
+	slotOf := func(c taoCandle) int64 {
+		step := taoCandleSteps[c.Timeframe]
+		if step <= 0 {
+			return c.T
+		}
+		return (c.T / step) * step
+	}
 	for i := 0; i < len(rows); {
+		slot := slotOf(rows[i])
 		j := i
-		for j < len(rows) && rows[j].T == rows[i].T {
+		for j < len(rows) && slotOf(rows[j]) == slot {
 			j++
 		}
 		labelled, chosen, ok := validateTaoSlot(rows[i:j])
@@ -722,7 +788,7 @@ func validateTaoRows(rows []taoCandle) (all []taoCandle, merged []taoCandle, sum
 			all = append(all, row)
 		}
 		if len(labelled) > 0 && labelled[0].Disputed {
-			sum.Disputed = append(sum.Disputed, rows[i].T)
+			sum.Disputed = append(sum.Disputed, slot)
 		}
 		if ok {
 			merged = append(merged, labelled[chosen])
@@ -888,6 +954,8 @@ type taoSourceAttempt struct {
 	Reason    string `json:"reason,omitempty"`
 	LatencyMs *int64 `json:"latencyMs,omitempty"`
 	At        int64  `json:"at,omitempty"`
+	/* the candle width the source serves for this timeframe, in seconds */
+	Granularity int64 `json:"granularity,omitempty"`
 }
 
 type taoHistorySource struct {
@@ -902,7 +970,8 @@ type taoHistorySource struct {
 	TimestampAligned bool
 	FreshnessLag     time.Duration
 	MaxHistorySpan   time.Duration /* 0 = unbounded */
-	MaxSlotsPerCall  int           /* 0 = unbounded */
+	MaxSlotsPerCall  int           /* 0 = unbounded; one HTTP page, never a history cap */
+	Paginated        bool          /* the fetch pages past MaxSlotsPerCall instead of stopping there */
 	PerMinLimit      int           /* real published ceiling */
 	NeedsKey         bool
 	KeyEnv           string
@@ -928,7 +997,7 @@ func (s taoHistorySource) coverableCount(step int64, missing []int64, now time.T
 		}
 		n++
 	}
-	if s.MaxSlotsPerCall > 0 && n > s.MaxSlotsPerCall {
+	if s.MaxSlotsPerCall > 0 && !s.Paginated && n > s.MaxSlotsPerCall {
 		return s.MaxSlotsPerCall
 	}
 	return n
@@ -972,9 +1041,108 @@ func taoCandidateBetter(a, b taoRankedCandidate) bool {
 	return a.Source.ID < b.Source.ID
 }
 
+/* ---------- persisted round-robin for near-equal candidates --------------- */
+
+/* taoRotation is one source's persisted use: a logical clock and a count */
+type taoRotation struct {
+	LastUsed int64
+	Uses     int64
+}
+
 /*
-rankTaoCandidates filters verified, configured, non-cooling candidates with
-remaining published budget headroom, and ranks them dynamically by:
+loadTaoRotation reads the persisted round-robin state. A missing table or a
+read error means no rotation history, which simply falls back to the ranked
+order instead of stopping the fill.
+*/
+func loadTaoRotation(db *sql.DB) map[string]taoRotation {
+	out := map[string]taoRotation{}
+	if db == nil {
+		return out
+	}
+	rows, err := db.Query(`SELECT source, last_used, uses FROM tao_source_rotation`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var r taoRotation
+		if rows.Scan(&id, &r.LastUsed, &r.Uses) == nil {
+			out[id] = r
+		}
+	}
+	return out
+}
+
+/*
+recordTaoRotation marks a source as used. last_used is a logical clock: two
+attempts inside one run share a wall-clock second, so a stored value that is
+not older is bumped by one. The least recently used source is therefore
+picked first on the next run without waiting for the clock to advance.
+*/
+func recordTaoRotation(db *sql.DB, id string, at time.Time) {
+	if db == nil || id == "" {
+		return
+	}
+	_, _ = db.Exec(`INSERT INTO tao_source_rotation (source, last_used, uses) VALUES (?, ?, 1)
+		ON CONFLICT(source) DO UPDATE SET
+			last_used = CASE WHEN tao_source_rotation.last_used >= excluded.last_used
+				THEN tao_source_rotation.last_used + 1 ELSE excluded.last_used END,
+			uses = tao_source_rotation.uses + 1`, id, at.Unix())
+}
+
+/*
+taoNearEqual tells whether two candidates are close enough that choosing
+either is a fair call: same coverage, fidelity, finality and alignment,
+freshness within half an hour, latency within a quarter, and budget headroom
+within a quarter. Measured latency still separates a clearly slow source, and
+a source hours behind on publication still ranks below.
+*/
+func taoNearEqual(a, b taoRankedCandidate) bool {
+	if a.CoverageCount != b.CoverageCount || a.TrueOHLC != b.TrueOHLC ||
+		a.ClosedFinal != b.ClosedFinal || a.TimestampAligned != b.TimestampAligned {
+		return false
+	}
+	if d := a.FreshnessLag - b.FreshnessLag; d > taoFreshnessBand || d < -taoFreshnessBand {
+		return false
+	}
+	if a.HasLatency && b.HasLatency {
+		lo, hi := a.LatencyMs, b.LatencyMs
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		if lo > 0 && float64(hi) > float64(lo)*1.25 {
+			return false
+		}
+	}
+	if math.Abs(a.BudgetHeadroom-b.BudgetHeadroom) > 0.25 {
+		return false
+	}
+	return true
+}
+
+/* taoRotationBefore orders a near-equal band by least recent use */
+func taoRotationBefore(a, b taoRankedCandidate, rot map[string]taoRotation) bool {
+	ra, rb := rot[a.Source.ID], rot[b.Source.ID]
+	if ra.LastUsed != rb.LastUsed {
+		return ra.LastUsed < rb.LastUsed
+	}
+	if ra.Uses != rb.Uses {
+		return ra.Uses < rb.Uses
+	}
+	if a.HasLatency && b.HasLatency && a.LatencyMs != b.LatencyMs {
+		return a.LatencyMs < b.LatencyMs
+	}
+	if math.Abs(a.BudgetHeadroom-b.BudgetHeadroom) > 1e-6 {
+		return a.BudgetHeadroom > b.BudgetHeadroom
+	}
+	return a.Source.ID < b.Source.ID
+}
+
+/*
+rankTaoCandidates filters verified, configured, healthy and non-cooling
+candidates with remaining published budget headroom, and ranks them
+dynamically by:
  1. Missing slots coverable
  2. Interval fidelity (true OHLC over price sample)
  3. Closed/final rows over carried/partial
@@ -982,6 +1150,9 @@ remaining published budget headroom, and ranks them dynamically by:
  5. Freshness
  6. Measured latency from real calls
  7. Remaining budget headroom
+
+Near-equal candidates are then ordered by persisted least-recently-used state,
+so equal sources take turns instead of one provider being chosen every run.
 */
 func rankTaoCandidates(db *sql.DB, sources []taoHistorySource, tf string, step int64, missing []int64, now time.Time) ([]taoRankedCandidate, []taoSourceAttempt) {
 	var ranked []taoRankedCandidate
@@ -991,60 +1162,71 @@ func rankTaoCandidates(db *sql.DB, sources []taoHistorySource, tf string, step i
 		if !s.Verified {
 			skipped = append(skipped, taoSourceAttempt{
 				Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
-				Outcome: "skipped", Reason: "unverified TAO/USD history source", At: now.Unix(),
+				Granularity: taoAttemptGranularity(s, tf),
+				Outcome:     "skipped", Reason: "unverified TAO/USD history source", At: now.Unix(),
 			})
 			continue
 		}
 		if s.NeedsKey && strings.TrimSpace(s.Key) == "" {
 			skipped = append(skipped, taoSourceAttempt{
 				Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
-				Outcome: "skipped", Reason: "not configured (" + s.KeyEnv + " not set)", At: now.Unix(),
+				Granularity: taoAttemptGranularity(s, tf),
+				Outcome:     "skipped", Reason: "not configured (" + s.KeyEnv + " not set)", At: now.Unix(),
 			})
 			continue
 		}
 		if s.SupportsTF != nil && !s.SupportsTF(tf) {
 			skipped = append(skipped, taoSourceAttempt{
 				Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
-				Outcome: "skipped", Reason: "timeframe " + tf + " not supported", At: now.Unix(),
+				Granularity: taoAttemptGranularity(s, tf),
+				Outcome:     "skipped", Reason: "timeframe " + tf + " not supported", At: now.Unix(),
 			})
 			continue
 		}
+		st, hasSt := getTaoSourceState(db, s.Source)
+		if hasSt && st.State == stateUnavailable && (s.Refresh || taoBlockCanClear(st, s, now)) {
+			/* an explicit refresh, a passed expiry or a changed key clears the block */
+			clearTaoSourceState(db, s.Source)
+			st, hasSt = sourceState{}, false
+		}
+		var hostUntil time.Time
 		if s.Host != nil {
-			host := s.Host()
-			if until, blocked := restCooldowns.blocked(host, now); blocked {
-				skipped = append(skipped, taoSourceAttempt{
-					Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
-					Outcome: "skipped", Reason: "in cooldown until " + until.UTC().Format(time.RFC3339), At: now.Unix(),
-				})
-				continue
+			if until, blocked := restCooldowns.blocked(s.Host(), now); blocked {
+				hostUntil = until
 			}
 		}
-		if st, ok := getTaoSourceState(db, s.Source); ok {
-			if st.State == stateUnavailable && (s.Refresh || taoBlockCanClear(st, s, now)) {
-				/* an explicit refresh, a passed expiry or a changed key clears the block */
-				clearTaoSourceState(db, s.Source)
-				st = sourceState{}
+		switch {
+		case hasSt && st.State == stateUnavailable:
+			reason := "blocked (" + stripKeyFingerprint(st.Detail) + ")"
+			if !hostUntil.IsZero() {
+				reason += ", host in cooldown until " + hostUntil.UTC().Format(time.RFC3339)
 			}
-			if st.State == stateUnavailable {
-				skipped = append(skipped, taoSourceAttempt{
-					Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
-					Outcome: "skipped", Reason: "blocked (" + stripKeyFingerprint(st.Detail) + ")", At: now.Unix(),
-				})
-				continue
+			skipped = append(skipped, taoSourceAttempt{
+				Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
+				Granularity: taoAttemptGranularity(s, tf),
+				Outcome:     "skipped", Reason: reason, At: now.Unix(),
+			})
+			continue
+		case (hasSt && st.Until > now.Unix()) || !hostUntil.IsZero():
+			until := hostUntil
+			if hasSt && st.Until > now.Unix() {
+				if u := time.Unix(st.Until, 0).UTC(); u.After(until) {
+					until = u
+				}
 			}
-			if st.Until > now.Unix() {
-				skipped = append(skipped, taoSourceAttempt{
-					Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
-					Outcome: "skipped", Reason: "in cooldown until " + time.Unix(st.Until, 0).UTC().Format(time.RFC3339), At: now.Unix(),
-				})
-				continue
-			}
+			skipped = append(skipped, taoSourceAttempt{
+				Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
+				Granularity: taoAttemptGranularity(s, tf),
+				Outcome:     "skipped", Reason: "in cooldown until " + until.UTC().Format(time.RFC3339), At: now.Unix(),
+			})
+			continue
 		}
 		cov := s.coverableCount(step, missing, now)
 		if cov <= 0 {
 			skipped = append(skipped, taoSourceAttempt{
 				Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
-				Outcome: "skipped", Reason: "does not cover missing slots for " + tf, At: now.Unix(),
+				Granularity: taoAttemptGranularity(s, tf),
+				Outcome:     "skipped", Reason: "does not cover missing slots for " + tf, At: now.Unix(),
 			})
 			continue
 		}
@@ -1056,7 +1238,8 @@ func rankTaoCandidates(db *sql.DB, sources []taoHistorySource, tf string, step i
 			if rem <= 0 {
 				skipped = append(skipped, taoSourceAttempt{
 					Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
-					Outcome: "skipped", Reason: fmt.Sprintf("published rate limit reached (%d/min)", limit), At: now.Unix(),
+					Granularity: taoAttemptGranularity(s, tf),
+					Outcome:     "skipped", Reason: fmt.Sprintf("published rate limit reached (%d/min)", limit), At: now.Unix(),
 				})
 				continue
 			}
@@ -1087,6 +1270,20 @@ func rankTaoCandidates(db *sql.DB, sources []taoHistorySource, tf string, step i
 	sort.SliceStable(ranked, func(i, j int) bool {
 		return taoCandidateBetter(ranked[i], ranked[j])
 	})
+	/* take turns among candidates that are close enough to be interchangeable */
+	if len(ranked) > 1 {
+		n := 1
+		for n < len(ranked) && taoNearEqual(ranked[n], ranked[0]) {
+			n++
+		}
+		if n > 1 {
+			rot := loadTaoRotation(db)
+			band := ranked[:n]
+			sort.SliceStable(band, func(i, j int) bool {
+				return taoRotationBefore(band[i], band[j], rot)
+			})
+		}
+	}
 	return ranked, skipped
 }
 
@@ -1330,6 +1527,47 @@ func defaultTaoHistorySources(getenv func(string) string) []taoHistorySource {
 				return fetchTaostatsTaoWindow(client, tsKey, tf, step, missing, now)
 			},
 		},
+		{
+			ID:               "coinbase:candles",
+			Source:           sourceCoinbase,
+			Endpoint:         taoEndpointCoinbaseCandles,
+			TelemetryID:      "rest:coinbase",
+			Kind:             taoKindOHLC,
+			Verified:         isVerifiedTaoHistorySource(sourceCoinbase, taoEndpointCoinbaseCandles),
+			TrueOHLC:         true,
+			ClosedFinal:      true,
+			TimestampAligned: true,
+			/* the exchange caches the candle answer for five minutes */
+			FreshnessLag:   6 * time.Minute,
+			MaxHistorySpan: 0, /* paged into the past, no invented horizon */
+			Paginated:      true,
+			PerMinLimit:    taoCoinbasePerMinLimit,
+			Host:           func() string { return restHost(taoCoinbaseBaseURL) },
+			SupportsTF:     func(tf string) bool { return taoSourceGranularity(sourceCoinbase, tf) > 0 },
+			Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time) ([]taoCandle, time.Duration, error) {
+				return fetchCoinbaseTaoWindow(client, tf, step, missing, now)
+			},
+		},
+		{
+			ID:               "kraken:ohlc",
+			Source:           sourceKraken,
+			Endpoint:         taoEndpointKrakenOHLC,
+			TelemetryID:      "rest:kraken",
+			Kind:             taoKindOHLC,
+			Verified:         isVerifiedTaoHistorySource(sourceKraken, taoEndpointKrakenOHLC),
+			TrueOHLC:         true,
+			ClosedFinal:      true,
+			TimestampAligned: true,
+			FreshnessLag:     time.Minute,
+			MaxHistorySpan:   0, /* paged into the past, no invented horizon */
+			Paginated:        true,
+			PerMinLimit:      taoKrakenPerMinLimit,
+			Host:             func() string { return restHost(taoKrakenBaseURL) },
+			SupportsTF:       func(tf string) bool { return taoSourceGranularity(sourceKraken, tf) > 0 },
+			Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time) ([]taoCandle, time.Duration, error) {
+				return fetchKrakenTaoWindow(client, tf, step, missing, now)
+			},
+		},
 	}
 	return all
 }
@@ -1448,6 +1686,40 @@ func noteTaoSourceError(db *sql.DB, source, key string, err error, now time.Time
 	return cls
 }
 
+/*
+taoFailureCooldown turns a failed call into a host cooldown, so the shared
+registry skips the endpoint at once on the next run. A 429 uses its
+Retry-After, and a 5xx or transport failure parks the host briefly. A block
+is not host-wide: it is stored per source with the key fingerprint, so a
+changed key or the block expiry can recover the same host. A 4xx that is not
+a refusal is a caller bug, not a host condition, and does not park the host.
+*/
+func taoFailureCooldown(err error, now time.Time) (time.Time, bool) {
+	var rl *restRateLimitedError
+	if errors.As(err, &rl) {
+		if !rl.Until.IsZero() {
+			return rl.Until, true
+		}
+		return now.Add(restRateLimitCooldown), true
+	}
+	var fe *sourceFetchError
+	if errors.As(err, &fe) {
+		switch {
+		case fe.RetryAfter > 0:
+			return now.Add(fe.RetryAfter), true
+		case fe.Status >= 500:
+			return now.Add(taoTransientCooldown), true
+		}
+		return time.Time{}, false
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "timeout") || strings.Contains(msg, "deadline") ||
+		strings.Contains(msg, "transport") || strings.Contains(msg, "connection") {
+		return now.Add(taoTransientCooldown), true
+	}
+	return time.Time{}, false
+}
+
 type taoFillReport struct {
 	Timeframe string
 	Stored    int
@@ -1506,6 +1778,8 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 		}
 		best := ranked[0].Source
 		tried[best.ID] = true
+		/* the attempt is what rotates: a source that fails still counts as used */
+		recordTaoRotation(db, best.ID, now)
 
 		recordTaoSourceRequest(db, best.Source, now)
 		rep.Requests++
@@ -1521,9 +1795,17 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 		if ferr != nil {
 			lastErr = ferr
 			reason := noteTaoSourceError(db, best.Source, best.Key, ferr, now)
+			/* the host-level cooldown stops the next run before it dials this
+			   endpoint again, and the next candidate is tried with no sleep */
+			if until, ok := taoFailureCooldown(ferr, now); ok && best.Host != nil {
+				if h := best.Host(); h != "" {
+					restCooldowns.set(h, until)
+				}
+			}
 			rep.Attempted = append(rep.Attempted, taoSourceAttempt{
 				Source: best.Source, Endpoint: best.Endpoint, Kind: best.Kind,
-				Outcome: "failed", Reason: reason, LatencyMs: latPtr, At: now.Unix(),
+				Granularity: taoAttemptGranularity(best, tf),
+				Outcome:     "failed", Reason: reason, LatencyMs: latPtr, At: now.Unix(),
 			})
 			/* Immediate promotion of next best candidate: zero sleep before failover. */
 			continue
@@ -1532,7 +1814,8 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 			lastErr = fmt.Errorf("%s (%s): returned 0 closed rows", best.Source, best.Endpoint)
 			rep.Attempted = append(rep.Attempted, taoSourceAttempt{
 				Source: best.Source, Endpoint: best.Endpoint, Kind: best.Kind,
-				Outcome: "failed", Reason: "returned 0 closed rows", LatencyMs: latPtr, At: now.Unix(),
+				Granularity: taoAttemptGranularity(best, tf),
+				Outcome:     "failed", Reason: "returned 0 closed rows", LatencyMs: latPtr, At: now.Unix(),
 			})
 			continue
 		}
@@ -1541,7 +1824,8 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 			lastErr = serr
 			rep.Attempted = append(rep.Attempted, taoSourceAttempt{
 				Source: best.Source, Endpoint: best.Endpoint, Kind: best.Kind,
-				Outcome: "failed", Reason: "storage error", LatencyMs: latPtr, At: now.Unix(),
+				Granularity: taoAttemptGranularity(best, tf),
+				Outcome:     "failed", Reason: "storage error", LatencyMs: latPtr, At: now.Unix(),
 			})
 			continue
 		}
@@ -1549,7 +1833,8 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 		rep.Stored += added
 		rep.Attempted = append(rep.Attempted, taoSourceAttempt{
 			Source: best.Source, Endpoint: best.Endpoint, Kind: best.Kind,
-			Outcome: "ok", Reason: fmt.Sprintf("stored %d rows", added), LatencyMs: latPtr, At: now.Unix(),
+			Granularity: taoAttemptGranularity(best, tf),
+			Outcome:     "ok", Reason: fmt.Sprintf("stored %d rows", added), LatencyMs: latPtr, At: now.Unix(),
 		})
 		/* Recompute remaining missing slots from cache. */
 		nextMissing, merr := findTaoMissingSlots(db, tf, now)
@@ -1723,6 +2008,21 @@ func taoSourceFromDoc(doc priceDoc) string {
 	return sourceCoinGecko
 }
 
+/* taoTelemetryIDForSource maps a TAO/USD label to its measured-call record */
+func taoTelemetryIDForSource(src string) string {
+	switch low := strings.ToLower(strings.TrimSpace(src)); {
+	case low == sourceCoinGecko:
+		return "rest:coingecko"
+	case strings.Contains(low, "geckoterminal"):
+		return "rest:geckoterminal"
+	case low == sourceCoinbase:
+		return "rest:coinbase"
+	case low == sourceKraken:
+		return "rest:kraken"
+	}
+	return ""
+}
+
 func taoLiveEndpointForSource(src string) string {
 	low := strings.ToLower(strings.TrimSpace(src))
 	switch {
@@ -1730,6 +2030,10 @@ func taoLiveEndpointForSource(src string) string {
 		return taoEndpointCoinGeckoSimplePrice
 	case strings.Contains(low, "geckoterminal"):
 		return taoEndpointGeckoTerminalPool
+	case low == sourceCoinbase:
+		return taoEndpointCoinbaseCandles
+	case low == sourceKraken:
+		return taoEndpointKrakenOHLC
 	default:
 		return ""
 	}
@@ -1818,7 +2122,8 @@ func taoEligibilitySnapshot(db *sql.DB, getenv func(string) string, tf string, s
 	for _, r := range ranked {
 		out = append(out, taoSourceAttempt{
 			Source: r.Source.Source, Endpoint: r.Source.Endpoint, Kind: r.Source.Kind,
-			Outcome: "pending", Reason: "no history stored yet", At: now.Unix(),
+			Granularity: taoAttemptGranularity(r.Source, tf),
+			Outcome:     "pending", Reason: "no history stored yet", At: now.Unix(),
 		})
 	}
 	out = append(out, skipped...)
@@ -1909,24 +2214,33 @@ func handleTaoLive(w http.ResponseWriter, r *http.Request) {
 		}
 		current = &cp
 	}
-	cgRec, hasCG := sourceTelemetry.get("rest:coingecko")
-	var cgLatency *int64
-	var cgChecked int64
-	if hasCG {
-		if cgRec.HasLatency {
-			cgLatency = int64Ptr(cgRec.LatencyMs)
-		}
-		if !cgRec.CheckedAt.IsZero() {
-			cgChecked = cgRec.CheckedAt.Unix()
+	quoteSource := ""
+	var quoteLatency *int64
+	var quoteChecked int64
+	if current != nil {
+		quoteSource = current.Source
+		if id := taoTelemetryIDForSource(quoteSource); id != "" {
+			if rec, ok := sourceTelemetry.get(id); ok {
+				if rec.HasLatency {
+					quoteLatency = int64Ptr(rec.LatencyMs)
+				}
+				if !rec.CheckedAt.IsZero() {
+					quoteChecked = rec.CheckedAt.Unix()
+				}
+			}
 		}
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"asset":            "TAO/USD",
-		"points":           pts,
-		"current":          current,
-		"intervalSeconds":  int(liveWatch.interval(now) / time.Second),
-		"coingeckoLatency": cgLatency,
-		"coingeckoChecked": cgChecked,
+		"asset":           "TAO/USD",
+		"points":          pts,
+		"current":         current,
+		"intervalSeconds": int(liveWatch.interval(now) / time.Second),
+		"quoteSource":     quoteSource,
+		"quoteLatency":    quoteLatency,
+		"quoteChecked":    quoteChecked,
+		/* legacy aliases kept for older pages; the values are the live quote's */
+		"coingeckoLatency": quoteLatency,
+		"coingeckoChecked": quoteChecked,
 		"lastCheckedAt":    lastChecked,
 		"lastChangedAt":    lastChanged,
 	})
