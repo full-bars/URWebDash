@@ -519,14 +519,19 @@ const SRC_DATA = `+string(srcJSONBytes)+`;
   assert.ok(els['mk-live-bar'].innerHTML.includes('Idle (30 s cadence, tab hidden)'), 'hidden tab switches immediately to idle');
   document.hidden = false;
 
-  /* 4. First-class TAO/USD tracking: no-history fallback label AND stored CoinGecko OHLC views + CSV */
+  /* 4. First-class TAO/USD tracking: explicit empty state when archive is missing AND stored CoinGecko OHLC views + CSV */
   TAO.now = TAO_ARCH.candles[TAO_ARCH.candles.length - 1].t + 1800;
-  TAO.arch = {};
+  TAO.arch = {'30m': {asset: 'TAO/USD', timeframe: '30m', stepSeconds: 1800, hasStoredHistory: false,
+    statusLabel: 'no source returned TAO history for this range',
+    attempted: [{source: 'coingecko', endpoint: '/api/v3/coins/bittensor/ohlc', kind: 'OHLC candle', outcome: 'failed', reason: 'rate limited'}],
+    candles: []}};
   TAO.live = [{t: TAO.now - 10, close: 181.12, source: 'coingecko'}];
   TAO.cgLatency = 95; TAO.cgChecked = TAO.now - 5;
   taoRender();
-  assert.ok(els['tao-grain'].textContent.includes('current quote only; no stored TAO history'), 'no-history grain label');
-  assert.ok(els['tao-window-note'].textContent.includes('current quote only; no stored TAO history'), 'no-history window note');
+  assert.equal(TAO.view.rows.length, 0, 'missing 24H archive must not reuse live tail');
+  assert.ok(els['tao-grain'].textContent.includes('no source returned TAO history for this range'), 'no-history grain label');
+  assert.ok(els['tao-window-note'].textContent.includes('no source returned TAO history for this range'), 'no-history window note');
+  assert.ok(els['tao-window-note'].textContent.includes('coingecko') && els['tao-window-note'].textContent.includes('rate limited'), 'no-history note names attempted source and reason');
   assert.ok(els['tao-status'].textContent.includes('95 ms'), 'TAO status shows measured CoinGecko latency');
 
   /* Stored CoinGecko OHLC history renders full Close, Range, Tape, Live views + CSV */

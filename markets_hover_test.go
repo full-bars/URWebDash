@@ -272,9 +272,18 @@ assert.equal(TAO.idx, 1, 'TAO keyboard skips interior gap');
 taoKeyPress('ArrowRight');
 assert.equal(TAO.idx, 1, 'TAO keyboard skips trailing gap');
 
-/* TAO single live quote (no stored history): blank space away from dot produces nothing. */
+/* Missing 24H archive does not reuse live tail and stays completely inert on hover. */
 TAO.arch = {};
 TAO.live = [{t: TAO.now, close: 181.5, source: 'coingecko'}];
+TAO.idx = -1; TAO.hover = false;
+taoRender();
+assert.equal(TAO.view.rows.length, 0, '24H archive range does not fall back to live tail');
+taoPointer({clientX: 500, clientY: 120, pointerType: 'mouse'});
+assert.equal(TAO.idx, -1);
+assertNoHoverOverlay('tao', 'TAO missing archive empty state');
+
+/* TAO single live quote in Live Quotes (1H): blank space away from dot produces nothing; center dot hits. */
+TAO_MODE = 'live'; TAO_RANGE = '1h';
 TAO.idx = -1; TAO.hover = false;
 taoRender();
 const taoLiveRo = els['tao-readout'].innerHTML;

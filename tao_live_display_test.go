@@ -191,9 +191,16 @@ const fetch = url => {
   }
   if (url.startsWith('/api/tao-archive')) {
     const tf = url.split('timeframe=')[1];
+    const step = tf === '30m' ? 1800 : tf === '4h' ? 14400 : 345600;
+    const base = TAO.now || t0;
+    const candles = [
+      {t: base - 3 * step, open: 277, high: 280, low: 276, close: 279, source: 'coingecko', endpoint: '/api/v3/coins/bittensor/ohlc', kind: 'OHLC candle'},
+      {t: base - 2 * step, open: 279, high: 282, low: 278, close: 281, source: 'coingecko', endpoint: '/api/v3/coins/bittensor/ohlc', kind: 'OHLC candle'},
+      {t: base - step, open: 281, high: 284, low: 280, close: 283, source: 'coingecko', endpoint: '/api/v3/coins/bittensor/ohlc', kind: 'OHLC candle'},
+    ];
     return Promise.resolve({ok: true, status: 200, json: async () => ({
-      asset: 'TAO/USD', timeframe: tf, stepSeconds: tf === '30m' ? 1800 : 14400,
-      hasStoredHistory: true, candles: [{t: t0 - 7200, open: 279, high: 281, low: 278, close: 280, source: 'coingecko'}]
+      asset: 'TAO/USD', timeframe: tf, stepSeconds: step,
+      hasStoredHistory: true, candles
     })});
   }
   return Promise.reject(new Error('unexpected fetch: ' + url));
@@ -418,7 +425,8 @@ const t0 = Date.UTC(2030, 6, 10, 12, 0, 0) / 1000;
   const liveCsv2 = taoCsv(TAO.raw).trim().split('\r\n').filter(l => l.includes(',tao-live-tail,'));
   assert.equal(liveCsv2.length, 3, 'CSV now exports exactly 3 real TAO live quotes');
 
-  /* 6. Range filtering (1H/24H/7D/30D/ALL) works cleanly with retained multi-hour tail + held extension. */
+  /* 6. 1H stays on the live observation window; wider ranges (24H/7D/30D/ALL) select real archive timeframes
+        instead of silently reusing the live tail. */
   const now2 = t0 + 36 * 3600;
   TAO.now = now2;
   TAO.live = [];
@@ -443,29 +451,44 @@ const t0 = Date.UTC(2030, 6, 10, 12, 0, 0) / 1000;
   await taoLoadLive();
 
   await taoSelect('1h');
+  assert.equal(TAO.view.effectiveLive, true, '1H keeps Live Quotes observation window');
   assert.equal(TAO.view.rows.length, 2, '1H filters to 2 quotes inside last hour');
   assert.equal(count('tao-chart', 'mk-quote'), 2);
   assert.equal(count('tao-vol', 'mk-time-mark'), 2);
   assert.equal(count('tao-chart', 'mk-live-held'), 1, '1H still shows held extension to current heartbeat');
   assert.ok(els['tao-info'].textContent.includes('2 of 4 retained TAO live quotes in 1H range'), els['tao-info'].textContent);
-  assert.equal(taoCsv(TAO.raw).trim().split('\r\n').filter(l => l.includes(',tao-live-tail,')).length, 2, '1H CSV exports only 2 filtered real quotes');
+  assert.equal(taoCsv(TAO.view).trim().split('\r\n').filter(l => l.includes(',tao-live-tail,')).length, 2, '1H CSV exports only 2 filtered real quotes');
 
   await taoSelect('24h');
-  assert.equal(TAO.view.rows.length, 3, '24H filters to 3 quotes inside last 24h');
-  assert.equal(count('tao-chart', 'mk-quote'), 3);
-  assert.equal(count('tao-vol', 'mk-time-mark'), 3);
-  assert.equal(count('tao-chart', 'mk-live-held'), 1);
+  assert.equal(TAO.view.effectiveLive, false, '24H switches to stored archive instead of live tail');
+  assert.equal(TAO.view.source, 'archive');
+  assert.equal(TAO.view.tf, '30m');
+  assert.equal(count('tao-chart', 'mk-quote'), 0, '24H renders archive intervals, not live dots');
+  assert.equal(count('tao-chart', 'mk-live-held'), 0, '24H hides live held extension');
+  assert.equal(els['tao-held-tag'].hidden, true);
+  assert.equal(els['tao-live-bar'].hidden, true);
+  assert.equal(els['tao-live-badge'].hidden, true);
 
   await taoSelect('7d');
-  assert.equal(TAO.view.rows.length, 4, '7D shows all 4 retained quotes');
-  assert.equal(TAO.view.liveShort, true, '7D flags shorter 36h retention honestly');
-  assert.equal(els['tao-window-note'].hidden, false);
-  assert.ok(els['tao-window-note'].textContent.includes('7D selected'));
+  assert.equal(TAO.view.effectiveLive, false);
+  assert.equal(TAO.view.source, 'archive');
+  assert.equal(TAO.view.tf, '4h');
+
+  await taoSelect('30d');
+  assert.equal(TAO.view.effectiveLive, false);
+  assert.equal(TAO.view.source, 'archive');
+  assert.equal(TAO.view.tf, '4h');
 
   await taoSelect('ALL');
-  assert.equal(TAO.view.rows.length, 4, 'ALL shows all 4 retained quotes');
-  assert.equal(TAO.view.liveShort, false);
-  assert.equal(els['tao-window-note'].hidden, true);
+  assert.equal(TAO.view.effectiveLive, false);
+  assert.equal(TAO.view.source, 'archive');
+  assert.equal(TAO.view.tf, '4d');
+  assert.equal(count('tao-chart', 'mk-live-held'), 0);
+
+  /* Clicking Live Quotes returns to the 1H short observation window with held extension intact. */
+  taoSelectView('live');
+  assert.equal(TAO_RANGE, '1h');
+  assert.equal(TAO.view.effectiveLive, true);
   assert.equal(count('tao-chart', 'mk-live-held'), 1);
 
   /* Switching out of Live Quotes hides the held tag and live bar. */

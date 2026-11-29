@@ -1211,8 +1211,9 @@ func serveHTTP(port string) {
 	startTradeFlowPoller(db)
 	mux.HandleFunc("/api/trade-flow", handleTradeFlow(db, time.Now))
 	/* TAO/USD first-class tracked archive and live tail */
+	taoFiller := newTaoGapFiller(db, os.Getenv)
 	startTaoPriceWarmer(db)
-	mux.HandleFunc("/api/tao-archive", handleTaoArchive(db))
+	mux.HandleFunc("/api/tao-archive", handleTaoArchiveFill(db, os.Getenv, taoFiller, time.Now))
 	mux.HandleFunc("/api/tao-live", handleTaoLive)
 	/* stored endpoint/provider health and measured latency (zero live probes) */
 	mux.HandleFunc("/api/sources-status", handleSourcesStatus(db, os.Getenv, time.Now))
