@@ -191,8 +191,22 @@ func TestCoinGeckoBlockLiftsOnKeyChange(t *testing.T) {
 	}))
 	defer srv.Close()
 	oldOHLC, oldMC := taoOHLCBaseURL, taoMarketChartBaseURL
+	oldCB, oldKR := taoCoinbaseBaseURL, taoKrakenBaseURL
 	taoOHLCBaseURL, taoMarketChartBaseURL = srv.URL+"/ohlc", srv.URL+"/market_chart"
-	t.Cleanup(func() { taoOHLCBaseURL, taoMarketChartBaseURL = oldOHLC, oldMC })
+	taoCoinbaseBaseURL, taoKrakenBaseURL = srv.URL+"/products/TAO-USD/candles", srv.URL+"/0/public/OHLC"
+	t.Cleanup(func() {
+		taoOHLCBaseURL, taoMarketChartBaseURL = oldOHLC, oldMC
+		taoCoinbaseBaseURL, taoKrakenBaseURL = oldCB, oldKR
+	})
+
+	/* Keep the keyless endpoints out of this key-recovery test: a stored block
+	   is a clean skip, so only the CoinGecko key path is exercised. */
+	for _, src := range []string{sourceCoinbase, sourceKraken} {
+		setTaoSourceState(db, sourceState{
+			Source: src, State: stateUnavailable, Detail: "test block",
+			Until: now.Add(time.Hour).Unix(), UpdatedAt: now.Unix(),
+		})
+	}
 
 	envFor := func(key string) func(string) string {
 		return func(k string) string {

@@ -35,6 +35,8 @@ func TestTaoHistoryVerifiedSourcesAndExclusions(t *testing.T) {
 	accepted := [][2]string{
 		{sourceCoinGecko, taoEndpointCoinGeckoOHLC},
 		{sourceCoinGecko, taoEndpointCoinGeckoMarketChart},
+		{sourceCoinbase, taoEndpointCoinbaseCandles},
+		{sourceKraken, taoEndpointKrakenOHLC},
 		{sourceTaostats, taoEndpointTaostatsPriceHistory},
 	}
 	for _, tc := range accepted {
@@ -63,8 +65,8 @@ func TestTaoHistoryVerifiedSourcesAndExclusions(t *testing.T) {
 		}
 		return ""
 	})
-	if len(sources) != 3 {
-		t.Fatalf("got %d default sources, want 3", len(sources))
+	if len(sources) != 5 {
+		t.Fatalf("got %d default sources, want 5", len(sources))
 	}
 	for _, s := range sources {
 		if !s.Verified || !isVerifiedTaoHistorySource(s.Source, s.Endpoint) {
@@ -94,7 +96,10 @@ func TestTaoCandidateRankingNoFixedPriority(t *testing.T) {
 	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 	step := taoCandleSteps["4d"]
 
-	/* 1. Coverage beats fidelity when missing slots extend beyond CoinGecko's 365-day window. */
+	/* 1. Coverage beats fidelity: a source that reaches the 400-day-old slot
+	   outranks one that stops at its own published history limit. Coinbase
+	   and Kraken page into the past, so they cover it too; CoinGecko's OHLC
+	   and market_chart stop at 365 days. */
 	oldSlot := now.Add(-400 * 24 * time.Hour).Unix()
 	recentSlot := now.Add(-20 * 24 * time.Hour).Unix()
 	missing := []int64{oldSlot, recentSlot}
@@ -105,18 +110,61 @@ func TestTaoCandidateRankingNoFixedPriority(t *testing.T) {
 		return ""
 	})
 	ranked, _ := rankTaoCandidates(db, sources, "4d", step, missing, now)
-	if len(ranked) != 3 {
-		t.Fatalf("got %d ranked candidates, want 3", len(ranked))
+	if len(ranked) != 5 {
+		t.Fatalf("got %d ranked candidates, want 5", len(ranked))
 	}
-	if ranked[0].Source.ID != "taostats:price_history" || ranked[0].CoverageCount != 2 {
-		t.Fatalf("expected taostats (covers 2 slots incl >365d) to rank #1, got %s (cov=%d)", ranked[0].Source.ID, ranked[0].CoverageCount)
+	if ranked[0].CoverageCount != 2 {
+		t.Fatalf("expected the top candidate to cover both slots, got %s (cov=%d)", ranked[0].Source.ID, ranked[0].CoverageCount)
+	}
+	if ranked[0].Source.Source != sourceCoinbase && ranked[0].Source.Source != sourceKraken && ranked[0].Source.Source != sourceTaostats {
+		t.Fatalf("expected a source with full history coverage first, got %s", ranked[0].Source.ID)
+	}
+	var cgOHLC, tsIdx, cbIdx, krIdx int
+	for i, r := range ranked {
+		switch r.Source.ID {
+		case "coingecko:ohlc":
+			cgOHLC = i
+			if r.CoverageCount != 1 {
+				t.Fatalf("coingecko:ohlc should cover only the recent slot, got %d", r.CoverageCount)
+			}
+		case "taostats:price_history":
+			tsIdx = i
+		case "coinbase:candles":
+			cbIdx = i
+		case "kraken:ohlc":
+			krIdx = i
+		}
+	}
+	if !(tsIdx < cgOHLC) {
+		t.Fatalf("taostats (2 slots, price sample) must rank above coingecko:ohlc (1 slot) — ts=%d cg=%d", tsIdx, cgOHLC)
+	}
+	if !(cbIdx < cgOHLC && krIdx < cgOHLC) {
+		t.Fatalf("Coinbase/Kraken cover the old slot and must rank above the capped CoinGecko entries — cb=%d kr=%d cg=%d", cbIdx, krIdx, cgOHLC)
 	}
 
-	/* 2. Equal coverage: true OHLC candle beats price sample. */
+	/* 2. Equal coverage: true OHLC candles beat price samples. */
 	recentOnly := []int64{recentSlot}
 	ranked2, _ := rankTaoCandidates(db, sources, "4d", step, recentOnly, now)
-	if ranked2[0].Source.ID != "coingecko:ohlc" || !ranked2[0].TrueOHLC {
-		t.Fatalf("expected coingecko:ohlc (true OHLC) #1 on equal coverage, got %s", ranked2[0].Source.ID)
+	if len(ranked2) != 5 {
+		t.Fatalf("got %d ranked candidates, want 5", len(ranked2))
+	}
+	if !ranked2[0].TrueOHLC {
+		t.Fatalf("expected a true OHLC candidate first on equal coverage, got %s", ranked2[0].Source.ID)
+	}
+	firstSample := -1
+	for i, r := range ranked2 {
+		if !r.TrueOHLC {
+			firstSample = i
+			break
+		}
+	}
+	if firstSample < 0 {
+		t.Fatal("expected price sample candidates in the ranking")
+	}
+	for _, r := range ranked2[firstSample:] {
+		if r.TrueOHLC {
+			t.Fatalf("OHLC %s ranked below a price sample", r.Source.ID)
+		}
 	}
 
 	/* 3. Synthetic tie-breakers: finality > alignment > freshness > measured latency > budget headroom. */
@@ -220,12 +268,16 @@ func TestTaoImmediateFailoverCooldownAndLatency(t *testing.T) {
 	defer srv.Close()
 
 	oldOHLC, oldMC, oldTS := taoOHLCBaseURL, taoMarketChartBaseURL, taostatsPriceURL
+	oldCB, oldKR := taoCoinbaseBaseURL, taoKrakenBaseURL
 	/* Distinct host aliases so CoinGecko host cooldown does not block Taostats test server. */
 	taoOHLCBaseURL = srv.URL + "/ohlc"
 	taoMarketChartBaseURL = srv.URL + "/market_chart"
 	taostatsPriceURL = strings.Replace(srv.URL, "127.0.0.1", "localhost", 1) + "/v1/price/history"
+	taoCoinbaseBaseURL = srv.URL + "/products/TAO-USD/candles"
+	taoKrakenBaseURL = srv.URL + "/0/public/OHLC"
 	t.Cleanup(func() {
 		taoOHLCBaseURL, taoMarketChartBaseURL, taostatsPriceURL = oldOHLC, oldMC, oldTS
+		taoCoinbaseBaseURL, taoKrakenBaseURL = oldCB, oldKR
 	})
 
 	env := func(k string) string {
@@ -349,10 +401,16 @@ func TestTaoCacheCoverageSkipsPaidRESTButLiveTailStaysFresh(t *testing.T) {
 	}))
 	defer srv.Close()
 	oldOHLC, oldMC, oldTS := taoOHLCBaseURL, taoMarketChartBaseURL, taostatsPriceURL
+	oldCB, oldKR := taoCoinbaseBaseURL, taoKrakenBaseURL
 	taoOHLCBaseURL = srv.URL + "/ohlc"
 	taoMarketChartBaseURL = srv.URL + "/mc"
 	taostatsPriceURL = srv.URL + "/ts"
-	t.Cleanup(func() { taoOHLCBaseURL, taoMarketChartBaseURL, taostatsPriceURL = oldOHLC, oldMC, oldTS })
+	taoCoinbaseBaseURL = srv.URL + "/cb"
+	taoKrakenBaseURL = srv.URL + "/kr"
+	t.Cleanup(func() {
+		taoOHLCBaseURL, taoMarketChartBaseURL, taostatsPriceURL = oldOHLC, oldMC, oldTS
+		taoCoinbaseBaseURL, taoKrakenBaseURL = oldCB, oldKR
+	})
 
 	sources := defaultTaoHistorySources(func(k string) string {
 		if k == "TAOSTATS_API_KEY" {

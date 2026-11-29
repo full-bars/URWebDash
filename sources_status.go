@@ -28,6 +28,8 @@ var shippedRPCEndpoints = append([]rpcEndpoint(nil), rpcEndpoints...)
 
 const (
 	sourceCoinGecko = "coingecko"
+	sourceCoinbase  = "coinbase"
+	sourceKraken    = "kraken"
 	sourceURNetwork = "urnetwork"
 )
 
