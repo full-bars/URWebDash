@@ -67,22 +67,22 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 /* Markets shares the dashboard's theme tokens. The price views do not restyle Trade Mix or Payout Report. */
 .mk-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;margin-bottom:16px}
 .mk-cell{padding:12px 14px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);margin:0 -1px -1px 0;min-width:0}
-.mk-l{font-size:10.5px;color:var(--muted);text-transform:var(--labels);letter-spacing:.08em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mk-l{font-size:11.5px;color:var(--muted);text-transform:var(--labels);letter-spacing:.08em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mk-v{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:21px;font-weight:600;color:var(--head);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mk-cell-main .mk-v{color:var(--accent);font-size:24px}
 .mk-v-sm{font-size:16px;white-space:normal}.mk-v-xs{font-size:13px;font-weight:500;white-space:normal;overflow-wrap:anywhere}
 .mk-sep{color:var(--faint)}
 .mk-a{text-transform:none}
-.mk-s{font-size:11px;color:var(--faint);margin-top:3px;line-height:1.4}
+.mk-s{font-size:12px;color:var(--muted);margin-top:3px;line-height:1.4}
 .mk-v.up,.mk-hd.up{color:#4ade80}.mk-v.down,.mk-hd.down{color:#f87171}
 .mk-card{padding:16px}
 .mk-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin-bottom:8px}
 .mk-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-right:auto;min-width:0}
 .mk-title .chart-title{margin:0}
-.mk-hv{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:18px;color:var(--head)}
-.mk-hd{font-family:var(--mono);font-size:12px;color:var(--muted)}
+.mk-hv{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:22px;font-weight:700;color:var(--head)}
+.mk-hd{font-family:var(--mono);font-size:13px;color:var(--muted)}
 .mk-ranges{display:inline-flex;flex-wrap:wrap;gap:3px;padding:3px;border:1px solid var(--line);border-radius:calc(var(--radius) * .7);background:var(--bg)}
-.mk-ranges button{background:transparent;border:0;color:var(--muted);font-family:var(--mono);font-size:12px;letter-spacing:.06em;padding:5px 10px;border-radius:calc(var(--radius) * .5);cursor:pointer}
+.mk-ranges button{background:transparent;border:0;color:var(--text);font-family:var(--mono);font-size:13px;letter-spacing:.06em;padding:5px 10px;border-radius:calc(var(--radius) * .5);cursor:pointer}
 .mk-ranges button:hover{color:var(--head)}
 .mk-ranges button[aria-pressed="true"]{background:var(--accent);color:var(--bg);font-weight:700}
 .mk-ranges button:focus-visible,.mk-plot:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -116,7 +116,7 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .mk-tip{position:absolute;top:26px;z-index:2;max-width:min(260px,70%);padding:6px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:calc(var(--radius) * .5);font:11.5px/1.45 var(--mono);font-variant-numeric:tabular-nums;color:var(--head);pointer-events:none;box-shadow:0 2px 10px rgba(0,0,0,.35)}
 .mk-tip b{display:block;font-weight:600;color:var(--head)}
 .mk-tip span{display:block;color:var(--muted)}
-.mk-notes{margin:8px 0 0 18px;color:var(--muted);font-size:12px;line-height:1.55}
+.mk-notes{margin:8px 0 0 18px;color:var(--muted);font-size:13px;line-height:1.55}
 .tf-legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted);margin:0 0 6px}
 .tf-sw-buy{background:#4ade80}.tf-sw-sell{background:#ED8FFF}
 .tf-rows{display:grid;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:calc(var(--radius) * .7);overflow:hidden}
@@ -138,30 +138,30 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 
 /* Price views: dense marks, explicit hover/focus tooltip, and shared inspector. */
 #mk-price-card [hidden]{display:none}
-.mk-view-picker{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:14px 0 0;padding-block:10px;border-block:1px solid var(--line)}
+.mk-view-picker{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:10px 0 0;padding-block:8px;border-block:1px solid var(--line)}
 .mk-view-picker > span{color:var(--text);font-size:13px;font-weight:600}
 .mk-modes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:calc(var(--radius) * .75)}
 .mk-modes button,.mk-pager button{border:1px solid transparent;border-radius:calc(var(--radius) * .5);padding:7px 13px;background:none;color:var(--muted);font:inherit;font-size:13px;font-weight:500;cursor:pointer;min-height:36px}
 .mk-modes button:hover,.mk-pager button:hover:not(:disabled){background:var(--panel2);color:var(--head)}
 .mk-modes button[aria-pressed="true"]{color:var(--head);background:var(--panel2);border-color:var(--accent);box-shadow:inset 0 -2px var(--accent);font-weight:700}
 .mk-view-picker button:focus-visible,.mk-pager button:focus-visible,.mk-provenance summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.mk-view-header{display:flex;justify-content:space-between;align-items:center;gap:8px 16px;flex-wrap:wrap;margin:16px 0 6px}
+.mk-view-header{display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:0 0 0 auto}
 .mk-view-header h3{color:var(--head);font-size:20px;font-weight:700;letter-spacing:-.01em}
 .mk-grain{font:600 12px/1.4 var(--mono);color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:3px 10px}
 .mk-meaning,.mk-help,.mk-provenance,.mk-pager{font-size:13.5px;line-height:1.5;color:var(--text);overflow-wrap:anywhere}
-.mk-meaning{margin:2px 0 0}
-.mk-view-legend{display:flex;gap:6px 12px;flex-wrap:wrap;margin:10px 0 12px;font-size:12.5px;line-height:1.4;color:var(--text);overflow-wrap:anywhere}
+.mk-meaning{margin:8px 0 0}
+.mk-view-legend{display:flex;gap:6px 10px;flex-wrap:wrap;margin:8px 0 8px;font-size:13.5px;line-height:1.4;color:var(--text);overflow-wrap:anywhere}
 .mk-view-legend > span{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:calc(var(--radius) * .45)}
-.mk-legend-glyph{display:inline-block;min-width:1.15em;color:var(--accent);text-align:center;font-weight:800;font-size:13px}
+.mk-legend-glyph{display:inline-block;min-width:1.15em;color:var(--accent);text-align:center;font-weight:800;font-size:15px}
 .mk-legend-glyph.range{color:var(--head)}
 .mk-legend-glyph.gap{color:var(--muted)}
 .mk-legend-glyph.volume,.mk-legend-glyph.timestamps{color:var(--accent3)}
 .mk-legend-glyph.down{color:var(--accent2)}
 .mk-window-note{margin:0 0 10px;padding:9px 12px;border:1px solid var(--accent2);border-left:3px solid var(--accent2);border-radius:calc(var(--radius) * .55);background:color-mix(in srgb,var(--accent2) 10%,var(--panel2));color:var(--head);font-size:13px;line-height:1.45;overflow-wrap:anywhere}
-#mk-price-card .mk-source{margin:8px 0 0;font-size:13px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
+#mk-price-card .mk-source,#tao-price-card .mk-source,#la-card .mk-source{margin:6px 0 0;font-size:13.5px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
 #mk-price-card .mk-plot,#tao-price-card .mk-plot{--mk-yw:84px;margin-top:4px}
-#mk-price-card .mk-pane,#tao-price-card .mk-pane{height:clamp(240px,33vw,350px);background:linear-gradient(180deg,color-mix(in srgb,var(--bg) 50%,var(--panel2)),color-mix(in srgb,var(--panel2) 88%,var(--bg)));border:1px solid var(--line);border-radius:calc(var(--radius) * .55)}
-#mk-price-card .mk-vpane,#tao-price-card .mk-vpane{height:68px;margin-top:8px;background:color-mix(in srgb,var(--bg) 45%,var(--panel2));border:1px solid var(--line);border-radius:calc(var(--radius) * .45)}
+#mk-price-card .mk-pane,#tao-price-card .mk-pane{height:clamp(190px,min(20vw,27vh),264px);background:linear-gradient(180deg,color-mix(in srgb,var(--bg) 50%,var(--panel2)),color-mix(in srgb,var(--panel2) 88%,var(--bg)));border:1px solid var(--line);border-radius:calc(var(--radius) * .55)}
+#mk-price-card .mk-vpane,#tao-price-card .mk-vpane{height:58px;margin-top:6px;background:color-mix(in srgb,var(--bg) 45%,var(--panel2));border:1px solid var(--line);border-radius:calc(var(--radius) * .45)}
 #mk-price-card[data-view="live"] .mk-vpane,#tao-price-card[data-view="live"] .mk-vpane{height:34px}
 #mk-price-card .mk-svg .mk-grid,#tao-price-card .mk-svg .mk-grid{stroke:color-mix(in srgb,var(--line) 65%,var(--muted));stroke-width:1;stroke-dasharray:3 4;opacity:.85}
 #mk-price-card .mk-svg .mk-vgrid,#tao-price-card .mk-svg .mk-vgrid{stroke:var(--line);stroke-width:1;opacity:.55;vector-effect:non-scaling-stroke}
@@ -170,21 +170,33 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 #mk-price-card .mk-svg .mk-cur-ring,#tao-price-card .mk-svg .mk-cur-ring{fill:none;stroke:var(--head);stroke-width:14;stroke-linecap:round;opacity:.95}
 #mk-price-card .mk-svg .mk-cur-core,#tao-price-card .mk-svg .mk-cur-core{fill:none;stroke:var(--accent);stroke-width:7;stroke-linecap:round}
 #mk-price-card .mk-svg .mk-cur-gap,#tao-price-card .mk-svg .mk-cur-gap{fill:none;stroke:var(--accent2);stroke-width:4;stroke-linecap:butt;opacity:.95}
-#mk-price-card .mk-yl span,#tao-price-card .mk-yl span{left:10px;font:600 12.5px/1 var(--mono);color:var(--text)}
+#mk-price-card .mk-yl span,#tao-price-card .mk-yl span{left:10px;font:600 13.5px/1 var(--mono);color:var(--head)}
 #mk-price-card .mk-xl,#tao-price-card .mk-xl{height:24px;margin-top:6px}
-#mk-price-card .mk-xl span,#tao-price-card .mk-xl span{font:500 12.5px/1.2 var(--mono);color:var(--text)}
-#mk-price-card .mk-xcap,#tao-price-card .mk-xcap{font-size:12.5px;line-height:1.45;color:var(--muted);margin:4px 0 0}
+#mk-price-card .mk-xl span,#tao-price-card .mk-xl span{font:600 13px/1.2 var(--mono);color:var(--head)}
+#mk-price-card .mk-xcap,#tao-price-card .mk-xcap{font-size:13px;line-height:1.45;color:var(--muted);margin:2px 0 0}
 #mk-price-card .mk-svg path,#tao-price-card .mk-svg path{vector-effect:non-scaling-stroke}
 .mk-wick,.mk-open,.mk-close,.mk-sample,.mk-quote,.mk-quote-halo,.mk-quote-stem,.mk-sample-halo,.mk-gap-mark,.mk-time-mark,.mk-close-dot,.mk-live-path,.mk-live-trail,.mk-live-ref,.mk-live-head-pulse,.mk-live-head-burst,.mk-live-head-ring,.mk-live-head-core{fill:none;stroke-linecap:round}
-.mk-col{fill:url(#mk-col-grad);stroke:none}
+.mk-close-area{fill:url(#mk-area-grad);stroke:none}
+.mk-close-line{fill:none;stroke:var(--accent);stroke-width:3.5;stroke-linejoin:round;stroke-linecap:round}
+.mk-close-ref{fill:none;stroke:var(--accent);stroke-width:1.25;stroke-dasharray:5 4;opacity:.55}
+.mk-close-head{fill:none;stroke:var(--head);stroke-width:15;stroke-linecap:round}
+.mk-close-head-core{fill:none;stroke:var(--accent);stroke-width:8.5;stroke-linecap:round}
 .mk-live-area{fill:url(#mk-live-grad);stroke:none}
-.mk-live-path{stroke:var(--accent);stroke-width:3.25;stroke-linejoin:round;opacity:.96}
+.mk-live-path{stroke:var(--accent);stroke-width:3.75;stroke-linejoin:round;opacity:.96}
 .mk-live-trail{stroke:var(--head);stroke-width:4.5;stroke-linejoin:round;opacity:.95;animation:mkTrailFade 1.5s ease-out forwards}
 .mk-live-ref{stroke:var(--accent);stroke-width:1.25;stroke-dasharray:5 4;opacity:.58}
 .mk-live-head-pulse{stroke:var(--accent);stroke-width:26;opacity:.22;animation:mkHeadPulse 2.4s ease-in-out infinite}
 .mk-live-head-burst{stroke:var(--head);stroke-width:34;opacity:0;animation:mkHeadBurst 1.3s ease-out forwards}
-.mk-live-head-ring{stroke:var(--head);stroke-width:16;opacity:.96}
-.mk-live-head-core{stroke:var(--accent);stroke-width:9;opacity:1}
+.mk-live-head-ring{stroke:var(--head);stroke-width:18;opacity:.96}
+.mk-live-head-core{stroke:var(--accent);stroke-width:11;opacity:1}
+.mk-live-extend{fill:none;stroke:var(--head);stroke-width:4.5;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:0;animation:mkExtend .9s ease-out both}
+@keyframes mkExtend{0%{stroke-dashoffset:1}100%{stroke-dashoffset:0}}
+.mk-watch-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:currentColor}
+.is-idle .mk-watch-dot{background:transparent;border:2px solid currentColor}
+.is-watched .mk-watch-dot{animation:mkWatchDot 1.6s ease-in-out infinite}
+@keyframes mkWatchDot{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,currentColor 55%,transparent)}50%{box-shadow:0 0 0 5px transparent}}
+.mk-live-badge.mk-flash-up,.mk-live-badge.mk-flash-down,.mk-live-badge.mk-flash-flat{animation:mkBadgeFlash 1.1s ease-out}
+@keyframes mkBadgeFlash{0%{box-shadow:0 0 0 6px color-mix(in srgb,var(--accent) 55%,transparent);transform:translateY(-50%) scale(1.12)}100%{box-shadow:0 2px 8px rgba(0,0,0,.35);transform:translateY(-50%) scale(1)}}
 @keyframes mkHeadPulse{0%,100%{opacity:.16;stroke-width:22}50%{opacity:.42;stroke-width:30}}
 @keyframes mkHeadBurst{0%{opacity:.85;stroke-width:14}100%{opacity:0;stroke-width:38}}
 @keyframes mkTrailFade{0%{opacity:1;stroke-width:5.5}100%{opacity:0;stroke-width:2}}
@@ -194,17 +206,19 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 @keyframes mkFlashUp{0%{color:#4ade80;text-shadow:0 0 10px rgba(74,222,128,.55)}100%{text-shadow:none}}
 @keyframes mkFlashDown{0%{color:#ED8FFF;text-shadow:0 0 10px rgba(237,143,255,.55)}100%{text-shadow:none}}
 @keyframes mkFlashFlat{0%{filter:brightness(1.35)}100%{filter:none}}
-.mk-live-badge{position:absolute;right:4px;transform:translateY(-50%);z-index:3;padding:2px 7px;border-radius:4px;background:var(--accent);color:var(--bg);font:700 11.5px/1.25 var(--mono);font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.35)}
-.mk-live-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:8px 0 6px;padding:7px 11px;border:1px solid var(--line);border-radius:calc(var(--radius) * .55);background:var(--panel2);font:12px/1.4 var(--mono);color:var(--text)}
-.mk-watch-pill{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:999px;font-weight:700;font-size:11.5px;border:1px solid var(--line);background:var(--bg);color:var(--head)}
+.mk-live-badge{position:absolute;right:4px;transform:translateY(-50%);z-index:3;padding:3px 9px;border-radius:5px;background:var(--accent);color:var(--bg);font:700 14px/1.25 var(--mono);font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+.mk-live-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:8px 0 6px;padding:8px 12px;border:1px solid var(--line);border-radius:calc(var(--radius) * .55);background:var(--panel2);font:13.5px/1.4 var(--mono);color:var(--head)}
+.mk-watch-pill{display:inline-flex;align-items:center;gap:7px;padding:3px 10px;border-radius:999px;font-weight:700;font-size:13px;border:1px solid var(--line);background:var(--bg);color:var(--head)}
 .mk-watch-pill.is-watched{border-color:var(--accent);color:var(--accent)}
 .mk-watch-pill.is-idle{border-color:var(--muted);color:var(--muted)}
-.mk-src-tag,.bt-src-tag{display:block;font:11px/1.35 var(--mono);color:var(--muted);margin-top:3px;overflow-wrap:anywhere}
+.mk-src-tag,.bt-src-tag{display:block;font:12px/1.4 var(--mono);color:var(--muted);margin-top:3px;overflow-wrap:anywhere}
 @media (prefers-reduced-motion: reduce){
-  .mk-live-head-pulse,.mk-live-head-burst,.mk-live-trail,.mk-flash-up,.mk-flash-down,.mk-flash-flat{animation:none!important;transition:none!important}
+  .mk-live-head-pulse,.mk-live-head-burst,.mk-live-trail,.mk-live-extend,.mk-watch-dot,.mk-flash-up,.mk-flash-down,.mk-flash-flat{animation:none!important;transition:none!important}
 }
 .mk-close{stroke:var(--accent);stroke-width:3.5}
 .mk-close-dot{stroke:var(--head);stroke-width:5.5;opacity:.9}
+#mk-price-card[data-view="close"] .mk-close,#tao-price-card[data-view="close"] .mk-close{stroke:var(--accent);stroke-width:9}
+#mk-price-card[data-view="close"] .mk-close-dense,#tao-price-card[data-view="close"] .mk-close-dense{stroke-width:5.5}
 .mk-wick{stroke:var(--text);stroke-width:2.25;opacity:.85}
 .mk-body{stroke-width:1.5;vector-effect:non-scaling-stroke}
 .mk-body-up{fill:color-mix(in srgb,var(--accent) 42%,transparent);stroke:var(--accent)}
@@ -232,22 +246,24 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .mk-price-tip .mk-tip-v{color:var(--head);font-weight:600;text-align:right;overflow-wrap:anywhere}
 .mk-price-tip .mk-tip-meta{margin-top:6px;padding-top:5px;border-top:1px solid var(--line);color:var(--text);font-size:11.5px;line-height:1.42}
 .mk-price-tip.mk-tip-tape{position:static;max-width:100%;margin-bottom:10px;transform:none!important}
-.mk-help{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin-top:10px;color:var(--muted);font-size:12.5px}
+.mk-help{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin-top:8px;color:var(--muted);font-size:13px}
 .mk-help kbd{font:600 12px var(--mono);color:var(--head);background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:1px 5px}
 .mk-tape{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-.mk-tile{min-width:0;min-height:84px;display:grid;align-content:space-between;gap:5px;padding:10px 12px;border:1px solid var(--line);border-left:3px solid var(--muted);border-radius:calc(var(--radius) * .65);background:var(--panel2);overflow-wrap:anywhere;cursor:pointer}
+.mk-tile{min-width:0;min-height:96px;display:grid;align-content:space-between;gap:6px;padding:11px 13px;border:1px solid var(--line);border-left:5px solid var(--muted);border-radius:calc(var(--radius) * .65);background:var(--panel2);overflow-wrap:anywhere;cursor:pointer}
 .mk-tile:hover{border-color:var(--head)}
-.mk-tile.mk-tile-up{border-left-color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--panel2))}
-.mk-tile.mk-tile-down{border-left-color:var(--accent2);background:color-mix(in srgb,var(--accent2) 9%,var(--panel2))}
+.mk-tile.mk-tile-up{border-left-color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent) 16%,var(--panel2))}
+.mk-tile.mk-tile-down{border-left-color:var(--accent2);border-color:color-mix(in srgb,var(--accent2) 45%,var(--line));background:color-mix(in srgb,var(--accent2) 16%,var(--panel2))}
 .mk-tile.mk-tile-flat{border-left-color:var(--text)}
-.mk-tile .mk-at{font:600 12.5px/1.3 var(--mono);color:var(--text)}
-.mk-tile .mk-move{font:700 17px/1.25 var(--mono);color:var(--head);font-variant-numeric:tabular-nums}
+.mk-tile .mk-at{font:600 13.5px/1.3 var(--mono);color:var(--head)}
+.mk-tile .mk-move{font:800 23px/1.15 var(--mono);color:var(--head);font-variant-numeric:tabular-nums}
 .mk-tile .mk-move .up{color:var(--accent)}.mk-tile .mk-move .down{color:var(--accent2)}
-.mk-tile .mk-tile-px{font:500 12.5px/1.25 var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
+.mk-tile .mk-tile-px{font:600 13.5px/1.25 var(--mono);color:var(--text);font-variant-numeric:tabular-nums}
+.mk-tile .mk-tile-vol{display:flex;justify-content:space-between;gap:6px;font:600 12.5px/1.2 var(--mono);color:var(--text);font-variant-numeric:tabular-nums}
+.mk-tile .mk-tile-vol b{color:var(--accent3);font-weight:700}
 .mk-tile.mk-tile-gap{background:transparent;border-style:dashed;border-left-style:dashed;border-left-color:var(--muted);opacity:.78}
-.mk-tile-gap .mk-move{color:var(--muted);font-size:14px}
+.mk-tile-gap .mk-move{color:var(--muted);font-size:16px}
 .mk-tile.is-selected{outline:2px solid var(--accent);outline-offset:-2px;background:color-mix(in srgb,var(--panel2) 82%,var(--head))}
-.mk-tile .mk-meter{height:5px;background:color-mix(in srgb,var(--line) 80%,var(--bg));border-radius:4px;overflow:hidden}
+.mk-tile .mk-meter{height:8px;background:color-mix(in srgb,var(--bg) 70%,var(--line));border-radius:4px;overflow:hidden}
 .mk-tile .mk-meter i{display:block;height:100%;border-radius:inherit;background:var(--accent3)}
 .mk-pager{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-top:10px}
 .mk-pager button{border-color:var(--line);color:var(--head);background:var(--panel2)}
@@ -284,18 +300,69 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .la-tx-hash{user-select:all;font-family:var(--mono);font-size:11.5px;color:var(--head);background:var(--bg);padding:1px 5px;border-radius:3px;border:1px solid var(--line);overflow-wrap:anywhere}
 .la-unavail{padding:12px 14px;border:1px dashed var(--line);border-radius:calc(var(--radius) * .55);background:var(--panel2);color:var(--text);font-size:13px;line-height:1.5}
 
+/* Markets layout: on wide screens the SN25 chart and the live swaps sit side by side,
+   so recent transactions are visible next to the price without scrolling. */
+.mk-main-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-bottom:18px;align-items:start}
+.mk-main-grid>.mk-card{margin:0}
+@media (min-width:1360px){
+  .mk-main-grid{grid-template-columns:minmax(0,1.6fr) minmax(420px,1fr)}
+  #la-card #la-tx-wrap{max-height:min(560px,62vh);overflow:auto;border-radius:calc(var(--radius) * .65)}
+}
+#la-card{container-type:inline-size;border-top:3px solid var(--accent)}
+#la-card .mk-source{font-size:12.5px;margin-top:2px}
+#la-card .la-subhead{margin:10px 0 6px}
+#la-card .la-subhead .sub{font-size:12.5px;color:var(--muted);line-height:1.4}
+#mk-price-card .mk-head{gap:8px 10px;margin-bottom:4px}
+#mk-price-card,#tao-price-card{container-type:inline-size}
+@container (max-width:780px){
+  .mk-head .mk-hv{font-size:19px}
+  .mk-head .mk-ranges button{padding:4px 6px;font-size:12.5px}
+  .mk-view-header{margin:0}
+}
+#mk-price-card .mk-ranges button,#tao-price-card .mk-ranges button{padding:5px 8px}
+#mk-price-card .mk-view-header h3,#tao-price-card .mk-view-header h3{font-size:17px}
+#mk-price-card .mk-meaning,#tao-price-card .mk-meaning{font-size:13.5px;color:var(--text)}
+.mk-view-legend > span{padding:2px 7px}
+#la-card .chart-title{font-size:14px}
+.la-subhead h3{font-size:16px}
+.la-tx-row{font-size:13.5px;border-left:4px solid transparent}
+.la-tx-row.la-row-buy{border-left-color:#4ade80}
+.la-tx-row.la-row-sell{border-left-color:#ED8FFF}
+.la-c-usd{font-weight:700;color:var(--head)}
+.la-c-amt{color:var(--head);overflow-wrap:normal}
+.la-c-trader{color:var(--muted)}
+.la-dir{font-size:12px;padding:3px 8px}
+.la-win-name{font-size:13px}.la-win-counts{font-size:14px}.la-win-meta{font-size:12px}
+.la-warn{font-size:13px}
+@container (max-width:720px){
+  .la-tx-row{grid-template-columns:auto minmax(0,1fr) auto auto;grid-template-areas:"dir amt amt usd" "time time trader tx";gap:4px 10px;padding:8px 10px}
+  .la-c-dir{grid-area:dir}.la-c-amt{grid-area:amt;min-width:0;font-size:12.5px}.la-c-usd{grid-area:usd;text-align:right;font-size:14px}
+  .la-c-time{grid-area:time;color:var(--muted);font-size:12.5px}
+  .la-c-trader{grid-area:trader;font-size:12.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .la-c-tx{grid-area:tx;text-align:right;font-size:12.5px;min-width:0}
+  .la-c-tx .la-tx-link{display:inline-block;max-width:15ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;overflow-wrap:normal}
+}
+
 /* Sources status page */
-.src-banner{padding:11px 14px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:calc(var(--radius) * .6);background:var(--panel);color:var(--text);font-size:13px;line-height:1.5;margin:0 0 14px}
+.src-banner{padding:12px 16px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:calc(var(--radius) * .6);background:var(--panel);color:var(--text);font-size:14px;line-height:1.5;margin:0 0 14px}
 .src-banner strong{color:var(--head)}
 .src-list{display:grid;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:calc(var(--radius) * .7);overflow:hidden}
-.src-head-row,.src-row{display:grid;grid-template-columns:minmax(118px,1.1fr) minmax(150px,1.6fr) minmax(110px,.95fr) minmax(120px,1fr) minmax(96px,.85fr) minmax(125px,1.1fr) minmax(105px,.95fr);align-items:center;gap:6px 12px;padding:9px 12px;min-width:0}
-.src-head-row{background:var(--panel);color:var(--muted);font:600 11px/1.3 var(--mono);text-transform:uppercase;letter-spacing:.04em}
-.src-row{background:var(--panel2);color:var(--text);font:12.5px/1.4 var(--mono);cursor:default}
+.src-head-row,.src-row{display:grid;grid-template-columns:minmax(110px,.9fr) minmax(200px,1.9fr) minmax(110px,.9fr) minmax(150px,1fr) minmax(130px,.8fr) minmax(130px,1fr) minmax(90px,.8fr);align-items:center;gap:6px 14px;padding:11px 14px;min-width:0}
+.src-head-row{background:var(--panel);color:var(--text);font:700 12px/1.3 var(--mono);text-transform:uppercase;letter-spacing:.04em}
+.src-row{background:var(--panel2);color:var(--text);font:13.5px/1.45 var(--mono);cursor:default}
+.src-row:nth-child(odd){background:color-mix(in srgb,var(--panel2) 90%,var(--bg))}
+.src-row strong{color:var(--head)}
 .src-row:hover,.src-row.on{background:color-mix(in srgb,var(--panel2) 82%,var(--head))}
 .src-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.src-row>div{min-width:0;overflow-wrap:anywhere}
-.src-ep-host{display:block;font-size:11px;color:var(--muted)}
-.src-badge{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font:700 11px/1.3 var(--mono);border:1px solid var(--line);white-space:nowrap}
+.src-row>div{min-width:0;overflow-wrap:break-word}
+.src-row .src-c-ep strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.src-ep-host{display:block;font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.src-badge{display:inline-flex;align-items:center;gap:7px;padding:3px 10px;border-radius:999px;font:700 12.5px/1.3 var(--mono);border:1px solid var(--line);white-space:nowrap}
+.src-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:currentColor;flex:none}
+.src-st-cooldown .src-dot{background:linear-gradient(90deg,currentColor 50%,transparent 50%);border:1.5px solid currentColor}
+.src-st-rate-limited .src-dot{border-radius:2px;transform:rotate(45deg)}
+.src-st-unavailable .src-dot{border-radius:2px}
+.src-st-never-checked .src-dot{background:transparent;border:1.5px solid currentColor}
 .src-st-healthy{color:#4ade80;border-color:rgba(74,222,128,.55);background:rgba(74,222,128,.12)}
 .src-st-cooldown{color:#f59e0b;border-color:rgba(245,158,11,.55);background:rgba(245,158,11,.12)}
 .src-st-rate-limited{color:#ED8FFF;border-color:rgba(237,143,255,.55);background:rgba(237,143,255,.12)}
@@ -308,6 +375,7 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
   .src-row .src-cell-label{display:inline;color:var(--muted);font-size:11px;margin-right:4px}
 }
 @media (min-width:961px){.src-row .src-cell-label{display:none}}
+@media (min-width:1300px){.src-row>div:nth-child(4),.src-row>div:nth-child(5){white-space:nowrap}}
 
 @media (max-width:1080px){.mk-tape{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:680px){.mk-tape{grid-template-columns:repeat(2,minmax(0,1fr))}.mk-view-picker{display:grid;grid-template-columns:1fr}.mk-modes button{min-height:40px;padding:6px}}
@@ -798,6 +866,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <div class="mk-cell"><div class="mk-l">TAO / USD &middot; current quote</div><div class="mk-v" id="mk-tao">&mdash;</div><div class="mk-s" id="mk-tao-sub">Tracked as a series below</div><div class="mk-src-tag" id="mk-tao-src">Source: &mdash;</div></div>
       <div class="mk-cell"><div class="mk-l">Quote source</div><div class="mk-v mk-v-xs" id="mk-src" tabindex="0">&mdash;</div><div class="mk-s">Fetched <span id="mk-fetched">&mdash;</span></div><div class="mk-src-tag" id="mk-fx-src">TAO/USD conversion: &mdash;</div></div>
     </div>
+    <div class="mk-main-grid" id="mk-main-grid">
     <div class="chart-container mk-card" id="mk-price-card">
       <div class="mk-head">
         <div class="mk-title"><span class="chart-title">SN25 <span class="mk-a">&alpha;</span> price</span>
@@ -820,8 +889,8 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
           <button type="button" data-view="tape" aria-pressed="false" aria-controls="mk-plot" onclick="mkSelectView('tape')">Move Tape</button>
           <button type="button" data-view="live" aria-pressed="false" aria-controls="mk-plot" onclick="mkSelectView('live')">Live Quotes</button>
         </div>
+        <div class="mk-view-header"><h3 id="mk-view-title">Interval Closes</h3><span class="mk-grain" id="mk-grain"></span></div>
       </div>
-      <div class="mk-view-header"><h3 id="mk-view-title">Interval Closes</h3><span class="mk-grain" id="mk-grain"></span></div>
       <p class="mk-meaning" id="mk-meaning"></p>
       <div class="sub mk-source" id="mk-source">&mdash;</div>
       <div class="mk-view-legend" id="mk-legend" role="group" aria-label="Chart legend"></div>
@@ -861,6 +930,23 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
         <li>CSV exports raw records for the selected range, including available live tail records, regardless of the view.</li>
       </ul>
     </div>
+    <div class="chart-container mk-card la-card" id="la-card">
+      <div class="mk-head">
+        <div class="mk-title"><span class="chart-title">Live trading activity</span><span class="mk-hd" id="la-asof"></span></div>
+        <span class="mk-grain" id="la-source-badge">Source: geckoterminal pool 0-25</span>
+      </div>
+      <div class="sub mk-source" id="la-source">Loading live trading activity&hellip;</div>
+      <div class="la-subhead">
+        <h3>Recent pool swaps</h3>
+        <span class="sub" id="la-tx-meta">Source: geckoterminal pool 0-25/trades</span>
+      </div>
+      <div id="la-tx-wrap"></div>
+      <div class="mk-readout" id="la-readout" aria-live="polite">&mdash;</div>
+      <div class="la-subhead la-subhead-win"><h3>Rolling windows</h3></div>
+      <div class="la-warn" id="la-warn">Rolling windows overlap (24h includes 6h, 1h, 30m, 15m, and 5m) &mdash; do not sum windows. Counts are transactions, not dollars. USD volume is reported pool volume, not liquidity. Live activity is never written into the closed price archive.</div>
+      <div class="la-win-grid" id="la-windows" role="list" aria-label="Live rolling trading activity windows" onpointerleave="laLeave()"></div>
+    </div>
+    </div>
     <div class="chart-container mk-card" id="tao-price-card" data-view="close">
       <div class="mk-head">
         <div class="mk-title"><span class="chart-title">TAO / USD price</span>
@@ -882,8 +968,8 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
           <button type="button" data-view="tape" aria-pressed="false" aria-controls="tao-plot" onclick="taoSelectView('tape')">Move Tape</button>
           <button type="button" data-view="live" aria-pressed="false" aria-controls="tao-plot" onclick="taoSelectView('live')">Live Quotes</button>
         </div>
+        <div class="mk-view-header"><h3 id="tao-view-title">Interval Closes</h3><span class="mk-grain" id="tao-grain"></span></div>
       </div>
-      <div class="mk-view-header"><h3 id="tao-view-title">Interval Closes</h3><span class="mk-grain" id="tao-grain"></span></div>
       <p class="mk-meaning" id="tao-meaning"></p>
       <div class="sub mk-source" id="tao-source">&mdash;</div>
       <div class="mk-view-legend" id="tao-legend" role="group" aria-label="TAO chart legend"></div>
@@ -922,21 +1008,6 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
         <li>TAO/USD uses CoinGecko TAO/USD quotes and CoinGecko TAO OHLC intervals when stored; TAO intervals are never derived from SN25 alpha data.</li>
         <li>CSV exports raw TAO/USD records for the selected range, including available live tail records, with each row's source.</li>
       </ul>
-    </div>
-    <div class="chart-container mk-card la-card" id="la-card">
-      <div class="mk-head">
-        <div class="mk-title"><span class="chart-title">Live trading activity</span><span class="mk-hd" id="la-asof"></span></div>
-        <span class="mk-grain" id="la-source-badge">Source: geckoterminal pool 0-25</span>
-      </div>
-      <div class="sub mk-source" id="la-source">Loading live trading activity&hellip;</div>
-      <div class="la-warn" id="la-warn">Rolling windows overlap (24h includes 6h, 1h, 30m, 15m, and 5m) &mdash; do not sum windows. Counts are transactions, not dollars. USD volume is reported pool volume, not liquidity. Live activity is never written into the closed price archive.</div>
-      <div class="la-win-grid" id="la-windows" role="list" aria-label="Live rolling trading activity windows" onpointerleave="laLeave()"></div>
-      <div class="la-subhead">
-        <h3>Recent pool swaps</h3>
-        <span class="sub" id="la-tx-meta">Source: geckoterminal pool 0-25/trades</span>
-      </div>
-      <div id="la-tx-wrap"></div>
-      <div class="mk-readout" id="la-readout" aria-live="polite">&mdash;</div>
     </div>
     <div class="chart-container mk-card tf-card" id="tf-card">
       <div class="mk-head"><div class="mk-title"><span class="chart-title">Trade mix &middot; buys and sells</span></div></div>
@@ -4575,7 +4646,7 @@ const MK_RANGES={
   'ALL':{tf:'1d',step:86400,span:0,hist:'30d'}
 };
 const MK_MODES={
-  close:{title:'Interval Closes',meaning:'Each bar cap marks one interval-end price in USD. Intervals are discrete and not connected.'},
+  close:{title:'Interval Closes',meaning:'Each dot is one stored interval close in USD. The line breaks wherever an interval is missing.'},
   range:{title:'Price Range · OHLC',meaning:'Each whisker spans the reported low to high. The body and left/right ticks show open and close, not the path between them.'},
   tape:{title:'Move Tape',meaning:'Read left to right, then down. Each percentage is that interval’s open-to-close change, not a change from the previous close.'},
   live:{title:'Live Quotes',meaning:'Recorded quotes connected only across contiguous real observations (gaps break the line). Never written into closed intervals.'}
@@ -4619,7 +4690,8 @@ function mkLiveSegments(v,s){
   if(isNew&&!reduced&&v.rows.length>1){
     const prev=v.rows[v.rows.length-2];
     if(head.t-prev.t<=MK_LIVE_GAP){
-      out+=mkStroke('mk-live-trail','M'+r(mkMarkX(v,prev))+' '+r(s.y(prev.close))+' L'+hx+' '+hy);
+      const seg='M'+r(mkMarkX(v,prev))+' '+r(s.y(prev.close))+' L'+hx+' '+hy;
+      out+=mkStroke('mk-live-trail',seg)+mkLiveExtend(seg);
     }
   }
   if(!reduced){
@@ -4629,6 +4701,13 @@ function mkLiveSegments(v,s){
   out+=mkStroke('mk-live-head-ring','M'+hx+' '+hy+' h0')+mkStroke('mk-live-head-core','M'+hx+' '+hy+' h0');
   return out;
 }
+/* The newest real segment draws in from the previous quote to the new one.
+   It only animates a segment between two recorded quotes. */
+function mkLiveExtend(d){ return '<path class="mk-live-extend" pathLength="1" d="'+d+'"/>'; }
+function mkAgo(sec){
+  const d=Math.max(0,Math.round(Date.now()/1000-sec));
+  return d<60?d+' s ago':d<3600?Math.floor(d/60)+' min ago':Math.floor(d/3600)+' h ago';
+}
 function mkLiveBarText(v){
   const hidden=typeof document!=='undefined'&&!!document.hidden;
   const secEl=typeof document!=='undefined'&&document.getElementById('section-markets');
@@ -4636,7 +4715,7 @@ function mkLiveBarText(v){
   const watched=!hidden&&(active||MK.watched)&&(MK.interval==null||MK.interval<=5);
   const cad=watched?'Watched (5 s cadence)':'Idle (30 s cadence'+(hidden?', tab hidden':'')+')';
   const last=v&&v.rows&&v.rows.length?v.rows[v.rows.length-1]:null;
-  const upd=last?(typeof fmtTime==='function'?fmtTime(last.t*1000):mkIso(last.t))+' ('+mkIso(last.t)+')':'waiting for quotes';
+  const upd=last?(typeof fmtTime==='function'?fmtTime(last.t*1000):mkIso(last.t))+' ('+mkIso(last.t)+') · '+mkAgo(last.t):'waiting for quotes';
   const rm=mkReducedMotion();
   let rmNote='';
   if(rm&&MK.liveNew&&last&&MK.liveNew.t===last.t){
@@ -4807,7 +4886,7 @@ function mkGapMarks(v){
 }
 function mkMarks(v,s){
   const slotW=v.step/Math.max(v.x1-v.x0,v.step)*MK_W;
-  const w=Math.min(120,Math.max(3,slotW*.78)), r=mkRound;
+  const r=mkRound;
   const bodyW=Math.min(48,Math.max(2.6,slotW*.56)), tickW=Math.min(58,Math.max(4,slotW*.74));
   return v.rows.map(c=>{
     const x=mkMarkX(v,c), close=r(s.y(c.close));
@@ -4821,10 +4900,7 @@ function mkMarks(v,s){
         mkStroke('mk-sample','M'+r(x)+' '+close+' h0');
     }
     if(v.mode==='close'){
-      const x0=r(x-w/2), x1=r(x+w/2);
-      return mkStroke('mk-col','M'+x0+' '+close+' H'+x1+' V'+MK_H+' H'+x0+' Z')+
-        mkStroke('mk-close','M'+x0+' '+close+' H'+x1)+
-        (w>=14?mkStroke('mk-close-dot','M'+r(x)+' '+close+' h0'):'');
+      return mkStroke(slotW>=14?'mk-close':'mk-close mk-close-dense','M'+r(x)+' '+close+' h0');
     }
     const yOpen=r(s.y(c.open)), yHi=r(s.y(c.high)), yLo=r(s.y(c.low));
     const top=Math.min(yOpen,close), bot=Math.max(yOpen,close), bh=Math.max(bot-top,2);
@@ -4835,6 +4911,36 @@ function mkMarks(v,s){
       mkStroke('mk-open','M'+r(x-tickW/2)+' '+yOpen+' H'+r(x))+
       mkStroke('mk-close','M'+r(x)+' '+close+' H'+r(x+tickW/2));
   }).join('');
+}
+/* Close view: one bold line per run of neighbouring stored intervals. A run
+   ends at every missing interval, so the line never bridges a gap and never
+   invents a value between two closes. Returns the runs for tests. */
+function mkCloseRuns(v){
+  const runs=[]; let cur=[];
+  for(const c of v.rows){
+    if(c.live||c.cache||c.source==='taostats') continue;
+    if(cur.length&&c.t-cur[cur.length-1].t>v.step){ runs.push(cur); cur=[]; }
+    cur.push(c);
+  }
+  if(cur.length) runs.push(cur);
+  return runs;
+}
+function mkCloseLine(v,s){
+  if(v.mode!=='close') return '';
+  const r=mkRound, runs=mkCloseRuns(v);
+  let out='';
+  for(const g of runs){
+    if(g.length<2) continue;
+    const pts=g.map(c=>[r(mkMarkX(v,c)),r(s.y(c.close))]);
+    const line='M'+pts.map(p=>p[0]+' '+p[1]).join(' L');
+    out+='<path class="mk-close-area" d="'+line+' L'+pts[pts.length-1][0]+' '+MK_H+' L'+pts[0][0]+' '+MK_H+' Z"/>'+mkStroke('mk-close-line',line);
+  }
+  const last=runs.length?runs[runs.length-1]:null, head=last&&last[last.length-1];
+  if(head){
+    const hx=r(mkMarkX(v,head)), hy=r(s.y(head.close));
+    out+=mkStroke('mk-close-ref','M0 '+hy+' H'+MK_W)+mkStroke('mk-close-head','M'+hx+' '+hy+' h0')+mkStroke('mk-close-head-core','M'+hx+' '+hy+' h0');
+  }
+  return out;
 }
 function mkBars(v){
   const slotW=v.step/Math.max(v.x1-v.x0,v.step)*MK_W;
@@ -4968,11 +5074,11 @@ function mkLegend(v){
   }else if(cached) parts.push(['●','range','Cached close, USD']);
   else{
     if(v.mode==='range') parts.push(['↕','range','Low to high'],['▮','up','Body: open to close (accent up, secondary down)'],['─┤','range','Left tick: open'],['├─','close','Right tick: close']);
-    else parts.push(['━','close','Interval close, USD']);
+    else parts.push(['━','close','Close, USD · joins neighbours only'],['◉','close','Latest close']);
     parts.push(['●','range',v.mode==='range'?'Pool sample or close without OHLC':'Pool sample']);
   }
   if(v.mode==='tape'&&v.maxVol!=null) parts.push(['━','volume',v.maxVol?'Volume bar relative to largest in range':'All reported volumes are zero']);
-  if(v.mode!=='tape'&&v.mode!=='live'&&v.maxVol!=null) parts.push(['▮','volume','Lower bars: reported volume, USD · baseline tick: zero']);
+  if(v.mode!=='tape'&&v.mode!=='live'&&v.maxVol!=null) parts.push(['▮','volume','Volume bars, USD · tick: zero']);
   if(v.gaps.length&&v.mode!=='live') parts.push(['···','gap','No stored interval']);
   return parts.map(([glyph,cls,label])=>'<span><b class="mk-legend-glyph '+cls+'" aria-hidden="true">'+esc(glyph)+'</b>'+esc(label)+'</span>').join('');
 }
@@ -4983,11 +5089,11 @@ function mkDrawTime(v){
   const axis=t=>t>=1000?mkCompact(t):'$'+(t<.001?t.toExponential(2):t.toFixed(dp));
   const seen=new Set(), ticks=s?[0,1,2,3].map(k=>s.lo+delta*(k+.5))
     .map(t=>[r(s.y(t)),axis(t)]).filter(([,label])=>!seen.has(label)&&seen.add(label)):[];
-  const defs=v.mode==='close'&&s?'<defs><linearGradient id="mk-col-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style="stop-color:var(--accent);stop-opacity:.30"/><stop offset="100%" style="stop-color:var(--accent);stop-opacity:.02"/></linearGradient></defs>':
+  const defs=v.mode==='close'&&s?'<defs><linearGradient id="mk-area-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style="stop-color:var(--accent);stop-opacity:.22"/><stop offset="100%" style="stop-color:var(--accent);stop-opacity:0"/></linearGradient></defs>':
     live&&s?'<defs><linearGradient id="mk-live-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style="stop-color:var(--accent);stop-opacity:.28"/><stop offset="100%" style="stop-color:var(--accent);stop-opacity:.02"/></linearGradient></defs>':'';
   const vgrid=v.x1>v.x0&&(v.rows.length||v.gaps.length)?[250,500,750].map(x=>'<line class="mk-vgrid" x1="'+x+'" x2="'+x+'" y1="0" y2="'+MK_H+'"/>').join(''):'';
   mkHTML('mk-chart',defs+vgrid+ticks.map(([y])=>'<line class="mk-grid" x1="0" x2="'+MK_W+'" y1="'+y+'" y2="'+y+'"/>').join('')+
-    mkGapMarks(v)+(s&&live?mkLiveSegments(v,s):'')+(s?mkMarks(v,s):''));
+    mkGapMarks(v)+(s&&live?mkLiveSegments(v,s):'')+(s?mkCloseLine(v,s)+mkMarks(v,s):''));
   mkHTML('mk-yl',ticks.map(([y,label])=>'<span style="top:'+r(y/MK_H*100)+'%">'+label+'</span>').join(''));
   const badge=document.getElementById('mk-live-badge');
   if(badge){
@@ -5047,7 +5153,7 @@ function mkRender(){
   mkHide('mk-live-bar',!live);
   if(live){
     const lb=mkLiveBarText(v);
-    mkHTML('mk-live-bar','<span class="mk-watch-pill '+(lb.watched?'is-watched':'is-idle')+'">'+(lb.watched?'● ':'○ ')+esc(lb.cad)+'</span>'+
+    mkHTML('mk-live-bar','<span class="mk-watch-pill '+(lb.watched?'is-watched':'is-idle')+'"><i class="mk-watch-dot" aria-hidden="true"></i>'+esc(lb.cad)+'</span>'+
       '<span>Last update: '+esc(lb.upd)+esc(lb.rmNote)+'</span>');
   }
   mkSet('mk-source',mkSourceText(v)+(!live&&MK.err&&v.rows.length?' '+MK.err:''));
@@ -5086,7 +5192,8 @@ function mkTile(v,s,i){
   const caption=mk?'<span class="'+mk.cls+'">'+mk.glyph+'</span> '+esc(mk.text):
     !c?'··· Gap':c.cache?'● Close only':c.source==='taostats'?'● Pool sample':'— No move data';
   const px=c?'<span class="mk-tile-px">Close '+esc(mkUsd(c.close))+'</span>':'<span class="mk-tile-px">No interval stored</span>';
-  const volume=c&&c.volume!=null?'<div class="mk-meter"><i style="width:'+mkRound(c.volume/(v.maxVol||1)*100)+'%"></i></div>':'';
+  const volume=c&&c.volume!=null?'<span class="mk-tile-vol"><span>Vol</span><b>'+esc(mkCompact(c.volume))+'</b></span>'+
+    '<div class="mk-meter"><i style="width:'+mkRound(c.volume/(v.maxVol||1)*100)+'%"></i></div>':'';
   const tone=!c?' mk-tile-gap':mk?' mk-tile-'+mk.cls:'';
   return '<div class="mk-tile'+tone+'" data-mk-stop="'+i+'"><span class="mk-at">'+esc(time)+
     '</span><span class="mk-move">'+caption+'</span>'+px+volume+'</div>';
@@ -5352,7 +5459,7 @@ function mkLoadLive(){
       }
       MK.live=nextPts; MK.pool=d.pool||null; MK.interval=d.intervalSeconds; MK.liveLoaded=true; MK.liveLoading=false; MK.liveErr=false;
       mkRender();
-      if(isNew){ mkFlash('mk-range-last',MK.liveNew.dir); mkFlash('mk-last',MK.liveNew.dir); }
+      if(isNew){ mkFlash('mk-range-last',MK.liveNew.dir); mkFlash('mk-last',MK.liveNew.dir); mkFlash('mk-live-badge',MK.liveNew.dir); }
     }).catch(()=>{ MK.liveLoading=false; MK.liveErr=true; if(MK_MODE==='live') mkRender(); });
 }
 function mkLiveTick(){
@@ -5792,21 +5899,21 @@ function renderLiveActivity(){
           const dirTxt=isBuy?'▲ BUY':'▼ SELL';
           const hasUrl=typeof tr.explorerUrl==='string'&&LA_EXPLORER_RE.test(tr.explorerUrl);
           const linkHtml=hasUrl
-            ?'<a class="la-tx-link" href="'+esc(tr.explorerUrl)+'" target="_blank" rel="noopener noreferrer">'+esc(tr.txId)+' &nearr;</a>'
+            ?'<a class="la-tx-link" title="'+esc(tr.txId)+'" href="'+esc(tr.explorerUrl)+'" target="_blank" rel="noopener noreferrer">'+esc(tr.txId)+' &nearr;</a>'
             :tr.txId
               ?'<code class="la-tx-hash" title="Copyable transaction hash">'+esc(tr.txId)+'</code> <span class="la-win-meta">verified explorer link unavailable</span>'
               :'<span>—</span>';
           const amt=laFmtAmt(tr.alphaAmount,'α')+' / '+laFmtAmt(tr.taoAmount,'TAO');
           const usd=tr.volumeUsd!=null?mkUsd(tr.volumeUsd):'—';
           const aria=dirTxt+' '+amt+' ('+usd+') at '+(tr.timeIso||mkIso(tr.t))+', trader '+(tr.trader||'unknown')+', source '+(tr.source||tsrc);
-          return '<div class="la-tx-row" role="listitem" tabindex="0" data-la-tx="'+i+'" aria-label="'+esc(aria)+'"'+
+          return '<div class="la-tx-row '+(isBuy?'la-row-buy':'la-row-sell')+'" role="listitem" tabindex="0" data-la-tx="'+i+'" aria-label="'+esc(aria)+'"'+
             ' onfocus="laPickTx('+i+')" onpointerenter="laPickTx('+i+')">'+
-            '<div>'+esc(tfWhen(tr.t))+'</div>'+
-            '<div><span class="la-dir '+dirCls+'">'+dirTxt+'</span></div>'+
-            '<div>'+esc(amt)+'</div>'+
-            '<div>'+esc(usd)+'</div>'+
-            '<div title="'+esc(tr.trader||'')+'">'+esc(laShortAddr(tr.trader))+'</div>'+
-            '<div>'+linkHtml+'</div></div>';
+            '<div class="la-c-time">'+esc(tfWhen(tr.t))+'</div>'+
+            '<div class="la-c-dir"><span class="la-dir '+dirCls+'">'+dirTxt+'</span></div>'+
+            '<div class="la-c-amt">'+esc(amt)+'</div>'+
+            '<div class="la-c-usd">'+esc(usd)+'</div>'+
+            '<div class="la-c-trader" title="'+esc(tr.trader||'')+'">'+esc(laShortAddr(tr.trader))+'</div>'+
+            '<div class="la-c-tx">'+linkHtml+'</div></div>';
         }).join('')+'</div>';
     }else{
       txWrap.innerHTML='<div class="la-unavail">Individual transactions unavailable from this source'+(d.tradesError?' (last fetch failed)':'')+
@@ -5933,7 +6040,7 @@ function taoLiveSegments(v,s){
   const isNew=TAO.liveNew&&TAO.liveNew.t===head.t;
   if(isNew&&!reduced&&v.rows.length>1){
     const prev=v.rows[v.rows.length-2];
-    if(head.t-prev.t<=MK_LIVE_GAP) out+=mkStroke('mk-live-trail','M'+r(mkMarkX(v,prev))+' '+r(s.y(prev.close))+' L'+hx+' '+hy);
+    if(head.t-prev.t<=MK_LIVE_GAP){ const seg='M'+r(mkMarkX(v,prev))+' '+r(s.y(prev.close))+' L'+hx+' '+hy; out+=mkStroke('mk-live-trail',seg)+mkLiveExtend(seg); }
   }
   if(!reduced){
     out+=mkStroke('mk-live-head-pulse','M'+hx+' '+hy+' h0');
@@ -5948,11 +6055,11 @@ function taoDrawTime(v){
   const delta=s?(s.hi-s.lo)/4:0, dp=Math.min(4,Math.max(2,Math.ceil(-Math.log10(delta||1))+1));
   const axis=t=>'$'+t.toFixed(dp);
   const seen=new Set(), ticks=s?[0,1,2,3].map(k=>s.lo+delta*(k+.5)).map(t=>[r(s.y(t)),axis(t)]).filter(([,l])=>!seen.has(l)&&seen.add(l)):[];
-  const defs=v.mode==='close'&&!live&&s?'<defs><linearGradient id="mk-col-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style="stop-color:var(--accent);stop-opacity:.30"/><stop offset="100%" style="stop-color:var(--accent);stop-opacity:.02"/></linearGradient></defs>':
+  const defs=v.mode==='close'&&!live&&s?'<defs><linearGradient id="mk-area-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style="stop-color:var(--accent);stop-opacity:.22"/><stop offset="100%" style="stop-color:var(--accent);stop-opacity:0"/></linearGradient></defs>':
     live&&s?'<defs><linearGradient id="mk-live-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style="stop-color:var(--accent);stop-opacity:.28"/><stop offset="100%" style="stop-color:var(--accent);stop-opacity:.02"/></linearGradient></defs>':'';
   const vgrid=v.x1>v.x0&&(v.rows.length||v.gaps.length)?[250,500,750].map(x=>'<line class="mk-vgrid" x1="'+x+'" x2="'+x+'" y1="0" y2="'+MK_H+'"/>').join(''):'';
   mkHTML('tao-chart',defs+vgrid+ticks.map(([y])=>'<line class="mk-grid" x1="0" x2="'+MK_W+'" y1="'+y+'" y2="'+y+'"/>').join('')+
-    mkGapMarks(v)+(s&&live?taoLiveSegments(v,s):'')+(s?mkMarks(v,s):''));
+    mkGapMarks(v)+(s&&live?taoLiveSegments(v,s):'')+(s&&!live?mkCloseLine(v,s):'')+(s?mkMarks(v,s):''));
   mkHTML('tao-yl',ticks.map(([y,l])=>'<span style="top:'+r(y/MK_H*100)+'%">'+l+'</span>').join(''));
   const badge=document.getElementById('tao-live-badge');
   if(badge){
@@ -6086,7 +6193,7 @@ function taoRender(){
   mkHide('tao-live-bar',!v.effectiveLive);
   if(v.effectiveLive){
     const lb=mkLiveBarText(v);
-    mkHTML('tao-live-bar','<span class="mk-watch-pill '+(lb.watched?'is-watched':'is-idle')+'">'+(lb.watched?'● ':'○ ')+esc(lb.cad)+'</span>'+
+    mkHTML('tao-live-bar','<span class="mk-watch-pill '+(lb.watched?'is-watched':'is-idle')+'"><i class="mk-watch-dot" aria-hidden="true"></i>'+esc(lb.cad)+'</span>'+
       '<span>Last update: '+esc(lb.upd)+esc(lb.rmNote)+'</span>');
   }
   mkSet('tao-xcap',v.stops.length?'Time axis: '+(v.effectiveLive?'quote timestamp':'interval start')+', '+zone+'. Right axis: USD.':'');
@@ -6171,7 +6278,7 @@ function taoLoadLive(){
       TAO.cgLatency=d.coingeckoLatency??null; TAO.cgChecked=d.coingeckoChecked||0;
       TAO.liveLoaded=true; TAO.liveLoading=false; TAO.liveErr=false;
       taoRender();
-      if(isNew) mkFlash('tao-range-last',TAO.liveNew.dir);
+      if(isNew){ mkFlash('tao-range-last',TAO.liveNew.dir); mkFlash('tao-live-badge',TAO.liveNew.dir); }
     }).catch(()=>{ TAO.liveLoading=false; TAO.liveErr=true; taoRender(); });
 }
 function taoSelectView(mode){
@@ -6197,11 +6304,9 @@ function renderTaoMarkets(){
 /* Stored-state-only Sources page. Reads /api/sources-status without triggering
    any external probe request. */
 let SRC_PAGE={data:null,pick:-1,err:''};
-const SRC_STATE_GLYPH={healthy:'●',cooldown:'◐','rate-limited':'▲',unavailable:'✕','never checked':'○'};
 function srcStateBadge(st){
   const key=st||'never checked', cls='src-st-'+key.replace(/\s+/g,'-');
-  const g=SRC_STATE_GLYPH[key]||'○';
-  return '<span class="src-badge '+esc(cls)+'">'+g+' '+esc(key)+'</span>';
+  return '<span class="src-badge '+esc(cls)+'"><i class="src-dot" aria-hidden="true"></i>'+esc(key)+'</span>';
 }
 function srcStatusReadout(){
   const ro=document.getElementById('src-readout'); if(!ro) return;
@@ -6264,7 +6369,7 @@ function srcStatusRender(){
     return '<div class="src-row" role="listitem" tabindex="0" data-src-idx="'+i+'" aria-label="'+esc(aria)+'"'+
       ' onfocus="srcStatusPick('+i+')" onpointerenter="srcStatusPick('+i+')">'+
       '<div><span class="src-cell-label">Family:</span>'+esc(s.family)+'</div>'+
-      '<div><span class="src-cell-label">Endpoint:</span><strong>'+esc(s.endpoint+roleTag)+'</strong>'+(s.host?'<span class="src-ep-host">'+esc(s.host)+'</span>':'')+'</div>'+
+      '<div class="src-c-ep"><span class="src-cell-label">Endpoint:</span><strong title="'+esc(s.endpoint+roleTag)+'">'+esc(s.endpoint+roleTag)+'</strong>'+(s.host?'<span class="src-ep-host" title="'+esc(s.host)+'">'+esc(s.host)+'</span>':'')+'</div>'+
       '<div><span class="src-cell-label">Capability:</span>'+esc(s.capability)+'</div>'+
       '<div>'+srcStateBadge(s.state)+'</div>'+
       '<div><span class="src-cell-label">Latency:</span>'+esc(lat)+'</div>'+
