@@ -172,6 +172,61 @@ MK_RANGE = '7d'; MK.raw = mkView('7d', now); MS.key = ''; msRender(); msRender()
 assert(asked.filter(u => u === '/api/tao-archive?timeframe=4h').length === 1, 'one 4h archive request: ' + JSON.stringify(asked));
 assert(MS.hits.every(h => h.panel !== 'tao') && svg().includes('TAO / USD · 7D'), 'no 30m rows reused for 7D');
 
+/* F4: Compare source line is honest when TAO has zero rows vs populated rows */
+assert(els['ms-src'].textContent.includes('TAO: no stored rows for this range (from /api/tao-archive)'), 'empty TAO archive source line: ' + els['ms-src'].textContent);
+assert(!els['ms-src'].textContent.includes('TAO: stored 4-hour intervals'), 'must not claim stored TAO intervals when empty: ' + els['ms-src'].textContent);
+const liveEmptySrc = msSourceLine({sn: MS.views.sn, tao: {effectiveLive: true, noHist: true, tf: '30m', rows: []}});
+assert(liveEmptySrc.includes('TAO: no live quotes for this range (from /api/tao-live)'), 'empty live TAO source line: ' + liveEmptySrc);
+const livePopSrc = msSourceLine({sn: MS.views.sn, tao: {effectiveLive: true, noHist: true, tf: '30m', rows: [{t: now, close: 400}]}});
+assert(livePopSrc.includes('TAO: /api/tao-live (current quote only; no stored TAO history)'), 'live TAO source line: ' + livePopSrc);
+MK_RANGE = '24h'; MK.raw = mkView('24h', now); MS.key = ''; msRender();
+assert(els['ms-src'].textContent.includes('TAO: stored 30-minute intervals from /api/tao-archive'), 'populated TAO archive source line: ' + els['ms-src'].textContent);
+
+/* F6b: Compare vertical grid lines stay strictly inside each panel and never cross the inter-panel dead space */
+const vgrids = [...svg().matchAll(/<line class="ms-vgrid" x1="([\d.]+)" x2="([\d.]+)" y1="([\d.]+)" y2="([\d.]+)"\/>/g)]
+  .map(m => ({x: +m[1], y1: +m[3], y2: +m[4]}));
+assert(vgrids.length >= 4, 'compare draws vertical gridlines in both panels: ' + vgrids.length);
+const [p1Top, p1Bot] = MS.plot.panels.sn, [p2Top, p2Bot] = MS.plot.panels.tao;
+assert(vgrids.some(g => g.y1 === p1Top && g.y2 === p1Bot), 'panel 1 vgrids present');
+assert(vgrids.some(g => g.y1 === p2Top && g.y2 === p2Bot), 'panel 2 vgrids present');
+for (const g of vgrids) {
+  const inP1 = g.y1 >= p1Top && g.y2 <= p1Bot;
+  const inP2 = g.y1 >= p2Top && g.y2 <= p2Bot;
+  assert(inP1 || inP2, 'vgrid crosses inter-panel dead space: ' + JSON.stringify(g) + ' vs p1=' + p1Top + '..' + p1Bot + ' p2=' + p2Top + '..' + p2Bot);
+}
+
+/* F6a: msGap omits or shortens labels that would overhang narrow bands while keeping gaps non-interactive */
+assert(!msGap(10, 40, 28, 120, 'no stored interval').includes('ms-gap-label'), 'very narrow gap band has no text label');
+assert(msGap(10, 40, 70, 120, 'no stored interval').includes('>gap<'), 'medium gap band uses short gap label instead of overhanging');
+assert(!msGap(10, 40, 70, 120, 'no stored interval').includes('no stored interval'), 'medium gap band does not draw overhanging long label');
+assert(msGap(10, 40, 180, 120, 'no stored interval').includes('>no stored interval<'), 'wide gap band draws full label');
+assert(msGap(10, 40, 70, 120, 'no stored interval').includes('pointer-events="none"'), 'gap band stays non-interactive');
+
+/* F3: panel labels stay single-line at 1440px and wrap cleanly at 449px without clipping or removing source text */
+els['ms-stage'].clientWidth = 1440;
+for (const st of ['terminal', 'heatmap', 'pulse', 'compare']) {
+  msSelectStyle(st);
+  assert(!svg().includes('ms-pl-wrap'), st + ' stays single-line at 1440px');
+  assert(svg().includes('class="ms-pl-src"'), st + ' keeps source tspan at 1440px');
+}
+els['ms-stage'].clientWidth = 449;
+for (const st of ['terminal', 'heatmap', 'pulse', 'compare']) {
+  msSelectStyle(st);
+  assert(svg().includes('class="ms-pl ms-pl-wrap"'), st + ' wraps panel label at 449px');
+  assert(svg().includes('<tspan class="ms-pl-src" x="8" dy="14.5">'), st + ' wraps source tspan onto second line at 449px');
+  assert(els['ms-src'].textContent.includes('/api/'), st + ' keeps full source line below chart at 449px');
+  const wrappedSrcs = [...svg().matchAll(/<tspan class="ms-pl-src" x="8" dy="14\.5">([^<]+)<\/tspan>/g)].map(m => m[1]);
+  assert(wrappedSrcs.length >= 1, st + ' has wrapped source text at 449px');
+  for (const s of wrappedSrcs) {
+    assert(s.length * 7.2 <= 449 - 16 + 0.01, st + ' wrapped source fits within 449px viewBox: ' + s);
+  }
+}
+/* ultra-long source truncates with ellipsis rather than overflowing a narrow stage */
+const longLbl = msPanelLabel(8, 18, 'SN25 α / USD', 'stored 4-hour intervals (4h) · stale window', 'Source: bittensor-rpc (OnFinality) 120 · geckoterminal 45 · coingecko 12 via /api/price-archive', 433);
+assert(longLbl.includes('ms-pl-wrap') && longLbl.includes('…'), 'overlong label wraps and trims cleanly: ' + longLbl);
+els['ms-stage'].clientWidth = 1000;
+msSelectStyle('compare');
+
 /* unknown styles are ignored */
 msSelectStyle('candles3d');
 assert(MS_STYLE === 'compare', 'unknown style ignored');

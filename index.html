@@ -117,6 +117,7 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .ms-svg .ms-pl-name{fill:var(--ms-head);font-weight:700;font-size:13.5px}
 .ms-svg .ms-pl-kind{fill:var(--ms-up);font-weight:600}
 .ms-svg .ms-pl-src{fill:var(--ms-muted)}
+.ms-svg .ms-pl-wrap .ms-pl-src{font-size:11.5px}
 .ms-svg .ms-lane-label{fill:var(--ms-muted);font-size:11.5px}
 .ms-svg .ms-empty{fill:var(--ms-muted);font-size:14px}
 .ms-svg .ms-gap rect{fill:url(#ms-hatch);stroke:#2a3a57;stroke-width:1;stroke-dasharray:3 3}
@@ -7083,6 +7084,7 @@ function msPriceAxis(s,x,n){
 }
 function msTimeAxis(x0,x1,range,live,L,R,y,bottomGrid,topGrid){
   if(!(x1>x0)) return '';
+  const spans=Array.isArray(bottomGrid)?bottomGrid:[[topGrid,bottomGrid]];
   const span=x1-x0, n=Math.max(2,Math.min(6,Math.floor((R-L)/150)+1)), seen=new Set();
   const fmt=t=>live?(span>=86400?mkFmt(t,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):
     mkFmt(t,{hour:'numeric',minute:'2-digit',second:span<600?'2-digit':undefined})):mkTick(t,range,span);
@@ -7091,25 +7093,50 @@ function msTimeAxis(x0,x1,range,live,L,R,y,bottomGrid,topGrid){
     const t=x0+span*k/(n-1), x=msR(L+(R-L)*k/(n-1)), txt=fmt(t);
     if(seen.has(txt)) continue; seen.add(txt);
     const anchor=k===0?'start':k===n-1?'end':'middle';
-    if(k>0&&k<n-1) out+='<line class="ms-vgrid" x1="'+x+'" x2="'+x+'" y1="'+msR(topGrid)+'" y2="'+msR(bottomGrid)+'"/>';
+    if(k>0&&k<n-1){
+      for(const [y0,y1] of spans) out+='<line class="ms-vgrid" x1="'+x+'" x2="'+x+'" y1="'+msR(y0)+'" y2="'+msR(y1)+'"/>';
+    }
     out+='<text class="ms-ax ms-ax-x" x="'+x+'" y="'+msR(y)+'" text-anchor="'+anchor+'">'+esc(txt)+'</text>';
   }
   return out;
 }
-/* a gap band: hatched, muted, labelled when wide enough, and never a hit target */
+/* a gap band: hatched, muted, labelled only when the text fits, and never a hit target */
 function msGap(x,y,w,h,label){
   const W=Math.max(w,1.5);
+  let txt='';
+  if(label&&h>=16){
+    if(W>=label.length*7.6+12) txt=label;
+    else if(W>=40) txt='gap';
+  }
   return '<g class="ms-gap" pointer-events="none"><rect x="'+msR(x)+'" y="'+msR(y)+'" width="'+msR(W)+'" height="'+msR(h)+'"/>'+
-    (W>=46&&label?'<text class="ms-gap-label" x="'+msR(x+W/2)+'" y="'+msR(y+h/2+4)+'" text-anchor="middle">'+esc(label)+'</text>':'')+'</g>';
+    (txt?'<text class="ms-gap-label" x="'+msR(x+W/2)+'" y="'+msR(y+h/2+4)+'" text-anchor="middle">'+esc(txt)+'</text>':'')+'</g>';
 }
 function msDefs(){
   return '<defs><pattern id="ms-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'+
     '<line x1="0" y1="0" x2="0" y2="6" class="ms-hatch-line"/></pattern>'+
     '<linearGradient id="ms-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" class="ms-fill-a"/><stop offset="100%" class="ms-fill-b"/></linearGradient></defs>';
 }
-function msPanelLabel(x,y,name,kind,src){
-  return '<text class="ms-pl" x="'+msR(x)+'" y="'+msR(y)+'"><tspan class="ms-pl-name">'+esc(name)+'</tspan>'+
-    '<tspan class="ms-pl-kind" dx="10">'+esc(kind)+'</tspan><tspan class="ms-pl-src" dx="10">'+esc(src)+'</tspan></text>';
+function msTrim(s,maxPx,cw){
+  if(!s||!(maxPx>0)) return '';
+  const n=Math.floor(maxPx/cw);
+  if(s.length<=n) return s;
+  return n<=1?'':s.slice(0,Math.max(1,n-1)).trimEnd()+'…';
+}
+function msPanelLabelFits(name,kind,src,maxW){
+  if(!(maxW>0)) return true;
+  const nw=name.length*8.4, kw=kind?10+kind.length*7.8:0, sw=src?10+src.length*7.8:0;
+  return nw+kw+sw<=maxW;
+}
+function msPanelLabel(x,y,name,kind,src,maxW){
+  const rx=msR(x), ry=msR(y);
+  if(!(maxW>0)||msPanelLabelFits(name,kind,src,maxW)){
+    return '<text class="ms-pl" x="'+rx+'" y="'+ry+'"><tspan class="ms-pl-name">'+esc(name)+'</tspan>'+
+      '<tspan class="ms-pl-kind" dx="10">'+esc(kind)+'</tspan><tspan class="ms-pl-src" dx="10">'+esc(src)+'</tspan></text>';
+  }
+  const nw=name.length*8.4, kindTxt=msTrim(kind,maxW-nw-10,7.8), srcTxt=msTrim(src,maxW,7.2);
+  return '<text class="ms-pl ms-pl-wrap" x="'+rx+'" y="'+ry+'"><tspan class="ms-pl-name">'+esc(name)+'</tspan>'+
+    (kindTxt?'<tspan class="ms-pl-kind" dx="10">'+esc(kindTxt)+'</tspan>':'')+
+    (srcTxt?'<tspan class="ms-pl-src" x="'+rx+'" dy="14.5">'+esc(srcTxt)+'</tspan>':'')+'</text>';
 }
 function msKindLabel(v,asset){
   if(!v.rows.length) return 'no data in range';
@@ -7123,9 +7150,11 @@ function msEmpty(W,H,msg){
 }
 /* ---- Terminal ---- */
 function msTerminal(v,W){
-  const H=430, L=8, R=W-MS_RA-MS_PROFILE, top=MS_TOP+8, pBot=300, vTop=316, vBot=370, axisY=392;
+  const L=8, maxW=W-L-8, name='SN25 α / USD', kind=msKindLabel(v,'sn'), src=msSrcLabel(v);
+  const extra=msPanelLabelFits(name,kind,src,maxW)?0:14;
+  const H=430+extra, R=W-MS_RA-MS_PROFILE, top=MS_TOP+8+extra, pBot=300+extra, vTop=316+extra, vBot=370+extra, axisY=392+extra;
   const hits=[];
-  let out=msPanelLabel(L,18,'SN25 α / USD',msKindLabel(v,'sn'),msSrcLabel(v));
+  let out=msPanelLabel(L,18,name,kind,src,maxW);
   if(!v.rows.length) return {svg:out+msEmpty(W,H/2,mkEmpty(v)),hits,H};
   const s=msScale(v.rows,true,top,pBot), X=t=>L+(R-L)*(v.x1===v.x0?.5:(t-v.x0)/(v.x1-v.x0));
   const slot=Math.max(1,X(v.x0+v.step)-X(v.x0)), bw=Math.max(1.6,Math.min(22,slot*.62));
@@ -7178,9 +7207,10 @@ function msTerminal(v,W){
 /* ---- Heatmap ---- */
 function msHeatCols(v){ return {'5m':12,'1h':24,'4h':42,'1d':14}[v.tf]||24; }
 function msHeatmap(v,W){
-  const hits=[], L=8, labelW=118, R=W-8, top=MS_TOP+10;
-  let out=msPanelLabel(L,18,'SN25 α / USD',msKindLabel(v,'sn'),msSrcLabel(v));
-  if(!v.rows.length) return {svg:out+msEmpty(W,140,mkEmpty(v)),hits,H:220};
+  const hits=[], L=8, labelW=118, R=W-8, maxW=W-L-8, name='SN25 α / USD', kind=msKindLabel(v,'sn'), src=msSrcLabel(v);
+  const extra=msPanelLabelFits(name,kind,src,maxW)?0:14, top=MS_TOP+10+extra;
+  let out=msPanelLabel(L,18,name,kind,src,maxW);
+  if(!v.rows.length) return {svg:out+msEmpty(W,140+extra,mkEmpty(v)),hits,H:220+extra};
   /* slots: every step of the window for stored intervals, so a gap keeps its place */
   const slots=[];
   if(v.source==='archive'){
@@ -7233,8 +7263,10 @@ function msPulseDomain(v,lb){
   return {x0:v.x0,x1:Math.max(v.x1,Math.ceil((end+1)/60)*60)};
 }
 function msPulse(v,W){
-  const H=380, L=8, R=W-MS_RA, top=MS_TOP+16, bot=322, axisY=346, hits=[];
-  let out=msPanelLabel(L,18,'SN25 α / USD',msKindLabel(v,'sn'),v.rows.length?'Source: '+srcCounts(v.rows)+' via /api/price-live':'Source: /api/price-live');
+  const L=8, R=W-MS_RA, maxW=W-L-8, name='SN25 α / USD', kind=msKindLabel(v,'sn'), src=v.rows.length?'Source: '+srcCounts(v.rows)+' via /api/price-live':'Source: /api/price-live';
+  const extra=msPanelLabelFits(name,kind,src,maxW)?0:14;
+  const H=380+extra, top=MS_TOP+16+extra, bot=322+extra, axisY=346+extra, hits=[];
+  let out=msPanelLabel(L,18,name,kind,src,maxW);
   if(!v.rows.length) return {svg:out+msEmpty(W,H/2,mkEmpty(v)),hits,H};
   const lb=mkLiveBarText(v,MK), dom=msPulseDomain(v,lb), s=msScale(v.rows,false,top,bot);
   const X=t=>L+(R-L)*(dom.x1===dom.x0?.5:(t-dom.x0)/(dom.x1-dom.x0));
@@ -7302,10 +7334,12 @@ function msCompareViews(){
   const sn=MK.raw?mkPresent(MK.raw,'close'):null;
   return {sn,tao:msCompareTao()};
 }
-function msLinePanel(v,asset,X,L,R,top,bot,hits,name){
+function msLinePanel(v,asset,X,L,R,top,bot,hits,name,maxW){
   let out='';
   const live=v.mode==='live'||v.effectiveLive, src=live?(asset==='tao'?'/api/tao-live':'/api/price-live'):(asset==='tao'?'/api/tao-archive':v.source==='cache'?'/api/price-history':'/api/price-archive');
-  out+=msPanelLabel(L,top-10,name,msKindLabel(v,asset),(v.rows.length?'Source: '+srcCounts(v.rows):'Source: —')+' · '+src);
+  const kind=msKindLabel(v,asset), srcTxt=(v.rows.length?'Source: '+srcCounts(v.rows):'Source: —')+' · '+src;
+  const labelY=top-(msPanelLabelFits(name,kind,srcTxt,maxW)?10:24);
+  out+=msPanelLabel(L,labelY,name,kind,srcTxt,maxW);
   out+='<rect class="ms-panel" x="'+L+'" y="'+top+'" width="'+msR(R-L)+'" height="'+msR(bot-top)+'"/>';
   if(!v.rows.length) return out+'<text class="ms-empty" x="'+msR((L+R)/2)+'" y="'+msR((top+bot)/2)+'" text-anchor="middle">'+esc(asset==='tao'?'No TAO/USD observation in this range.':mkEmpty(v))+'</text>';
   const s=msScale(v.rows,false,top+10,bot-10);
@@ -7333,15 +7367,15 @@ function msLinePanel(v,asset,X,L,R,top,bot,hits,name){
   return out;
 }
 function msCompare(W){
-  const {sn,tao}=MS.views, L=8, R=W-MS_RA, hits=[];
+  const {sn,tao}=MS.views, L=8, R=W-MS_RA, maxW=W-L-8, hits=[];
   const H=470, p1=[MS_TOP+12,206], p2=[262,432], axisY=456;
   const vs=[sn,tao].filter(v=>v&&v.rows.length);
   const x0=vs.length?Math.min(...vs.map(v=>v.x0)):0, x1=vs.length?Math.max(...vs.map(v=>v.x1)):1;
   const X=t=>L+(R-L)*(x1===x0?.5:(t-x0)/(x1-x0));
   let out='';
-  out+=sn?msLinePanel(sn,'sn',X,L,R,p1[0],p1[1],hits,'SN25 α / USD · '+sn.range.toUpperCase()):'';
-  out+=tao?msLinePanel(tao,'tao',X,L,R,p2[0],p2[1],hits,'TAO / USD · '+tao.range.toUpperCase()):msPanelLabel(L,p2[0]-10,'TAO / USD','not loaded','Source: —');
-  out+=vs.length?msTimeAxis(x0,x1,MK_RANGE,vs.every(v=>v.mode==='live'||v.effectiveLive),L,R,axisY,p2[1],p1[0]):'';
+  out+=sn?msLinePanel(sn,'sn',X,L,R,p1[0],p1[1],hits,'SN25 α / USD · '+sn.range.toUpperCase(),maxW):'';
+  out+=tao?msLinePanel(tao,'tao',X,L,R,p2[0],p2[1],hits,'TAO / USD · '+tao.range.toUpperCase(),maxW):msPanelLabel(L,p2[0]-(msPanelLabelFits('TAO / USD','not loaded','Source: —',maxW)?10:24),'TAO / USD','not loaded','Source: —',maxW);
+  out+=vs.length?msTimeAxis(x0,x1,MK_RANGE,vs.every(v=>v.mode==='live'||v.effectiveLive),L,R,axisY,[p1,p2]):'';
   MS.plot={kind:'x',L,R,X,x0,x1,panels:{sn:p1,tao:p2}};
   return {svg:out,hits,H};
 }
@@ -7497,7 +7531,9 @@ function msLegend(){
 function msSourceLine(views){
   const sn=views.sn, tao=views.tao;
   if(MS_STYLE==='compare'){
-    const t=tao?(tao.effectiveLive?'TAO: /api/tao-live'+(tao.noHist?' (current quote only; no stored TAO history)':''):'TAO: stored '+taoTfName(tao.tf)+' intervals from /api/tao-archive'):'TAO: not loaded';
+    const t=!tao?'TAO: not loaded':
+      tao.effectiveLive?(tao.rows.length?'TAO: /api/tao-live'+(tao.noHist?' (current quote only; no stored TAO history)':''):'TAO: no live quotes for this range (from /api/tao-live)'):
+      tao.rows.length?'TAO: stored '+taoTfName(tao.tf)+' intervals from /api/tao-archive':'TAO: no stored rows for this range (from /api/tao-archive)';
     return 'SN25: '+(sn?mkSourceText(sn).replace(/^Source: /,''):'not loaded')+' · '+t+'. The two prices are never combined.';
   }
   return sn?mkSourceText(sn):'Loading…';
