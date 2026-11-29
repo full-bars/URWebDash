@@ -1,7 +1,11 @@
 package main
 
-// The live tail: every good live quote, kept as a point after the last stored
-// candle so an open page shows the price move between closed intervals.
+// The live tail: the first successful live quote and every subsequent quote
+// whose decoded price differs from the last stored live point, kept in memory
+// after the last stored candle so an open page shows real price moves between
+// closed intervals. Polls that return an identical price (including after an
+// endpoint failover) advance the heartbeat lastChecked timestamp without
+// appending a duplicate point.
 //
 // A live point is never written to the candle archive. A candle is a closed
 // interval with an open, high, low and close from one source, and a quote taken
@@ -58,27 +62,39 @@ type liveTailPoint struct {
 }
 
 type liveTailStore struct {
-	mu     sync.Mutex
-	points []liveTailPoint
+	mu          sync.Mutex
+	points      []liveTailPoint
+	lastChecked int64
 }
 
 var liveTail = &liveTailStore{}
 
-/* add keeps one point per quote: a quote served again from the cache is not a new point */
-func (s *liveTailStore) add(doc priceDoc, at time.Time) {
+/*
+add keeps the first successful quote and appends subsequent points only when
+the decoded price differs from the last stored live point. Every valid quote
+advances lastChecked so heartbeat polls stay visible without polluting the tail.
+*/
+func (s *liveTailStore) add(doc priceDoc, at time.Time) bool {
 	if !(doc.AlphaUSD > 0) || !finite(doc.AlphaUSD) {
-		return
+		return false
 	}
 	p := liveTailPoint{T: at.Unix(), Close: doc.AlphaUSD, Source: doc.Source, Endpoint: doc.SourceEndpoint, Block: doc.Block, TaoUSDSource: doc.TAOUSDSource, Pool: doc.PoolState}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if n := len(s.points); n > 0 && s.points[n-1].T >= p.T {
-		return
+	if p.T > s.lastChecked {
+		s.lastChecked = p.T
+	}
+	if n := len(s.points); n > 0 {
+		last := s.points[n-1]
+		if last.T >= p.T || last.Close == p.Close {
+			return false
+		}
 	}
 	s.points = append(s.points, p)
 	if len(s.points) > liveTailMax {
 		s.points = append([]liveTailPoint(nil), s.points[len(s.points)-liveTailMax:]...)
 	}
+	return true
 }
 
 func (s *liveTailStore) since(t int64) []liveTailPoint {
@@ -93,10 +109,23 @@ func (s *liveTailStore) since(t int64) []liveTailPoint {
 	return out
 }
 
+func (s *liveTailStore) snapshot() (pts []liveTailPoint, lastChecked, lastChanged int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pts = make([]liveTailPoint, len(s.points))
+	copy(pts, s.points)
+	lastChecked = s.lastChecked
+	if n := len(s.points); n > 0 {
+		lastChanged = s.points[n-1].T
+	}
+	return pts, lastChecked, lastChanged
+}
+
 func (s *liveTailStore) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.points = nil
+	s.lastChecked = 0
 }
 
 /* handlePriceLive serves the retained in-memory tail and the pool state. It never starts a fetch */
@@ -106,11 +135,14 @@ func handlePriceLive(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && r.URL.Query().Get("watch") == "1" {
 		liveWatch.heartbeat(now)
 	}
+	pts, lastChecked, lastChanged := liveTail.snapshot()
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"points":          liveTail.since(0),
+		"points":          pts,
 		"maxPoints":       liveTailMax,
 		"intervalSeconds": int(liveWatch.interval(now) / time.Second),
 		"pool":            rpcLivePool.status(),
+		"lastCheckedAt":   lastChecked,
+		"lastChangedAt":   lastChanged,
 	})
 }
 

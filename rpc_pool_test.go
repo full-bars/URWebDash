@@ -599,16 +599,42 @@ func TestLiveTailKeepsQuotesApartFromArchive(t *testing.T) {
 	t.Cleanup(liveTail.reset)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	doc := priceDoc{AlphaUSD: 0.94, Source: "bittensor-rpc (B)", SourceEndpoint: "B", Block: 9, PoolState: "single endpoint B, no warm standby"}
-	liveTail.add(doc, at)
-	liveTail.add(doc, at) /* the same quote served again from cache is not a new point */
-	liveTail.add(doc, at.Add(30*time.Second))
-	liveTail.add(priceDoc{AlphaUSD: 0}, at.Add(60*time.Second))
-	pts := liveTail.since(0)
-	if len(pts) != 2 || pts[0].Endpoint != "B" || pts[1].T-pts[0].T != 30 || pts[0].Pool == "" {
+	if !liveTail.add(doc, at) {
+		t.Fatal("first quote must append")
+	}
+	if liveTail.add(doc, at) { /* the same quote served again from cache is not a new point */
+		t.Fatal("same timestamp must not append")
+	}
+	if liveTail.add(doc, at.Add(30*time.Second)) {
+		t.Fatal("identical price at a later timestamp must not append")
+	}
+	if liveTail.add(priceDoc{AlphaUSD: 0}, at.Add(45*time.Second)) {
+		t.Fatal("non-positive price must not append")
+	}
+	pts, lastChecked, lastChanged := liveTail.snapshot()
+	if len(pts) != 1 || pts[0].Endpoint != "B" || pts[0].Pool == "" {
 		t.Fatalf("tail = %+v", pts)
 	}
+	if lastChecked != at.Add(30*time.Second).Unix() || lastChanged != at.Unix() {
+		t.Fatalf("checked=%d changed=%d, want checked=%d changed=%d", lastChecked, lastChanged, at.Add(30*time.Second).Unix(), at.Unix())
+	}
+	changed := doc
+	changed.AlphaUSD = 0.95
+	changed.Block = 10
+	if !liveTail.add(changed, at.Add(60*time.Second)) {
+		t.Fatal("changed price must append")
+	}
+	pts, lastChecked, lastChanged = liveTail.snapshot()
+	if len(pts) != 2 || pts[1].T-pts[0].T != 60 || pts[1].Close != 0.95 || pts[1].Block != 10 {
+		t.Fatalf("tail after change = %+v", pts)
+	}
+	if lastChecked != at.Add(60*time.Second).Unix() || lastChanged != at.Add(60*time.Second).Unix() {
+		t.Fatalf("checked=%d changed=%d after change", lastChecked, lastChanged)
+	}
 	for i := 0; i < liveTailMax+5; i++ {
-		liveTail.add(doc, at.Add(time.Duration(100+i)*time.Minute))
+		d := doc
+		d.AlphaUSD = 1.0 + float64(i)*0.001
+		liveTail.add(d, at.Add(time.Duration(100+i)*time.Minute))
 	}
 	if n := len(liveTail.since(0)); n != liveTailMax {
 		t.Fatalf("tail holds %d, want %d", n, liveTailMax)

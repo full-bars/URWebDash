@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"os/exec"
@@ -135,20 +136,191 @@ func TestLiveWatchCadenceAndHeartbeat(t *testing.T) {
 func TestHandlePriceLive(t *testing.T) {
 	liveTail.reset()
 	t.Cleanup(liveTail.reset)
-	liveTail.add(priceDoc{AlphaUSD: 0.9, Source: "bittensor-rpc (A)", SourceEndpoint: "A", Block: 3, PoolState: "active A, warm standby B"}, time.Now())
+	at := time.Now().UTC().Truncate(time.Second)
+	liveTail.add(priceDoc{AlphaUSD: 0.9, Source: "bittensor-rpc (A)", SourceEndpoint: "A", Block: 3, PoolState: "active A, warm standby B"}, at)
 	rec := httptest.NewRecorder()
 	handlePriceLive(rec, httptest.NewRequest("GET", "/api/price-live", nil))
 	var got struct {
-		Points    []liveTailPoint `json:"points"`
-		MaxPoints int             `json:"maxPoints"`
-		Interval  int             `json:"intervalSeconds"`
-		Pool      rpcPoolStatus   `json:"pool"`
+		Points        []liveTailPoint `json:"points"`
+		MaxPoints     int             `json:"maxPoints"`
+		Interval      int             `json:"intervalSeconds"`
+		Pool          rpcPoolStatus   `json:"pool"`
+		LastCheckedAt int64           `json:"lastCheckedAt"`
+		LastChangedAt int64           `json:"lastChangedAt"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Points) != 1 || got.Points[0].Endpoint != "A" || got.Interval != 30 || got.MaxPoints != liveTailMax {
+	if len(got.Points) != 1 || got.Points[0].Endpoint != "A" || got.Interval != 30 || got.MaxPoints != liveTailMax ||
+		got.LastCheckedAt != at.Unix() || got.LastChangedAt != at.Unix() {
 		t.Fatalf("payload = %s", strings.TrimSpace(rec.Body.String()))
+	}
+}
+
+/*
+Verify change-only live-tail append semantics in Go:
+  - first successful quote appends;
+  - identical consecutive quotes advance lastCheckedAt without appending;
+  - warm RPC pool failover returning an identical decoded price does not append;
+  - one real price change appends exactly one point with its real timestamp,
+    source, endpoint and responding block;
+  - TAO live tail follows the same change-only rule.
+*/
+func TestLiveTailChangeOnlyAndFailover(t *testing.T) {
+	liveTail.reset()
+	taoLiveTail.reset()
+	t.Cleanup(func() {
+		liveTail.reset()
+		taoLiveTail.reset()
+	})
+
+	h := newPoolHarness(t, "OnFinality", "openTensor archive")
+	fx := geckoFX{Bittensor: map[string]float64{"usd": 200.0}}
+
+	// Scale u64 prices (little-endian): 0.0036 TAO/alpha => $0.720, 0.00365 TAO/alpha => $0.730.
+	priceA := "0x80ee360000000000" // 3,600,000 => 0.0036 TAO => $0.72
+	priceB := "0xd0b1370000000000" // 3,650,000 => 0.00365 TAO => $0.73
+	if got, err := decodeAlphaPrice(priceA); err != nil || got != 0.0036 {
+		t.Fatalf("decode priceA = %v, %v", got, err)
+	}
+	if got, err := decodeAlphaPrice(priceB); err != nil || got != 0.00365 {
+		t.Fatalf("decode priceB = %v, %v", got, err)
+	}
+
+	r1 := healthyReplies()
+	r1["chain_getHeader"] = rpcReply{result: map[string]any{"number": "0x64"}} // block 100
+	r1["state_call"] = rpcReply{result: priceA}
+	r2 := healthyReplies()
+	r2["chain_getHeader"] = rpcReply{result: map[string]any{"number": "0x65"}} // block 101
+	r2["state_call"] = rpcReply{result: priceA}
+
+	h.net.replies[h.eps[0].URL] = func() map[string]rpcReply { return r1 }
+	h.net.replies[h.eps[1].URL] = func() map[string]rpcReply { return r2 }
+
+	t0 := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+
+	// 1. First successful quote appends.
+	q1, err := h.pool.quote(context.Background())
+	if err != nil {
+		t.Fatalf("quote 1: %v", err)
+	}
+	h.runBG()
+	doc1 := rpcPriceDoc(q1, fx, t0)
+	doc1.PoolState = h.pool.status().text()
+	if !liveTail.add(doc1, t0) {
+		t.Fatal("first quote must append")
+	}
+	if !taoLiveTail.add(doc1, t0) {
+		t.Fatal("first TAO quote must append")
+	}
+
+	// 2. Consecutive poll with identical price does not append, advances heartbeat.
+	t1 := t0.Add(5 * time.Second)
+	q2, err := h.pool.quote(context.Background())
+	if err != nil {
+		t.Fatalf("quote 2: %v", err)
+	}
+	doc2 := rpcPriceDoc(q2, fx, t1)
+	doc2.PoolState = h.pool.status().text()
+	if liveTail.add(doc2, t1) {
+		t.Fatal("identical consecutive quote must not append")
+	}
+	if taoLiveTail.add(doc2, t1) {
+		t.Fatal("identical consecutive TAO quote must not append")
+	}
+
+	// 3. Endpoint failover returning the exact same price must not append a duplicate point.
+	t2 := t0.Add(10 * time.Second)
+	c0 := h.net.last(h.eps[0].URL)
+	c0.mu.Lock()
+	c0.replies["state_call"] = rpcReply{err: &rpcError{Code: -32000, Message: "node down"}}
+	c0.mu.Unlock()
+	q3, err := h.pool.quote(context.Background())
+	if err != nil {
+		t.Fatalf("failover quote 3: %v", err)
+	}
+	if q3.Endpoint.Label != "openTensor archive" {
+		t.Fatalf("expected failover to openTensor archive, got %s", q3.Endpoint.Label)
+	}
+	doc3 := rpcPriceDoc(q3, fx, t2)
+	doc3.PoolState = h.pool.status().text()
+	if liveTail.add(doc3, t2) {
+		t.Fatal("failover with identical price must not append")
+	}
+
+	rec := httptest.NewRecorder()
+	handlePriceLive(rec, httptest.NewRequest("GET", "/api/price-live", nil))
+	var snap struct {
+		Points        []liveTailPoint `json:"points"`
+		LastCheckedAt int64           `json:"lastCheckedAt"`
+		LastChangedAt int64           `json:"lastChangedAt"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Points) != 1 {
+		t.Fatalf("after identical + failover polls got %d points, want 1: %+v", len(snap.Points), snap.Points)
+	}
+	if snap.LastCheckedAt != t2.Unix() || snap.LastChangedAt != t0.Unix() {
+		t.Fatalf("heartbeat/change mismatch: checked=%d changed=%d, want checked=%d changed=%d",
+			snap.LastCheckedAt, snap.LastChangedAt, t2.Unix(), t0.Unix())
+	}
+
+	// 4. One real price change appends exactly one point with real timestamp, source, endpoint, block.
+	t3 := t0.Add(15 * time.Second)
+	c1 := h.net.last(h.eps[1].URL)
+	c1.mu.Lock()
+	c1.replies["chain_getHeader"] = rpcReply{result: map[string]any{"number": "0x66"}} // block 102
+	c1.replies["state_call"] = rpcReply{result: priceB}
+	c1.mu.Unlock()
+	q4, err := h.pool.quote(context.Background())
+	if err != nil {
+		t.Fatalf("changed quote 4: %v", err)
+	}
+	doc4 := rpcPriceDoc(q4, fx, t3)
+	doc4.PoolState = h.pool.status().text()
+	if !liveTail.add(doc4, t3) {
+		t.Fatal("real price change must append")
+	}
+	// Repeating the new price must not append a 3rd point.
+	t4 := t0.Add(20 * time.Second)
+	if liveTail.add(doc4, t4) {
+		t.Fatal("repeat after real change must not append")
+	}
+
+	rec2 := httptest.NewRecorder()
+	handlePriceLive(rec2, httptest.NewRequest("GET", "/api/price-live", nil))
+	if err := json.Unmarshal(rec2.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Points) != 2 {
+		t.Fatalf("after one real change got %d points, want 2: %+v", len(snap.Points), snap.Points)
+	}
+	p1 := snap.Points[1]
+	if p1.T != t3.Unix() || p1.Close != 0.73 || p1.Source != "bittensor-rpc (openTensor archive)" || p1.Endpoint != "openTensor archive" || p1.Block != 102 {
+		t.Fatalf("changed point metadata mismatch: %+v", p1)
+	}
+	if snap.LastCheckedAt != t4.Unix() || snap.LastChangedAt != t3.Unix() {
+		t.Fatalf("after change+repeat: checked=%d changed=%d, want checked=%d changed=%d",
+			snap.LastCheckedAt, snap.LastChangedAt, t4.Unix(), t3.Unix())
+	}
+
+	// TAO live endpoint also keeps only 1 point and reports distinct lastCheckedAt and lastChangedAt.
+	if got := taoLiveTail.since(0); len(got) != 1 || got[0].Close != 200.0 || got[0].T != t0.Unix() {
+		t.Fatalf("tao live tail = %+v, want 1 point at t0", got)
+	}
+	tRec := httptest.NewRecorder()
+	handleTaoLive(tRec, httptest.NewRequest("GET", "/api/tao-live", nil))
+	var taoSnap struct {
+		Points        []taoTailPoint `json:"points"`
+		LastCheckedAt int64          `json:"lastCheckedAt"`
+		LastChangedAt int64          `json:"lastChangedAt"`
+	}
+	if err := json.Unmarshal(tRec.Body.Bytes(), &taoSnap); err != nil {
+		t.Fatal(err)
+	}
+	if taoSnap.LastCheckedAt != t1.Unix() || taoSnap.LastChangedAt != t0.Unix() {
+		t.Fatalf("tao checked=%d changed=%d, want checked=%d changed=%d", taoSnap.LastCheckedAt, taoSnap.LastChangedAt, t1.Unix(), t0.Unix())
 	}
 }
 
@@ -437,6 +609,223 @@ const q = (t, c, b = 100) => ({t, close: c, source: 'bittensor-rpc (OnFinality)'
   assert.equal(MK.idx, 5, 'hovering real live quote selects it');
   assert.equal(els['mk-tip'].hidden, false);
   assert.ok(els['mk-readout'].innerHTML.includes('$0.739'));
+})().catch(e => { console.error(e); process.exitCode = 1; });
+`)
+}
+
+// Verify frontend change-only live quote behavior:
+//   - first quote appends;
+//   - identical consecutive quotes do not append, redraw, or animate;
+//   - failover returning identical price does not append, redraw, or animate;
+//   - heartbeat ("Last checked") updates on every poll while "Last price change"
+//     stays fixed and reports "unchanged since <time>" after 30s;
+//   - one real change appends exactly one point with real metadata, redraws once,
+//     animates, and resets "unchanged since";
+//   - duplicate payload after change produces zero redraw and zero animation.
+func TestMarketsLiveChangeOnlyBehavior(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	code := priceSourcesJS(t) + sliceBetween(t, indexHTML, "/* ---- markets ---- */", "/* ---- end markets ---- */")
+	csvField := sliceBetween(t, indexHTML, "function prCsvField(v){", "function prCsv(rows){")
+	escFn := sliceBetween(t, indexHTML, "const esc=s=>", "\n")
+
+	runNode(t, node, escFn+`
+const assert = require('node:assert/strict');
+const TZ = 'UTC';
+let chartWrites = 0, barHtmlWrites = 0;
+const els = {};
+const mkEl = id => {
+  let _html = '';
+  const el = {
+    id, textContent: '', className: '', hidden: false, disabled: false, style: {},
+    attrs: {}, dataset: {}, offsetWidth: 100,
+    get innerHTML(){ return _html; },
+    set innerHTML(v){
+      if (id === 'mk-chart') chartWrites++;
+      if (id === 'mk-live-bar') barHtmlWrites++;
+      _html = v;
+    },
+    setAttribute(k, v){ this.attrs[k] = v; },
+    querySelector(){ return null; },
+    getBoundingClientRect(){ return {left: 0, top: 10, width: 1000, height: 240, bottom: 250}; },
+    classList: {
+      set: new Set(),
+      add(...cs){ cs.forEach(c => this.set.add(c)); },
+      remove(...cs){ cs.forEach(c => this.set.delete(c)); },
+      contains(c){ return this.set.has(c); },
+      toggle(c, on){ on ? this.set.add(c) : this.set.delete(c); }
+    }
+  };
+  return el;
+};
+const document = {
+  activeElement: null, hidden: false,
+  getElementById(id){ return els[id] || (els[id] = mkEl(id)); },
+  querySelectorAll(){ return []; }
+};
+const localStorage = {getItem(){ return null; }, setItem(){}};
+const window = {matchMedia(){ return {matches: false}; }};
+let D = {price: {}};
+let payload = null;
+const fetch = url => {
+  if (url === '/api/price-live?watch=1') {
+    return Promise.resolve({ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(payload))});
+  }
+  return Promise.reject(new Error('unexpected fetch: ' + url));
+};
+`+csvField+code+`
+
+const count = (id, cls) => (els[id].innerHTML.match(new RegExp('class="' + cls + '"', 'g')) || []).length;
+const barSpan = cls => {
+  const m = els['mk-live-bar'].innerHTML.match(new RegExp('<span class="' + cls + '">([^<]*)</span>'));
+  return m ? m[1] : '';
+};
+const clearFlash = () => {
+  for (const id of ['mk-range-last', 'mk-last', 'mk-live-badge']) {
+    els[id].classList.remove('mk-flash-up', 'mk-flash-down', 'mk-flash-flat');
+  }
+};
+const anyFlash = () => ['mk-range-last', 'mk-last', 'mk-live-badge'].some(id =>
+  els[id].classList.contains('mk-flash-up') || els[id].classList.contains('mk-flash-down') || els[id].classList.contains('mk-flash-flat'));
+
+(async () => {
+  const t0 = Date.UTC(2030, 6, 10, 12, 0, 0) / 1000;
+  MK.now = t0;
+  MK_MODE = 'live';
+  MK_RANGE = '1h';
+  document.getElementById('section-markets').classList.add('active');
+
+  /* 0. Empty startup: waiting state, no points. */
+  payload = {points: [], intervalSeconds: 5, pool: {active: 'OnFinality', standby: 'openTensor archive'}, lastCheckedAt: 0, lastChangedAt: 0};
+  await mkLoadLive();
+  assert.equal(MK.live.length, 0);
+  assert.equal(barSpan('mk-live-checked'), 'Last checked: waiting for quotes');
+  assert.equal(barSpan('mk-live-changed'), 'Last price change: waiting for quotes');
+
+  /* 1. First successful quote appends and renders. */
+  const p0 = {t: t0, close: 0.720, source: 'bittensor-rpc (OnFinality)', endpoint: 'OnFinality', block: 50, taoUsdSource: 'coingecko'};
+  const writes0 = chartWrites;
+  payload = {points: [p0], intervalSeconds: 5, pool: {active: 'OnFinality', standby: 'openTensor archive'}, lastCheckedAt: t0, lastChangedAt: t0};
+  await mkLoadLive();
+  assert.equal(MK.live.length, 1, 'first quote appends');
+  assert.equal(MK.view.rows.length, 1);
+  assert.equal(count('mk-chart', 'mk-quote'), 1);
+  assert.equal(chartWrites, writes0 + 1, 'first quote draws chart once');
+  assert.ok(barSpan('mk-live-checked').includes(mkIso(t0)), 'heartbeat shows first check time');
+  assert.ok(barSpan('mk-live-changed').includes(mkIso(t0)), 'price change shows first quote time');
+  assert.ok(!barSpan('mk-live-changed').includes('unchanged since'), 'not unchanged immediately');
+
+  /* 2. Identical consecutive quote (same price, newer timestamp) does not append, redraw, or animate;
+        heartbeat time updates while price-change time stays fixed. */
+  clearFlash();
+  const writesAfterFirst = chartWrites;
+  MK.now = t0 + 5;
+  payload = {
+    points: [p0, {t: t0 + 5, close: 0.720, source: 'bittensor-rpc (OnFinality)', endpoint: 'OnFinality', block: 51, taoUsdSource: 'coingecko'}],
+    intervalSeconds: 5,
+    pool: {active: 'OnFinality', standby: 'openTensor archive'},
+    lastCheckedAt: t0 + 5,
+    lastChangedAt: t0
+  };
+  await mkLoadLive();
+  assert.equal(MK.live.length, 1, 'identical consecutive quote must not append');
+  assert.equal(MK.view.rows.length, 1);
+  assert.equal(chartWrites, writesAfterFirst, 'identical consecutive quote must not redraw chart');
+  assert.equal(anyFlash(), false, 'identical consecutive quote must not flash');
+  assert.ok(barSpan('mk-live-checked').includes(mkIso(t0 + 5)), 'heartbeat updates on poll: ' + barSpan('mk-live-checked'));
+  assert.ok(barSpan('mk-live-changed').includes(mkIso(t0)) && !barSpan('mk-live-changed').includes(mkIso(t0 + 5)),
+    'price change stays at original timestamp: ' + barSpan('mk-live-changed'));
+
+  /* 3. Endpoint failover returning identical price must not append, redraw, or animate. */
+  clearFlash();
+  MK.now = t0 + 10;
+  payload = {
+    points: [p0, {t: t0 + 10, close: 0.720, source: 'bittensor-rpc (openTensor archive)', endpoint: 'openTensor archive', block: 52, taoUsdSource: 'coingecko'}],
+    intervalSeconds: 5,
+    pool: {active: 'openTensor archive', standby: 'BlockMachine'},
+    lastCheckedAt: t0 + 10,
+    lastChangedAt: t0
+  };
+  await mkLoadLive();
+  assert.equal(MK.live.length, 1, 'failover with identical price must not append');
+  assert.equal(MK.live[0].endpoint, 'OnFinality', 'original stored point metadata stays intact');
+  assert.equal(chartWrites, writesAfterFirst, 'failover with identical price must not redraw chart');
+  assert.equal(anyFlash(), false, 'failover with identical price must not flash');
+  assert.ok(els['mk-info'].textContent.includes('Active RPC: openTensor archive'), 'pool status updates without chart redraw');
+  assert.ok(barSpan('mk-live-checked').includes(mkIso(t0 + 10)), 'heartbeat updates on failover poll');
+  assert.ok(barSpan('mk-live-changed').includes(mkIso(t0)), 'price change stays unchanged on failover');
+
+  /* 4. Unchanged for a while (>= 30s) displays "unchanged since <time>" without redrawing chart. */
+  MK.now = t0 + 35;
+  payload = {
+    points: [p0],
+    intervalSeconds: 5,
+    pool: {active: 'openTensor archive', standby: 'BlockMachine'},
+    lastCheckedAt: t0 + 35,
+    lastChangedAt: t0
+  };
+  await mkLoadLive();
+  assert.equal(chartWrites, writesAfterFirst, 'unchanged poll at +35s must not redraw chart');
+  assert.ok(barSpan('mk-live-checked').includes(mkIso(t0 + 35)), 'heartbeat advances to +35s');
+  assert.ok(barSpan('mk-live-changed').includes('unchanged since ' + mkIso(t0)),
+    'unchanged label missing: ' + barSpan('mk-live-changed'));
+
+  /* 5. One real price change appends exactly one point with real metadata, redraws once, animates, and clears "unchanged since". */
+  clearFlash();
+  MK.now = t0 + 40;
+  const p1 = {t: t0 + 40, close: 0.726, source: 'bittensor-rpc (openTensor archive)', endpoint: 'openTensor archive', block: 55, taoUsdSource: 'coingecko'};
+  payload = {
+    points: [p0, p1],
+    intervalSeconds: 5,
+    pool: {active: 'openTensor archive', standby: 'BlockMachine'},
+    lastCheckedAt: t0 + 40,
+    lastChangedAt: t0 + 40
+  };
+  await mkLoadLive();
+  assert.equal(MK.live.length, 2, 'one real change appends exactly one point');
+  assert.equal(MK.view.rows.length, 2);
+  assert.deepEqual({t: MK.view.rows[1].t, close: MK.view.rows[1].close, source: MK.view.rows[1].source, endpoint: MK.view.rows[1].endpoint, block: MK.view.rows[1].block},
+    {t: t0 + 40, close: 0.726, source: 'bittensor-rpc (openTensor archive)', endpoint: 'openTensor archive', block: 55});
+  assert.equal(chartWrites, writesAfterFirst + 1, 'real price change redraws chart exactly once');
+  assert.equal(count('mk-chart', 'mk-quote'), 2);
+  assert.equal(count('mk-chart', 'mk-live-extend'), 1, 'real price change animates extension');
+  assert.equal(count('mk-chart', 'mk-live-trail'), 1, 'real price change animates trail');
+  assert.equal(count('mk-chart', 'mk-live-head-burst'), 1, 'real price change animates head burst');
+  assert.ok(els['mk-live-badge'].classList.contains('mk-flash-up'), 'badge flashes up on real rise');
+  assert.ok(barSpan('mk-live-checked').includes(mkIso(t0 + 40)));
+  assert.ok(barSpan('mk-live-changed').includes(mkIso(t0 + 40)) && !barSpan('mk-live-changed').includes('unchanged since'),
+    'real change updates price-change timestamp and clears unchanged wording');
+
+  /* 6. Duplicate payload after real change causes zero redraw, zero flash, and distinct heartbeat vs price-change time. */
+  clearFlash();
+  const writesAfterChange = chartWrites;
+  MK.now = t0 + 45;
+  payload = {
+    points: [p0, p1],
+    intervalSeconds: 5,
+    pool: {active: 'openTensor archive', standby: 'BlockMachine'},
+    lastCheckedAt: t0 + 45,
+    lastChangedAt: t0 + 40
+  };
+  await mkLoadLive();
+  assert.equal(chartWrites, writesAfterChange, 'duplicate payload after change causes zero redraw');
+  assert.equal(anyFlash(), false, 'duplicate payload after change causes zero flash');
+  assert.ok(barSpan('mk-live-checked').includes(mkIso(t0 + 45)), 'heartbeat updates to +45s');
+  assert.ok(barSpan('mk-live-changed').includes(mkIso(t0 + 40)), 'price change stays at +40s');
+
+  /* 7. In-place live bar update updates text nodes without rewriting #mk-live-bar innerHTML. */
+  const pillNode = {className: ''}, cadNode = {textContent: ''}, chkNode = {textContent: ''}, chgNode = {textContent: ''};
+  els['mk-live-bar'].querySelector = sel => ({'.mk-watch-pill': pillNode, '.mk-watch-cad': cadNode, '.mk-live-checked': chkNode, '.mk-live-changed': chgNode}[sel] || null);
+  const barWritesBefore = barHtmlWrites;
+  MK.now = t0 + 50;
+  payload.lastCheckedAt = t0 + 50;
+  await mkLoadLive();
+  assert.equal(barHtmlWrites, barWritesBefore, 'in-place update must not rewrite #mk-live-bar innerHTML');
+  assert.equal(chartWrites, writesAfterChange, 'in-place heartbeat update must not redraw chart');
+  assert.ok(chkNode.textContent.includes(mkIso(t0 + 50)), 'in-place heartbeat updated: ' + chkNode.textContent);
+  assert.ok(chgNode.textContent.includes(mkIso(t0 + 40)), 'in-place change time preserved: ' + chgNode.textContent);
 })().catch(e => { console.error(e); process.exitCode = 1; });
 `)
 }

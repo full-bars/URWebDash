@@ -297,8 +297,9 @@ type taoTailPoint struct {
 }
 
 type taoTailStore struct {
-	mu     sync.Mutex
-	points []taoTailPoint
+	mu          sync.Mutex
+	points      []taoTailPoint
+	lastChecked int64
 }
 
 var taoLiveTail = &taoTailStore{}
@@ -313,38 +314,55 @@ func taoSourceFromDoc(doc priceDoc) string {
 	return sourceCoinGecko
 }
 
-func (s *taoTailStore) add(doc priceDoc, at time.Time) {
+func (s *taoTailStore) add(doc priceDoc, at time.Time) bool {
 	if !(doc.TAOUSD > 0) || !finite(doc.TAOUSD) {
-		return
+		return false
 	}
 	p := taoTailPoint{T: at.Unix(), Close: doc.TAOUSD, Source: taoSourceFromDoc(doc)}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if n := len(s.points); n > 0 && s.points[n-1].T >= p.T {
-		return
+	if p.T > s.lastChecked {
+		s.lastChecked = p.T
+	}
+	if n := len(s.points); n > 0 {
+		last := s.points[n-1]
+		if last.T >= p.T || last.Close == p.Close {
+			return false
+		}
 	}
 	s.points = append(s.points, p)
 	if len(s.points) > liveTailMax {
 		s.points = append([]taoTailPoint(nil), s.points[len(s.points)-liveTailMax:]...)
 	}
+	return true
 }
 
 func (s *taoTailStore) since(t int64) []taoTailPoint {
+	pts, _, _ := s.sinceSnapshot(t)
+	return pts
+}
+
+func (s *taoTailStore) sinceSnapshot(t int64) (pts []taoTailPoint, lastChecked, lastChanged int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := []taoTailPoint{}
+	pts = []taoTailPoint{}
 	for _, p := range s.points {
 		if p.T >= t {
-			out = append(out, p)
+			pts = append(pts, p)
 		}
 	}
-	return out
+	lastChecked = s.lastChecked
+	if n := len(s.points); n > 0 {
+		lastChanged = s.points[n-1].T
+	}
+	return pts, lastChecked, lastChanged
 }
 
 func (s *taoTailStore) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.points = nil
+	s.lastChecked = 0
 }
 
 /* ---------- read-only HTTP handlers (zero live fetches) ------------------- */
@@ -414,7 +432,7 @@ func handleTaoLive(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	since := now.Add(-6 * time.Hour).Unix()
-	pts := taoLiveTail.since(since)
+	pts, lastChecked, lastChanged := taoLiveTail.sinceSnapshot(since)
 	var current *taoTailPoint
 	if doc, _, ok := peekPrice(); ok && doc.TAOUSD > 0 && finite(doc.TAOUSD) {
 		at := doc.QuotedAt
@@ -442,5 +460,7 @@ func handleTaoLive(w http.ResponseWriter, r *http.Request) {
 		"intervalSeconds":  int(liveWatch.interval(now) / time.Second),
 		"coingeckoLatency": cgLatency,
 		"coingeckoChecked": cgChecked,
+		"lastCheckedAt":    lastChecked,
+		"lastChangedAt":    lastChanged,
 	})
 }
