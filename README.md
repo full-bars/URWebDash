@@ -12,6 +12,12 @@ Self-hosted wallet and payout stats dashboard for [URnetwork](https://ur.io) pro
 - Release notice with install-specific update commands and checksum-verified binary updates
 - Per-day served totals for the last 7 days, and every time on the page follows the browser's timezone (Discord alerts use it too)
 - Full payment history: amounts, points per payment, Solana tx links
+- Payout Report page: points, share, served bytes and reported alpha per epoch, with the finalizing epoch marked, the alpha price and value when the amount was first reported (newest completed interval, not the on-chain payout price), and CSV or JSON download
+- Persistent price archive: every completed alpha price interval the dashboard fetches is kept in SQLite (`GET /api/price-archive`), with a long-term price chart and CSV download on the Payout Report page
+- Markets page: SN25 alpha quote strip, a chart of the price at each interval end from the price archive with 1h to all-time ranges, aligned pool volume, keyboard interval readout and CSV export of the selected range
+- Trade mix: buy and sell transaction counts per rolling pool window, stored about once a minute in SQLite (`GET /api/trade-flow`), with a chart of the stored snapshots on the Markets page
+- Price sources: the price archive keeps bittensor.ai, Taostats and GeckoTerminal intervals side by side and labels each row with its source. The two keyed sources are optional and use this install's own keys (see [Price sources and API keys](#price-sources-and-api-keys)). Markets adds a 90-day range in 4-hour intervals
+- Live quote from the chain (`bittensor-rpc`): the dashboard keeps two WebSockets open to distinct public Bittensor RPC endpoints and alternates reads of the runtime's SN25 alpha price in TAO, converted to USD with the CoinGecko TAO rate. It polls every 30 seconds while idle and every 5 seconds while Markets is visible. Endpoints are ranked by health and cached `system_health` latency. When either endpoint fails or is rate limited, the other answers on the same refresh, and a replacement connects in the background. A rate-limited endpoint rests for its `Retry-After`, else 60 seconds, and a failing one for 5 minutes. When no endpoint answers, the GeckoTerminal quote is used. Each quote is drawn as a live tail after the last stored interval and is not stored as a candle. The quote readout and the Markets CSV name the endpoint, for example `Source: bittensor-rpc (openTensor archive)` or `Source: taostats-rpc`. `PRICE_RPC=off` turns it off
 - Optional Discord notifications on new/completed payments and traffic spikes — configured from the dashboard's 🔔 Webhook section or the `DISCORD_WEBHOOK_URL` env var
 - Configurable webhook notification layouts (10 formats, defaulting to an iOS-safe Discord rich embed) persisted via `GET/POST /api/webhook-style` or the `WEBHOOK_STYLE` env var
 - Live block progression: the active theme card (blocks done, remaining blocks, epoch percentage) advances on every 12-second chain block without a page refresh
@@ -157,6 +163,29 @@ Port binding controls exposure (`0.0.0.0` inside the container is normal):
 | `3001:3001` | all interfaces, public too if the host has a public IP or port-forward |
 
 Docker uninstall: `docker rm -f urwebdash`, add `-v urwebdash-data` to also drop the data.
+
+## Price sources and API keys
+
+The Markets and Payout Report charts use stored price history. Two keyed sources are optional:
+
+- [bittensor.ai](https://bittensor.ai/api-plans), set with `BITTENSOR_AI_API_KEY`
+- [Taostats](https://taostats.io/pro/api-keys), set with `TAOSTATS_API_KEY`
+
+Neither source is required. Without keys the price history comes from GeckoTerminal, which has no key.
+
+Each install uses its own keys. Do not copy a key to another install or share one with other people. All installs that use a key spend the same limits, so a shared key soon stops working for everyone. The dashboard never ships or stores a key. It reads the keys only from its own environment.
+
+Where to put the keys:
+
+- **Docker Compose**: add the lines to the `.env` file next to `docker-compose.yml`. Compose loads that file through `env_file`. Commented examples are in `example.env`.
+- **docker run**: add `-e BITTENSOR_AI_API_KEY=...` and `-e TAOSTATS_API_KEY=...`.
+- **systemd services**: put the lines in a file only you can read, for example `~/.urwebdash/price-keys.env` with `chmod 600`. Then run `sudo systemctl edit urwebdash-serve`, add `[Service]` and `EnvironmentFile=/home/YOUR_USER/.urwebdash/price-keys.env`, and restart the service.
+
+The dashboard asks a source only for a stored gap. At start and when a page loads the archive, it compares the stored interval starts with the expected window (5-minute: 24 hours, hourly: 7 days, 4-hour: 90 days, daily: 365 days). When every start is stored, it makes no request. For a gap it asks for that window only, with bittensor.ai `from_time` and `to_time`, Taostats `timestamp_start` and `timestamp_end`, or GeckoTerminal `before_timestamp`. A source that has no row for an interval is recorded and not asked again for it, also after a restart. The providers publish these limits per key: bittensor.ai allows 10 requests a minute and 500 a day, and Taostats allows 5 requests a minute. Each install counts its own requests in its own database and stays within these limits: at most 10 a minute to bittensor.ai, at most 5 a minute to Taostats, and at most four a day to each source. A refresh flag does not lift these limits. When a limit is reached, the dashboard skips that source for the rest of the run and uses the next source. It does not wait or retry. The source is asked again on a later run, after the limit has room. A blocked source (HTTP 401, 403 or Cloudflare 1010) is asked again only after a start with `BITTENSOR_AI_REFRESH=1` or `TAOSTATS_REFRESH=1`.
+
+Taostats rows come from `/v1/subnets/pools/history` (hourly or daily pool samples, priced in TAO). Each sample is converted to USD with the nearest TAO/USD point from `/v1/price/history`, so one Taostats fill is two requests. A Taostats row is a pool snapshot: one sampled price, with no volume and no trade count.
+
+Each interval comes from one source, in this order: bittensor.ai, Taostats, GeckoTerminal. The dashboard never mixes values from two sources into one interval. When a key is missing, or a source refuses the request (HTTP 403, Cloudflare block 1010, or rate limit 429), the dashboard uses the next source. The chart tip and readout name the source of each interval (for example `Source: bittensor.ai`), whether it is a traded interval, a carried price or a pool snapshot, and the exact values. A gap reads "No stored interval" and names the sources already checked. `/api/price-archive` also returns the coverage per source and the missing intervals. An interval that no source holds stays a visible gap. The page does not fail.
 
 ## Reference
 

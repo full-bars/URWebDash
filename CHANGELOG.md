@@ -2,6 +2,33 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
+## Unreleased
+
+### Added
+
+- A Payout Report page lists each epoch with its points, share, served bytes, alpha and settlement, newest first. The closed epoch shows as finalizing until it settles. A dash means the server has not reported a value. The table downloads as CSV or JSON.
+- The dashboard now stores every completed alpha price interval it fetches, so the price history grows for as long as it runs. The Payout Report page shows a long-term price chart from this archive, with a CSV download. The history starts when the dashboard first stored an interval.
+- A Markets page shows SN25 alpha from the stored price intervals: the last quote, the 24h change, the 24h high and low, a large chart of the price at each interval end with 1h, 24h, 7d, 30d and all-time ranges, and the pool volume on the same time axis. Gaps in the stored data stay visible. The current TAO quote is shown without history. The selected range downloads as CSV.
+- The Payout Report page now shows the alpha price when an epoch's amount first appeared, and the value of that amount at this price, in the table, CSV and JSON. The price is taken at the end of the newest completed stored interval at that moment, not the exact on-chain payout price. Epochs reported before this change have no price.
+- The Markets page has a Trade mix panel. It shows buys and sells for each rolling pool window, from 5 minutes to 24 hours, with the buy share, unique traders and reported USD volume. The counts are transactions. The windows overlap and do not add up. A snapshot is stored about once a minute, and a chart of the stored snapshots appears once two exist.
+- The "This week vs. last week" card has a third view, "Cumulative pace". It draws the running total of this week and of the same measured hours last week on an axis of matched hours. Hours missing from either week break both lines and add nothing.
+- The price archive now stores bittensor.ai and Taostats intervals next to the GeckoTerminal ones, with the source on every row. Each interval comes from one source, in this order: bittensor.ai, Taostats, GeckoTerminal. An interval with no trade in a higher source is filled from the next source that traded. The Markets and Payout Report charts name the source of each interval and the state of each source in the readout and CSV. Markets has a 90-day range in 4-hour intervals. Intervals that no source holds stay gaps.
+- Both keyed price sources are optional, and each install uses its own `BITTENSOR_AI_API_KEY` and `TAOSTATS_API_KEY`. Each source gets at most four requests a day, and a 429 `Retry-After` is honoured. A refused key or a Cloudflare 1010 block marks the source unavailable until `BITTENSOR_AI_REFRESH=1` or `TAOSTATS_REFRESH=1`.
+
+- The live SN25 quote comes from the chain first (`bittensor-rpc`), over two warm WebSockets to distinct RPC endpoints. Lookups alternate every 30 seconds or every 5 seconds while Markets is visible. A failed or rate-limited endpoint hands over to the other at once, with GeckoTerminal as fallback. The Markets chart shows quotes as a live tail, and the readout and CSV name the endpoint.
+- Markets has selectable Close, Price Range, Move Tape and Live Quotes views with exact, source-labelled readouts.
+- Stored price rows are now checked against each other. A stale row or a row more than 5% from the median is kept but not shown, and sources more than 5% apart with no majority mark the interval disputed in the readout and CSV.
+
+### Changed
+
+- Price sources are asked only for a stored gap, and only for the missing window. With full coverage the dashboard makes no request. Taostats now reads SN25 pool history, and every chart tip names the source and state of the interval.
+
+### Fixed
+
+- Taostats now gets at most 5 requests a minute from each install. When the minute budget is spent, the gap goes to the next source with no wait or retry.
+- Every chart now names what it shows, its axes and its legend on the chart itself. Hovering or focusing a bar, interval, cell or wedge shows its exact value, and the bar charts move between bars with the arrow keys. A shaded period with no stored interval reads "No data for this period". Volume is labelled as reported pool volume, not liquidity. The Markets price axis labels are no longer cut off.
+- The finalized-epochs table now shows the alpha paid per epoch when the server reports it. The dashboard read the wrong field name before, so the amount was always empty.
+
 ## v0.0.27 - 2026-11-28
 
 ### Added

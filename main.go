@@ -477,6 +477,18 @@ func openDB() (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensurePriceArchiveSchema(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureTradeFlowSchema(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureTaoPriceSchema(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(2)
 	db.SetConnMaxLifetime(5 * time.Minute)
@@ -514,31 +526,40 @@ func networkNameFromJWT(token string) string {
 }
 
 func fetchStats(token string) (*walletStats, error) {
-	req, err := http.NewRequest("GET", "https://api.bringyour.com/transfer/stats", nil)
+	rawURL := "https://api.bringyour.com/transfer/stats"
+	req, err := http.NewRequest("GET", rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "*/*")
 
+	start := time.Now()
 	resp, err := httpClient.Do(req)
+	dur := time.Since(start)
 	if err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("read body: %w", err)
 	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
+		herr := fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
+		return nil, herr
 	}
 
 	var s walletStats
 	if err := json.Unmarshal(body, &s); err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("parse: %w", err)
 	}
+	sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, nil, time.Now())
 	return &s, nil
 }
 
@@ -663,61 +684,79 @@ func shortErr(err error) string {
 }
 
 func fetchPayouts(token string) (*accountResponse, error) {
-	req, err := http.NewRequest("GET", "https://api.bringyour.com/account/payments", nil)
+	rawURL := "https://api.bringyour.com/account/payments"
+	req, err := http.NewRequest("GET", rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "*/*")
 
+	start := time.Now()
 	resp, err := httpClient.Do(req)
+	dur := time.Since(start)
 	if err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("read body: %w", err)
 	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
+		herr := fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
+		return nil, herr
 	}
 
 	var r accountResponse
 	if err := json.Unmarshal(body, &r); err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("parse: %w", err)
 	}
+	sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, nil, time.Now())
 	return &r, nil
 }
 
 func fetchPoints(token string) ([]pointEntry, error) {
-	req, err := http.NewRequest("GET", "https://api.bringyour.com/account/points", nil)
+	rawURL := "https://api.bringyour.com/account/points"
+	req, err := http.NewRequest("GET", rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "*/*")
 
+	start := time.Now()
 	resp, err := httpClient.Do(req)
+	dur := time.Since(start)
 	if err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("read body: %w", err)
 	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
+		herr := fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
+		return nil, herr
 	}
 
 	var r pointsResponse
 	if err := json.Unmarshal(body, &r); err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("parse: %w", err)
 	}
 
+	sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, nil, time.Now())
 	return r.AccountPoints, nil
 }
 
@@ -1134,15 +1173,9 @@ func serveHTTP(port string) {
 	} else {
 		fmt.Printf("[price] startup warm: alpha $%.4f\n", doc.AlphaUSD)
 	}
-	go func() {
-		t := time.NewTicker(10 * time.Minute)
-		defer t.Stop()
-		for range t.C {
-			if _, _, err := cachedPrice(); err != nil {
-				fmt.Printf("[price] refresh failed: %v\n", err)
-			}
-		}
-	}()
+	/* keep live quotes moving on the warm pooled sockets, faster while the
+	   visible Markets page sends heartbeats */
+	go runLivePricePoll()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/update", updates.handle)
@@ -1164,10 +1197,26 @@ func serveHTTP(port string) {
 	alertSampleSource = func() (alertSample, error) { return buildAlertSample(db) }
 	mux.HandleFunc("/api/price", handlePrice)
 	mux.HandleFunc("/api/price-history", handlePriceHistory)
+	mux.HandleFunc("/api/price-live", handlePriceLive)
 	mux.HandleFunc("/api/dash-data", handleDashData(db, token))
 	/* every range is fetched in the background and served from memory, so a page
 	   load never waits on the price API and never shows an empty chart */
-	go priceHistoryWarmer()
+	go priceHistoryWarmer(db)
+	/* stored gaps are filled on demand: a start and a page load read local
+	   coverage first, and a source is asked only for a missing window */
+	priceFiller := newGapFiller(db, os.Getenv)
+	priceFiller.kick(time.Now(), true)
+	mux.HandleFunc("/api/price-archive", handlePriceArchiveFill(db, os.Getenv, priceFiller, time.Now))
+	/* buys and sells per rolling window, on a one-minute timer of its own */
+	startTradeFlowPoller(db)
+	mux.HandleFunc("/api/trade-flow", handleTradeFlow(db, time.Now))
+	/* TAO/USD first-class tracked archive and live tail */
+	taoFiller := newTaoGapFiller(db, os.Getenv)
+	startTaoPriceWarmer(db)
+	mux.HandleFunc("/api/tao-archive", handleTaoArchiveFill(db, os.Getenv, taoFiller, time.Now))
+	mux.HandleFunc("/api/tao-live", handleTaoLive)
+	/* stored endpoint/provider health and measured latency (zero live probes) */
+	mux.HandleFunc("/api/sources-status", handleSourcesStatus(db, os.Getenv, time.Now))
 	mux.HandleFunc("/api/refresh-epochs", handleRefreshEpochs(db, token))
 	mux.HandleFunc("/", handleIndex(db, token))
 

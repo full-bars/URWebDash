@@ -27,7 +27,7 @@ func TestDashboardRefresh(t *testing.T) {
 	runNode(t, node, declaration+`
 const document={hidden:false,getElementById(){return null}};
 let epLive=null, calls=[];
-const updateEpochSub=()=>calls.push('epoch'), renderPrice=()=>calls.push('price'), renderMountedTheme=()=>calls.push('theme');
+const updateEpochSub=()=>calls.push('epoch'), renderPrice=()=>calls.push('price'), renderMountedTheme=()=>calls.push('theme'), renderPayoutReport=()=>calls.push('report'), renderMarkets=()=>calls.push('markets');
 let fail=false, warnings=0;
 console.warn=(...args)=>{if(args[0]!=='dashboard refresh failed') throw Error('wrong warning'); warnings++};
 const payload={epoch:{n:42,pct:10},epochs:[],points:{},wallet:{},alpha:{},legacy:{},traffic:{paidBytes:1,unpaidBytes:2}};
@@ -36,7 +36,7 @@ const fetch=async()=>{if(fail) throw Error('offline'); return {ok:true,json:asyn
 `+refresh+`
 (async()=>{
  await refreshDashData();
- if(D!==payload || calls.join(',')!=='epoch,price,theme') throw Error('data or renders not refreshed: '+JSON.stringify({D,calls}));
+ if(D!==payload || calls.join(',')!=='epoch,price,theme,report,markets') throw Error('data or renders not refreshed: '+JSON.stringify({D,calls}));
  fail=true; await refreshDashData(); await refreshDashData();
  if(warnings!==1 || dashPolling) throw Error('failure streak not reported once');
  fail=false; await refreshDashData(); fail=true; await refreshDashData();
@@ -72,7 +72,7 @@ func TestDashboardRefreshFailureNotice(t *testing.T) {
 const notice={hidden:true};
 const document={hidden:false,getElementById(id){return id==='dash-refresh-warning'?notice:null}};
 let epLive=null, renders=0;
-const updateEpochSub=()=>renders++, renderPrice=()=>renders++, renderMountedTheme=()=>renders++;
+const updateEpochSub=()=>renders++, renderPrice=()=>renders++, renderMountedTheme=()=>renders++, renderPayoutReport=()=>renders++, renderMarkets=()=>renders++;
 console.warn=()=>{};
 const payload={epoch:{n:42,pct:10},epochs:[],points:{},wallet:{},alpha:{},legacy:{},traffic:{}};
 let next;

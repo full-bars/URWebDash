@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -12,6 +15,9 @@ import (
 )
 
 // Alpha price for subnet 25.
+//
+// The live quote comes from the chain first (bittensor-rpc, price_rpc.go) and
+// from the GeckoTerminal pool below when no RPC endpoint answers.
 //
 // The coordinator carries no price: /sn/price, /sn/stake, /sn/alpha and
 // /sn/status all 404. The public subnet pool is quoted by GeckoTerminal on the
@@ -32,6 +38,9 @@ var (
 	priceTTL     = 60 * time.Second
 	/* after a failure, wait this long before trying upstream again */
 	priceRetry = 30 * time.Second
+	/* a TAO/USD answer is reused this long, so the 30-second live poll asks
+	   CoinGecko at most once per window */
+	fxTTL = 5 * time.Minute
 )
 
 type priceDoc struct {
@@ -48,6 +57,18 @@ type priceDoc struct {
 	FXAt        time.Time          `json:"-"`
 	FX          map[string]float64 `json:"fx"`
 	FetchedFrom string             `json:"-"`
+	/* the source family (bittensor-rpc or geckoterminal) and, for RPC, the
+	   endpoint, block and TAO price the quote was read from */
+	SourceFamily   string  `json:"source_family"`
+	SourceEndpoint string  `json:"source_endpoint,omitempty"`
+	Block          int64   `json:"block,omitempty"`
+	AlphaTAO       float64 `json:"alpha_tao,omitempty"`
+	TAOUSDSource   string  `json:"tao_usd_source,omitempty"`
+	/* why a preferred source was skipped for this quote, if one was */
+	Fallback string `json:"fallback,omitempty"`
+	/* the warm RPC pool at the time of the quote: active endpoint and standby,
+	   or the single endpoint when no standby is warm */
+	PoolState string `json:"pool_state,omitempty"`
 }
 
 // priceCache holds the last good document. A failed refresh keeps serving the
@@ -59,6 +80,9 @@ type priceCacheState struct {
 	attempt    time.Time // last refresh attempt, success or not
 	fail       string
 	refreshing bool
+	/* the last CoinGecko answer and its time, reused for fxTTL */
+	fx   geckoFX
+	fxAt time.Time
 }
 
 var priceCache priceCacheState
@@ -82,22 +106,96 @@ type geckoFX struct {
 	Bittensor map[string]float64 `json:"bittensor"`
 }
 
+func telemetryIDForURL(rawURL string) string {
+	switch {
+	case rawURL == geckoFXURL || strings.Contains(rawURL, "coingecko.com"):
+		return "rest:coingecko"
+	case rawURL == geckoPoolURL || strings.Contains(rawURL, "geckoterminal.com"):
+		return "rest:geckoterminal"
+	default:
+		return ""
+	}
+}
+
 func getJSON(rawURL string, out interface{}, timeout time.Duration) error {
 	req, err := http.NewRequest("GET", rawURL, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("invalid price source URL")
 	}
 	req.Header.Set("Accept", "application/json")
+	host, now := restHost(rawURL), time.Now()
+	telID := telemetryIDForURL(rawURL)
+	/* a host inside its rate-limit cooldown is not asked again */
+	if until, ok := restCooldowns.blocked(host, now); ok {
+		return &restRateLimitedError{Host: host, Until: until}
+	}
+	start := time.Now()
 	client := &http.Client{Timeout: timeout}
 	resp, err := client.Do(req)
+	dur := time.Since(start)
 	if err != nil {
-		return err
+		terr := fmt.Errorf("price source transport failed")
+		if telID != "" {
+			sourceTelemetry.record(telID, sanitizeHost(rawURL), "api", dur, terr, now)
+		}
+		return terr
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: %s", rawURL, resp.Status)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		if telID != "" {
+			sourceTelemetry.record(telID, sanitizeHost(rawURL), "api", dur, err, now)
+		}
+		return err
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	/* a 429, or a rate-limit code in an error body, starts the host's cooldown */
+	if resp.StatusCode != http.StatusOK || bodyHasErrorKey(body) {
+		if limited, cool := restRateLimit(resp.StatusCode, resp.Header, body, now); limited {
+			until := now.Add(cool)
+			restCooldowns.set(host, until)
+			fmt.Printf("[price] %s rate limited, cooldown until %s\n", host, until.UTC().Format(time.RFC3339))
+			rerr := &restRateLimitedError{Host: host, Until: until, Fresh: true}
+			if telID != "" {
+				sourceTelemetry.record(telID, sanitizeHost(rawURL), "api", dur, rerr, now)
+			}
+			return rerr
+		}
+	}
+	if resp.StatusCode != http.StatusOK {
+		herr := fmt.Errorf("price source HTTP %d", resp.StatusCode)
+		if telID != "" {
+			sourceTelemetry.record(telID, sanitizeHost(rawURL), "api", dur, herr, now)
+		}
+		return herr
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		if telID != "" {
+			sourceTelemetry.record(telID, sanitizeHost(rawURL), "api", dur, err, now)
+		}
+		return err
+	}
+	if telID != "" {
+		sourceTelemetry.record(telID, sanitizeHost(rawURL), "api", dur, nil, now)
+	}
+	return nil
+}
+
+/*
+bodyHasErrorKey tells whether a 200 body is an error object, so a normal
+
+	answer is never searched for rate-limit words
+*/
+func bodyHasErrorKey(body []byte) bool {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(body, &top) != nil {
+		return false
+	}
+	for _, k := range []string{"error", "errors", "status", "code"} {
+		if _, ok := top[k]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // parseFloat tolerates the empty and "null" strings these feeds use for a
@@ -137,10 +235,114 @@ func finiteOr(f float64, ok bool) float64 {
 	return f
 }
 
-// fetchPrice reads the pool quote and the fx quotes. The pool call is required;
-// fx is optional, because a price without conversion is still useful and the fx
-// endpoint is the one more likely to be rate limited.
+// fetchPrice prefers the chain: the bittensor-rpc price in TAO times the
+// CoinGecko TAO/USD rate. It needs both, so without a TAO/USD rate, or when no
+// RPC endpoint answers, it falls through to the GeckoTerminal pool quote and
+// names the reason in Fallback. The chain price is read on the warm pool
+// (rpc_pool.go), so a refresh reuses open sockets, and the page render never
+// calls this.
 func fetchPrice() (priceDoc, error) {
+	if len(rpcEndpoints) == 0 {
+		return fetchGeckoPrice(nil, "")
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("PRICE_RPC")), "off") {
+		return fetchGeckoPrice(nil, "bittensor-rpc: off (PRICE_RPC=off)")
+	}
+	fx, fxErr := cachedFX()
+	usd := fx.Bittensor["usd"]
+	if fxErr != nil || !(usd > 0) || !finite(usd) {
+		return fetchGeckoPrice(&fx, "bittensor-rpc skipped: no TAO/USD rate to convert the chain price")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(rpcMaxAttempts)*2*rpcTimeout)
+	defer cancel()
+	q, err := rpcLivePool.quote(ctx)
+	if err != nil {
+		doc, gerr := fetchGeckoPrice(&fx, err.Error())
+		doc.PoolState = rpcLivePool.status().text()
+		return doc, gerr
+	}
+	doc := rpcPriceDoc(q, fx, time.Now())
+	doc.PoolState = rpcLivePool.status().text()
+	return doc, nil
+}
+
+/* cachedFX returns the CoinGecko answer, fetched again once it is fxTTL old */
+func cachedFX() (geckoFX, error) {
+	priceCache.mu.Lock()
+	fx, at := priceCache.fx, priceCache.fxAt
+	priceCache.mu.Unlock()
+	if !at.IsZero() && time.Since(at) < fxTTL && fx.Bittensor["usd"] > 0 {
+		return fx, nil
+	}
+	got, err := fetchFX()
+	if err == nil && got.Bittensor["usd"] > 0 {
+		priceCache.mu.Lock()
+		priceCache.fx, priceCache.fxAt = got, time.Now()
+		priceCache.mu.Unlock()
+	}
+	return got, err
+}
+
+func fetchFX() (geckoFX, error) {
+	var fx geckoFX
+	err := getJSON(geckoFXURL, &fx, 15*time.Second)
+	return fx, err
+}
+
+/* applyFX fills the fx table and currency list from one CoinGecko answer */
+func applyFX(doc *priceDoc, fx geckoFX) {
+	if usd, ok := fx.Bittensor["usd"]; ok && usd > 0 {
+		got := false
+		for _, cur := range []string{"eur", "gbp", "jpy", "cny", "mxn"} {
+			if v, ok := fx.Bittensor[cur]; ok && v > 0 {
+				doc.FX[strings.ToUpper(cur)] = v / usd
+				got = true
+			}
+		}
+		if got {
+			doc.FXAt = time.Now()
+		}
+	}
+	for _, cur := range []string{"USD", "EUR", "GBP", "JPY", "CNY", "MXN"} {
+		if _, ok := doc.FX[cur]; ok && cur != "USD" {
+			doc.Currencies = append(doc.Currencies, cur)
+		}
+	}
+}
+
+/*
+rpcPriceDoc builds the quote from the chain price. The pool name, 24h change,
+
+	market cap and FDV are GeckoTerminal fields with no chain equivalent read
+	here, so they stay unknown rather than being borrowed from another source.
+*/
+func rpcPriceDoc(q rpcQuote, fx geckoFX, now time.Time) priceDoc {
+	usd := fx.Bittensor["usd"]
+	doc := priceDoc{
+		AlphaUSD:       q.AlphaTAO * usd,
+		TAOUSD:         usd,
+		Source:         rpcSourceLabel(q.Endpoint.Label),
+		SourceFamily:   sourceBittensorRPC,
+		SourceEndpoint: q.Endpoint.Label,
+		Block:          q.Block,
+		AlphaTAO:       q.AlphaTAO,
+		TAOUSDSource:   "coingecko",
+		FetchedAt:      now.UTC().Format(time.RFC3339),
+		QuotedAt:       now,
+		FX:             map[string]float64{"USD": 1},
+		Currencies:     []string{"USD"},
+	}
+	applyFX(&doc, fx)
+	return doc
+}
+
+/*
+fetchGeckoPrice reads the GeckoTerminal pool quote. fx is the CoinGecko
+
+	answer already fetched this refresh, or nil to fetch it here. The pool call
+	is required, fx is optional: a price without conversion is still useful.
+*/
+func fetchGeckoPrice(fx *geckoFX, fallback string) (priceDoc, error) {
 	var pool geckoPool
 	if err := getJSON(geckoPoolURL, &pool, 15*time.Second); err != nil {
 		return priceDoc{}, fmt.Errorf("pool quote: %w", err)
@@ -156,38 +358,29 @@ func fetchPrice() (priceDoc, error) {
 	fdv, fdvOK := parseFloat(a.FDV)
 	tao = finiteOr(tao, taoOK)
 	doc := priceDoc{
-		AlphaUSD:   alpha,
-		TAOUSD:     tao,
-		Change24h:  floatPtrIfFinite(chg, chgOK),
-		MarketCap:  floatPtrIfFinite(mc, mcOK),
-		FDV:        floatPtrIfFinite(fdv, fdvOK),
-		Pool:       a.Name,
-		Source:     "geckoterminal pool 0-25",
-		FetchedAt:  time.Now().UTC().Format(time.RFC3339),
-		QuotedAt:   time.Now(),
-		FX:         map[string]float64{"USD": 1},
-		Currencies: []string{"USD"},
+		AlphaUSD:     alpha,
+		TAOUSD:       tao,
+		Change24h:    floatPtrIfFinite(chg, chgOK),
+		MarketCap:    floatPtrIfFinite(mc, mcOK),
+		FDV:          floatPtrIfFinite(fdv, fdvOK),
+		Pool:         a.Name,
+		Source:       "geckoterminal pool 0-25",
+		SourceFamily: sourceGecko,
+		TAOUSDSource: "geckoterminal pool 0-25",
+		Fallback:     fallback,
+		FetchedAt:    time.Now().UTC().Format(time.RFC3339),
+		QuotedAt:     time.Now(),
+		FX:           map[string]float64{"USD": 1},
+		Currencies:   []string{"USD"},
 	}
-	var fx geckoFX
-	if err := getJSON(geckoFXURL, &fx, 15*time.Second); err == nil {
-		if usd, ok := fx.Bittensor["usd"]; ok && usd > 0 {
-			got := false
-			for _, cur := range []string{"eur", "gbp", "jpy", "cny", "mxn"} {
-				if v, ok := fx.Bittensor[cur]; ok && v > 0 {
-					doc.FX[strings.ToUpper(cur)] = v / usd
-					got = true
-				}
-			}
-			if got {
-				doc.FXAt = time.Now()
-			}
+	if fx == nil {
+		got, err := fetchFX()
+		if err != nil {
+			got = geckoFX{}
 		}
+		fx = &got
 	}
-	for _, cur := range []string{"USD", "EUR", "GBP", "JPY", "CNY", "MXN"} {
-		if _, ok := doc.FX[cur]; ok && cur != "USD" {
-			doc.Currencies = append(doc.Currencies, cur)
-		}
-	}
+	applyFX(&doc, *fx)
 	return doc, nil
 }
 
@@ -208,10 +401,19 @@ func peekPrice() (priceDoc, time.Duration, bool) {
 	return priceCache.doc, time.Since(priceCache.at), true
 }
 
-func cachedPrice() (priceDoc, time.Duration, error) {
+func cachedPrice() (priceDoc, time.Duration, error) { return loadPrice(false) }
+
+/*
+refreshPriceNow is the live poller's refresh: it skips the TTL and the
+
+	failure backoff, because the poller already runs at a fixed pace.
+*/
+func refreshPriceNow() (priceDoc, time.Duration, error) { return loadPrice(true) }
+
+func loadPrice(force bool) (priceDoc, time.Duration, error) {
 	priceCache.mu.Lock()
 	age := time.Since(priceCache.at)
-	if priceCache.doc.AlphaUSD > 0 && age < priceTTL {
+	if !force && priceCache.doc.AlphaUSD > 0 && age < priceTTL {
 		doc := priceCache.doc
 		priceCache.mu.Unlock()
 		return doc, age, nil
@@ -227,7 +429,7 @@ func cachedPrice() (priceDoc, time.Duration, error) {
 	/* back off after a failure instead of retrying on every request. This
 	   applies with no cached quote too: otherwise a cold start against a dead
 	   upstream makes every reader wait out its own 15s timeout. */
-	if priceCache.fail != "" && time.Since(priceCache.attempt) < priceRetry {
+	if !force && priceCache.fail != "" && time.Since(priceCache.attempt) < priceRetry {
 		if priceCache.doc.AlphaUSD > 0 {
 			doc := priceCache.doc
 			priceCache.mu.Unlock()
@@ -282,6 +484,8 @@ func cachedPrice() (priceDoc, time.Duration, error) {
 		at = time.Now()
 	}
 	priceCache.doc, priceCache.at, priceCache.fail = doc, at, ""
+	liveTail.add(doc, at)
+	taoLiveTail.add(doc, at)
 	return doc, 0, nil
 }
 

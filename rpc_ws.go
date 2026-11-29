@@ -1,0 +1,338 @@
+package main
+
+// A minimal WebSocket JSON-RPC client for the Bittensor chain endpoints.
+//
+// Only what one short-lived request needs is here: the RFC 6455 upgrade, masked
+// client text frames, server text frames (with continuation), ping/pong, a size
+// cap and a clean close. It uses the standard library alone, so no WebSocket
+// module enters go.mod. The warm pool (rpc_pool.go) keeps up to two of these
+// connections open between lookups and closes one as soon as it fails.
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/sha1"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+/* the largest server message read, after continuation frames are joined */
+const wsMaxMessage = 1 << 20
+
+/* messages read while waiting for one reply, so a chatty server cannot spin us */
+const wsMaxSkipped = 16
+
+const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+const (
+	wsOpCont  = 0x0
+	wsOpText  = 0x1
+	wsOpBin   = 0x2
+	wsOpClose = 0x8
+	wsOpPing  = 0x9
+	wsOpPong  = 0xA
+)
+
+/* rpcHandshakeError is a refused upgrade, kept with its status and a body prefix */
+type rpcHandshakeError struct {
+	Status int
+	Head   string
+	/* the raw Retry-After header of a refused upgrade, if any */
+	RetryAfter string
+}
+
+func (e *rpcHandshakeError) Error() string {
+	if e.Status == http.StatusForbidden && strings.Contains(e.Head, "1010") {
+		return "HTTP 403, Cloudflare 1010"
+	}
+	if e.Status == http.StatusTooManyRequests {
+		return "websocket upgrade refused: HTTP 429, rate limited"
+	}
+	return fmt.Sprintf("websocket upgrade refused: HTTP %d", e.Status)
+}
+
+/* rpcError is a JSON-RPC error object */
+type rpcError struct {
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
+}
+
+/* Never surface provider-supplied error text: it can contain secrets or data. */
+func (e *rpcError) Error() string {
+	if ok, _ := rpcErrorRateLimit(e); ok {
+		return fmt.Sprintf("rpc error %d: rate limited", e.Code)
+	}
+	msg := strings.ToLower(e.Message)
+	if e.Code == -32601 || (strings.Contains(msg, "method") && strings.Contains(msg, "is not found")) {
+		return fmt.Sprintf("rpc error %d: method not found", e.Code)
+	}
+	return fmt.Sprintf("rpc error %d", e.Code)
+}
+
+type wsConn struct {
+	conn    net.Conn
+	br      *bufio.Reader
+	timeout time.Duration
+	nextID  int
+}
+
+/*
+wsDial opens one connection and completes the upgrade. timeout bounds the
+
+	TCP connect, the TLS handshake and the upgrade together, and every later
+	call gets its own deadline of the same length.
+*/
+func wsDial(ctx context.Context, rawURL string, timeout time.Duration) (*wsConn, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	host, port := u.Hostname(), u.Port()
+	secure := false
+	switch u.Scheme {
+	case "wss":
+		secure = true
+		if port == "" {
+			port = "443"
+		}
+	case "ws":
+		if port == "" {
+			port = "80"
+		}
+	default:
+		return nil, fmt.Errorf("websocket url must be ws or wss, got %q", u.Scheme)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	d := net.Dialer{}
+	raw, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, port))
+	if err != nil {
+		return nil, err
+	}
+	conn := raw
+	if secure {
+		tc := tls.Client(raw, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
+		if err := tc.HandshakeContext(ctx); err != nil {
+			raw.Close()
+			return nil, err
+		}
+		conn = tc
+	}
+	deadline, _ := ctx.Deadline()
+	_ = conn.SetDeadline(deadline)
+	c := &wsConn{conn: conn, br: bufio.NewReader(conn), timeout: timeout}
+	if err := c.upgrade(u); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+func (c *wsConn) upgrade(u *url.URL) error {
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return err
+	}
+	key := base64.StdEncoding.EncodeToString(nonce[:])
+	path := u.RequestURI()
+	if path == "" {
+		path = "/"
+	}
+	req := "GET " + path + " HTTP/1.1\r\n" +
+		"Host: " + u.Host + "\r\n" +
+		"Upgrade: websocket\r\nConnection: Upgrade\r\n" +
+		"Sec-WebSocket-Key: " + key + "\r\n" +
+		"Sec-WebSocket-Version: 13\r\n" +
+		"User-Agent: urwebdash\r\n\r\n"
+	if _, err := io.WriteString(c.conn, req); err != nil {
+		return err
+	}
+	resp, err := http.ReadResponse(c.br, &http.Request{Method: "GET"})
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		head, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		resp.Body.Close()
+		return &rpcHandshakeError{Status: resp.StatusCode, Head: string(head), RetryAfter: resp.Header.Get("Retry-After")}
+	}
+	sum := sha1.Sum([]byte(key + wsGUID))
+	if resp.Header.Get("Sec-WebSocket-Accept") != base64.StdEncoding.EncodeToString(sum[:]) {
+		return errors.New("websocket upgrade: bad Sec-WebSocket-Accept")
+	}
+	return nil
+}
+
+/* writeFrame sends one final, masked frame, as RFC 6455 requires of a client */
+func (c *wsConn) writeFrame(op byte, payload []byte) error {
+	hdr := []byte{0x80 | op}
+	n := len(payload)
+	switch {
+	case n < 126:
+		hdr = append(hdr, 0x80|byte(n))
+	case n <= 0xFFFF:
+		hdr = append(hdr, 0x80|126, byte(n>>8), byte(n))
+	default:
+		hdr = append(hdr, 0x80|127)
+		hdr = binary.BigEndian.AppendUint64(hdr, uint64(n))
+	}
+	var mask [4]byte
+	if _, err := rand.Read(mask[:]); err != nil {
+		return err
+	}
+	hdr = append(hdr, mask[:]...)
+	body := make([]byte, n)
+	for i := range payload {
+		body[i] = payload[i] ^ mask[i%4]
+	}
+	_, err := c.conn.Write(append(hdr, body...))
+	return err
+}
+
+/* readMessage returns the next text or binary message, answering pings on the way */
+func (c *wsConn) readMessage() ([]byte, error) {
+	var msg []byte
+	started := false
+	for {
+		var h [2]byte
+		if _, err := io.ReadFull(c.br, h[:]); err != nil {
+			return nil, err
+		}
+		fin, op := h[0]&0x80 != 0, h[0]&0x0F
+		if h[0]&0x70 != 0 {
+			return nil, errors.New("websocket: reserved bits set")
+		}
+		if h[1]&0x80 != 0 {
+			return nil, errors.New("websocket: server frame is masked")
+		}
+		n := uint64(h[1] & 0x7F)
+		switch n {
+		case 126:
+			var b [2]byte
+			if _, err := io.ReadFull(c.br, b[:]); err != nil {
+				return nil, err
+			}
+			n = uint64(binary.BigEndian.Uint16(b[:]))
+		case 127:
+			var b [8]byte
+			if _, err := io.ReadFull(c.br, b[:]); err != nil {
+				return nil, err
+			}
+			n = binary.BigEndian.Uint64(b[:])
+		}
+		if n > wsMaxMessage || uint64(len(msg))+n > wsMaxMessage {
+			return nil, fmt.Errorf("websocket: message over %d bytes", wsMaxMessage)
+		}
+		payload := make([]byte, n)
+		if _, err := io.ReadFull(c.br, payload); err != nil {
+			return nil, err
+		}
+		switch op {
+		case wsOpPing:
+			if err := c.writeFrame(wsOpPong, payload); err != nil {
+				return nil, err
+			}
+			continue
+		case wsOpPong:
+			continue
+		case wsOpClose:
+			return nil, errors.New("websocket: closed by server")
+		case wsOpText, wsOpBin:
+			if started {
+				return nil, errors.New("websocket: new message inside a fragmented one")
+			}
+			started = true
+		case wsOpCont:
+			if !started {
+				return nil, errors.New("websocket: continuation without a start")
+			}
+		default:
+			return nil, fmt.Errorf("websocket: unknown opcode %d", op)
+		}
+		msg = append(msg, payload...)
+		if fin {
+			return msg, nil
+		}
+	}
+}
+
+/*
+call sends one JSON-RPC request and reads until the reply with its id. Other
+
+	messages (subscription noise) are skipped, at most wsMaxSkipped of them.
+*/
+func (c *wsConn) call(method string, params []any, out any) error {
+	c.nextID++
+	id := c.nextID
+	if params == nil {
+		params = []any{}
+	}
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+	if err != nil {
+		return err
+	}
+	_ = c.conn.SetDeadline(time.Now().Add(c.timeout))
+	if err := c.writeFrame(wsOpText, body); err != nil {
+		return err
+	}
+	for i := 0; i <= wsMaxSkipped; i++ {
+		raw, err := c.readMessage()
+		if err != nil {
+			return err
+		}
+		var env struct {
+			ID     json.RawMessage `json:"id"`
+			Result json.RawMessage `json:"result"`
+			Error  *rpcError       `json:"error"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			return fmt.Errorf("%s: reply is not JSON", method)
+		}
+		if string(env.ID) != fmt.Sprint(id) {
+			continue
+		}
+		if env.Error != nil {
+			return env.Error
+		}
+		if out == nil {
+			return nil
+		}
+		if len(env.Result) == 0 {
+			return fmt.Errorf("%s: reply has no result", method)
+		}
+		return json.Unmarshal(env.Result, out)
+	}
+	return fmt.Errorf("%s: no reply among %d messages", method, wsMaxSkipped)
+}
+
+/*
+ping sends a WebSocket ping with a short deadline. The pong is skipped by
+
+	the next read, so it needs no reader of its own.
+*/
+func (c *wsConn) ping() error {
+	_ = c.conn.SetWriteDeadline(time.Now().Add(c.timeout))
+	return c.writeFrame(wsOpPing, nil)
+}
+
+/* close sends a normal close frame with a short deadline and drops the socket */
+func (c *wsConn) close() {
+	if c == nil || c.conn == nil {
+		return
+	}
+	_ = c.conn.SetDeadline(time.Now().Add(time.Second))
+	_ = c.writeFrame(wsOpClose, []byte{0x03, 0xE8})
+	_ = c.conn.Close()
+}

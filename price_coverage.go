@@ -1,0 +1,533 @@
+package main
+
+// Coverage-first price filling.
+//
+// The archive knows which interval starts it holds. A start with no stored row
+// is a gap. Only a gap leads to a request, and only for the missing window:
+// a start that any source already holds is never asked for again. When every
+// expected start is stored, a run makes no request at all.
+//
+// For each gap the sources are tried in priority order: bittensor.ai, then
+// Taostats, then GeckoTerminal. A source with no key, a stored block or a
+// Retry-After wait is skipped, and so is a source that already answered "no
+// row" for that start. Each source gets at most one attempt per start in one
+// run, and a "no row" answer is stored, so a restart does not ask again.
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+/* the interval starts the archive should hold, per timeframe (the Markets ranges) */
+var coverageSlots = map[string]int{"5m": 288, "1h": 168, "4h": 540, "1d": 365}
+
+/* timeframes in fill order: coarse first, so one request covers the most time */
+var coverageOrder = []string{"1d", "4h", "1h", "5m"}
+
+/*
+coverageGrace keeps the newest closed intervals out of the gap list for a
+
+	while. The GeckoTerminal quote warmer stores them within minutes, so a
+	keyed source is not asked for an interval that is about to arrive anyway.
+*/
+const coverageGrace = 30 * time.Minute
+
+/* the shortest time between two fill runs started by page loads */
+const gapFillMinInterval = 15 * time.Minute
+
+func ensureCoverageSchema(db *sql.DB) error {
+	for _, stmt := range []string{
+		`CREATE TABLE IF NOT EXISTS price_coverage (
+			source TEXT NOT NULL,
+			timeframe TEXT NOT NULL,
+			first_ts INTEGER NOT NULL DEFAULT 0,
+			last_ts INTEGER NOT NULL DEFAULT 0,
+			rows INTEGER NOT NULL DEFAULT 0,
+			last_success INTEGER NOT NULL DEFAULT 0,
+			last_error TEXT NOT NULL DEFAULT '',
+			last_error_at INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (source, timeframe)
+		)`,
+		/* a source was asked for this interval start and had no row for it */
+		`CREATE TABLE IF NOT EXISTS price_slot_checks (
+			timeframe TEXT NOT NULL,
+			ts INTEGER NOT NULL,
+			source TEXT NOT NULL,
+			checked_at INTEGER NOT NULL,
+			PRIMARY KEY (timeframe, ts, source)
+		)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			return fmt.Errorf("price coverage schema: %w", err)
+		}
+	}
+	return nil
+}
+
+/* coverageRow is what the archive holds from one source for one timeframe */
+type coverageRow struct {
+	Source      string `json:"source"`
+	Timeframe   string `json:"timeframe"`
+	FirstTs     int64  `json:"firstTs"`
+	LastTs      int64  `json:"lastTs"`
+	Rows        int    `json:"rows"`
+	LastSuccess int64  `json:"lastSuccess"`
+	LastError   string `json:"lastError,omitempty"`
+	LastErrorAt int64  `json:"lastErrorAt,omitempty"`
+	/* rows of this source the cross-source checks label stale or outlier */
+	StaleRows   int `json:"staleRows"`
+	OutlierRows int `json:"outlierRows"`
+	/* intervals where the sources disagree with no majority (all sources) */
+	DisputedSlots int `json:"disputedSlots"`
+}
+
+/* coverageWithChecks adds the validation counts to the coverage rows */
+func coverageWithChecks(rows []coverageRow, v validationSummary) []coverageRow {
+	for i := range rows {
+		s := v.BySource[rows[i].Source]
+		rows[i].StaleRows, rows[i].OutlierRows, rows[i].DisputedSlots = s.Stale, s.Outliers, len(v.Disputed)
+	}
+	return rows
+}
+
+/* refreshCoverage recounts the stored rows of one source and timeframe */
+func refreshCoverage(db *sql.DB, source, tf string) error {
+	_, err := db.Exec(`INSERT INTO price_coverage (source, timeframe, first_ts, last_ts, rows)
+		SELECT ?, ?, coalesce(min(ts), 0), coalesce(max(ts), 0), count(*) FROM price_candles WHERE timeframe = ? AND source = ?
+		ON CONFLICT(source, timeframe) DO UPDATE SET first_ts = excluded.first_ts, last_ts = excluded.last_ts, rows = excluded.rows`,
+		source, tf, tf, source)
+	return err
+}
+
+func noteCoverageSuccess(db *sql.DB, source, tf string, at time.Time) {
+	_ = refreshCoverage(db, source, tf)
+	_, _ = db.Exec(`UPDATE price_coverage SET last_success = ? WHERE source = ? AND timeframe = ?`, at.Unix(), source, tf)
+}
+
+func noteCoverageError(db *sql.DB, source, tf, detail string, at time.Time) {
+	_ = refreshCoverage(db, source, tf)
+	_, _ = db.Exec(`UPDATE price_coverage SET last_error = ?, last_error_at = ? WHERE source = ? AND timeframe = ?`,
+		detail, at.Unix(), source, tf)
+}
+
+/* readCoverage lists the coverage rows of one timeframe in source priority order */
+func readCoverage(db *sql.DB, tf string) []coverageRow {
+	out := []coverageRow{}
+	if db == nil {
+		return out
+	}
+	rows, err := db.Query(`SELECT source, timeframe, first_ts, last_ts, rows, last_success, last_error, last_error_at
+		FROM price_coverage WHERE timeframe = ?`, tf)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var c coverageRow
+		if rows.Scan(&c.Source, &c.Timeframe, &c.FirstTs, &c.LastTs, &c.Rows, &c.LastSuccess, &c.LastError, &c.LastErrorAt) == nil {
+			out = append(out, c)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return priorityOf(out[i].Source) < priorityOf(out[j].Source) })
+	return out
+}
+
+func priorityOf(source string) int {
+	if r, ok := sourcePriority[source]; ok {
+		return r
+	}
+	return len(sourcePriority)
+}
+
+/*
+coverageWindow returns the first and last expected interval start of one
+
+	timeframe. The last one is the newest interval that closed at least
+	coverageGrace ago.
+*/
+func coverageWindow(tf string, now time.Time) (first, last int64, ok bool) {
+	step, n := candleSteps[tf], coverageSlots[tf]
+	if step <= 0 || n <= 0 {
+		return 0, 0, false
+	}
+	settled := now.Add(-coverageGrace).Unix()
+	last = (settled/step)*step - step
+	first = last - int64(n-1)*step
+	return first, last, true
+}
+
+/*
+gapRun is a run of missing interval starts that the same sources were
+
+	already asked for. From and To are the first and the last missing start.
+*/
+type gapRun struct {
+	From    int64    `json:"from"`
+	To      int64    `json:"to"`
+	End     int64    `json:"end"` /* To plus one interval: the run ends here */
+	Slots   int      `json:"slots"`
+	Checked []string `json:"checked"`
+}
+
+/*
+findGaps reads the stored interval starts of one timeframe and returns the
+
+	missing ones in the expected window, oldest first. Any stored row counts as
+	coverage, a carried one too: the source said that interval had no trade,
+	which is an answer, so it is not asked again. Carried rows are still never
+	drawn or served as a traded interval.
+*/
+func findGaps(db *sql.DB, tf string, now time.Time) ([]gapRun, error) {
+	first, last, ok := coverageWindow(tf, now)
+	if !ok {
+		return nil, fmt.Errorf("unknown timeframe %q", tf)
+	}
+	step := candleSteps[tf]
+	have := map[int64]bool{}
+	rows, err := db.Query(`SELECT DISTINCT ts FROM price_candles WHERE timeframe = ? AND ts >= ? AND ts <= ?`, tf, first, last)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var ts int64
+		if err := rows.Scan(&ts); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		have[ts] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	checked := map[int64][]string{}
+	crows, err := db.Query(`SELECT ts, source FROM price_slot_checks WHERE timeframe = ? AND ts >= ? AND ts <= ?`, tf, first, last)
+	if err != nil {
+		return nil, err
+	}
+	for crows.Next() {
+		var ts int64
+		var src string
+		if err := crows.Scan(&ts, &src); err != nil {
+			crows.Close()
+			return nil, err
+		}
+		checked[ts] = append(checked[ts], src)
+	}
+	crows.Close()
+	if err := crows.Err(); err != nil {
+		return nil, err
+	}
+	var out []gapRun
+	for ts := first; ts <= last; ts += step {
+		if have[ts] {
+			continue
+		}
+		cs := append([]string(nil), checked[ts]...)
+		sort.Slice(cs, func(i, j int) bool { return priorityOf(cs[i]) < priorityOf(cs[j]) })
+		if n := len(out); n > 0 && out[n-1].To == ts-step && strings.Join(out[n-1].Checked, ",") == strings.Join(cs, ",") {
+			out[n-1].To, out[n-1].End = ts, ts+step
+			out[n-1].Slots++
+			continue
+		}
+		if cs == nil {
+			cs = []string{}
+		}
+		out = append(out, gapRun{From: ts, To: ts, End: ts + step, Slots: 1, Checked: cs})
+	}
+	return out, nil
+}
+
+/* fillWindow is one narrow request: the interval starts from From to To, both included */
+type fillWindow struct {
+	TF       string
+	Step     int64
+	From, To int64
+}
+
+func (w fillWindow) slots() int { return int((w.To-w.From)/w.Step) + 1 }
+
+/* errGateClosed means a request was not sent: no budget, a block, or a Retry-After wait */
+var errGateClosed = errors.New("source gate closed")
+
+/*
+gapSource is one source the filler may ask. fetch gets one window and an ask
+
+	function that must be called (and must return nil) before every HTTP
+	request, so each request is gated and logged on its own.
+*/
+type gapSource struct {
+	name       string
+	needsKey   bool
+	key        string
+	refresh    bool
+	timeframes map[string]bool
+	/* the most interval starts one request may cover */
+	maxSlots int
+	fetch    func(w fillWindow, ask func() error) (fillResult, error)
+}
+
+/* fillResult is what one source returned for one window */
+type fillResult struct {
+	Candles []priceCandle
+	/* starts the source holds but whose row can still change: not stored, and
+	   not recorded as "no row" either */
+	Pending []int64
+}
+
+/* gapFillRun is the outcome of one run, for logs and tests */
+type gapFillRun struct {
+	Requests int
+	Stored   map[string]int
+	/* per source: why it was skipped for the rest of the run */
+	Disabled map[string]string
+}
+
+/*
+runGapFill fills the gaps of every timeframe once. It reads local coverage
+
+	first and returns with no request when nothing is missing. Each missing
+	start is asked from each source at most once in a run: a source with no row
+	for it is recorded and the next source is tried. A source that hits a
+	block, a 429 or its budget is skipped for the rest of the run, and the run
+	falls through to the next source without a retry.
+*/
+func runGapFill(db *sql.DB, sources []gapSource, now func() time.Time, sleep func(time.Duration)) (gapFillRun, error) {
+	run := gapFillRun{Stored: map[string]int{}, Disabled: map[string]string{}}
+	if db == nil {
+		return run, nil
+	}
+	var errs []error
+	for _, s := range sources {
+		if s.needsKey && strings.TrimSpace(s.key) == "" {
+			run.Disabled[s.name] = stateNoKey
+		}
+	}
+	for _, tf := range coverageOrder {
+		gaps, err := findGaps(db, tf, now())
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, g := range gaps {
+			/* the starts of this run that no source has filled yet */
+			missing := map[int64]bool{}
+			for ts := g.From; ts <= g.To; ts += candleSteps[tf] {
+				missing[ts] = true
+			}
+			for _, s := range sources {
+				if len(missing) == 0 {
+					break
+				}
+				if _, off := run.Disabled[s.name]; off || !s.timeframes[tf] || containsStr(g.Checked, s.name) {
+					continue
+				}
+				for _, w := range splitWindows(tf, missing, s.maxSlots) {
+					if _, off := run.Disabled[s.name]; off {
+						break
+					}
+					got, err := fillOne(db, s, w, now, sleep, &run)
+					if err != nil {
+						errs = append(errs, err)
+					}
+					for ts := range got {
+						delete(missing, ts)
+					}
+				}
+			}
+		}
+	}
+	return run, errors.Join(errs...)
+}
+
+func containsStr(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+/* splitWindows cuts the missing starts into contiguous windows of at most max starts */
+func splitWindows(tf string, missing map[int64]bool, max int) []fillWindow {
+	step := candleSteps[tf]
+	ts := make([]int64, 0, len(missing))
+	for t := range missing {
+		ts = append(ts, t)
+	}
+	sort.Slice(ts, func(i, j int) bool { return ts[i] < ts[j] })
+	var out []fillWindow
+	for _, t := range ts {
+		if n := len(out); n > 0 && out[n-1].To == t-step && (max <= 0 || out[n-1].slots() < max) {
+			out[n-1].To = t
+			continue
+		}
+		out = append(out, fillWindow{TF: tf, Step: step, From: t, To: t})
+	}
+	return out
+}
+
+/*
+fillOne asks one source for one window and stores what it returns inside
+
+	that window. It returns the starts it stored. Starts it had no row for are
+	recorded as checked, but only when the request itself succeeded.
+*/
+func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep func(time.Duration), run *gapFillRun) (map[int64]bool, error) {
+	ask := func() error {
+		if allowed, why := sourceGate(db, s.name, s.refresh, now()); !allowed {
+			run.Disabled[s.name] = why
+			return errGateClosed
+		}
+		if run.Requests > 0 {
+			sleep(gapFillSpacing)
+		}
+		if err := recordSourceRequest(db, s.name, now()); err != nil {
+			run.Disabled[s.name] = "request log not writable"
+			return errGateClosed
+		}
+		run.Requests++
+		return nil
+	}
+	res, err := s.fetch(w, ask)
+	if errors.Is(err, errGateClosed) {
+		return nil, nil
+	}
+	if err != nil {
+		if noteSourceFailure(db, s.name, err, now()) {
+			run.Disabled[s.name] = err.Error()
+		}
+		noteCoverageError(db, s.name, w.TF, err.Error(), now())
+		return nil, err
+	}
+	in := make([]priceCandle, 0, len(res.Candles))
+	got := map[int64]bool{}
+	for _, c := range res.Candles {
+		if c.T < w.From || c.T > w.To || (c.T-w.From)%w.Step != 0 || got[c.T] {
+			continue
+		}
+		c.Source = s.name
+		got[c.T] = true
+		in = append(in, c)
+	}
+	if _, err := storeSourceCandles(db, s.name, w.TF, w.Step, in, now()); err != nil {
+		return nil, fmt.Errorf("%s %s store: %w", s.name, w.TF, err)
+	}
+	run.Stored[s.name+" "+w.TF] += len(in)
+	at := now().Unix()
+	pending := map[int64]bool{}
+	for _, ts := range res.Pending {
+		pending[ts] = true
+	}
+	for ts := w.From; ts <= w.To; ts += w.Step {
+		if !got[ts] && !pending[ts] {
+			_, _ = db.Exec(`INSERT OR IGNORE INTO price_slot_checks (timeframe, ts, source, checked_at) VALUES (?, ?, ?, ?)`,
+				w.TF, ts, s.name, at)
+		}
+	}
+	setSourceState(db, sourceState{Source: s.name, State: stateOK, UpdatedAt: at})
+	noteCoverageSuccess(db, s.name, w.TF, now())
+	return got, nil
+}
+
+/* time between two requests of one run */
+var gapFillSpacing = 7 * time.Second
+
+/*
+priceGapSources builds the source list in priority order from this install's
+
+	own environment. A keyed source with no key stays in the list so the run
+	can name it, but it is never asked.
+*/
+func priceGapSources(client *http.Client, getenv func(string) string, now func() time.Time) []gapSource {
+	bKey := strings.TrimSpace(getenv("BITTENSOR_AI_API_KEY"))
+	tKey := strings.TrimSpace(getenv("TAOSTATS_API_KEY"))
+	return []gapSource{
+		{
+			name: sourceBittensorAI, needsKey: true, key: bKey, refresh: getenv("BITTENSOR_AI_REFRESH") == "1",
+			timeframes: map[string]bool{"5m": true, "1h": true, "4h": true, "1d": true}, maxSlots: bittensorAIMaxSlots,
+			fetch: func(w fillWindow, ask func() error) (fillResult, error) {
+				return fetchBittensorAIWindow(client, bKey, w, ask, now())
+			},
+		},
+		{
+			name: sourceTaostats, needsKey: true, key: tKey, refresh: getenv("TAOSTATS_REFRESH") == "1",
+			timeframes: map[string]bool{"1h": true, "1d": true}, maxSlots: taostatsLimit,
+			fetch: func(w fillWindow, ask func() error) (fillResult, error) {
+				return fetchTaostatsWindow(client, tKey, w, ask, now())
+			},
+		},
+		{
+			/* GeckoTerminal has no key and no refresh flag, so a stored block does
+			   not stop it for good: it stays limited by Retry-After and the budget */
+			name: sourceGecko, refresh: true,
+			timeframes: map[string]bool{"5m": true, "1h": true, "4h": true, "1d": true}, maxSlots: geckoMaxSlots,
+			fetch: func(w fillWindow, ask func() error) (fillResult, error) {
+				return fetchGeckoWindow(client, w, ask, now())
+			},
+		},
+	}
+}
+
+/*
+gapFiller runs the fill at startup and when a page asks for the archive. It
+
+	never runs twice at once, and page loads start it at most once per
+	gapFillMinInterval. The page never waits for it.
+*/
+type gapFiller struct {
+	mu      sync.Mutex
+	running bool
+	last    time.Time
+	run     func()
+}
+
+func newGapFiller(db *sql.DB, getenv func(string) string) *gapFiller {
+	client := &http.Client{Timeout: 20 * time.Second}
+	return &gapFiller{run: func() {
+		run, err := runGapFill(db, priceGapSources(client, getenv, time.Now), time.Now, time.Sleep)
+		logGapFill(run, err)
+	}}
+}
+
+/* kick starts one run in the background unless one runs or ran recently */
+func (f *gapFiller) kick(now time.Time, force bool) bool {
+	if f == nil {
+		return false
+	}
+	f.mu.Lock()
+	if f.running || (!force && now.Sub(f.last) < gapFillMinInterval) {
+		f.mu.Unlock()
+		return false
+	}
+	f.running, f.last = true, now
+	f.mu.Unlock()
+	go func() {
+		defer func() { f.mu.Lock(); f.running = false; f.mu.Unlock() }()
+		f.run()
+	}()
+	return true
+}
+
+/* logGapFill writes one line per run that asked something, and nothing otherwise */
+func logGapFill(run gapFillRun, err error) {
+	if run.Requests == 0 && err == nil {
+		return
+	}
+	msg := fmt.Sprintf("[price] gap fill: %d requests, stored %v", run.Requests, run.Stored)
+	if len(run.Disabled) > 0 {
+		msg += fmt.Sprintf(", skipped %v", run.Disabled)
+	}
+	if err != nil {
+		msg += ", error: " + err.Error()
+	}
+	log.Print(msg)
+}

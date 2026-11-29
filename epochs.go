@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"os"
 	"strconv"
@@ -62,6 +63,10 @@ type epochView struct {
 	Finalized   int64    `json:"finalized"`
 	/* bytes served that the epoch's points are shared by; nil until reported */
 	ServedBytes *int64 `json:"served_bytes"`
+	/* newest closed candle when the alpha first appeared; nil when not stored */
+	ReportedPriceUsd       *float64 `json:"reported_price_usd"`
+	ReportedPriceCandleMs  *int64   `json:"reported_price_candle_ms"`
+	ReportedPriceFetchedMs *int64   `json:"reported_price_fetched_ms"`
 }
 
 // snEpoch is the live epoch's block geometry.
@@ -88,14 +93,17 @@ func (e snEpoch) earningEndBlock() int64 {
 // epochAPIAccount is the wire shape from /account/epochs.
 type epochAPIAccount struct {
 	Epochs []struct {
-		Epoch        int64   `json:"epoch"`
-		StartMillis  int64   `json:"start_millis"`
-		EndMillis    int64   `json:"end_millis"`
-		Points       float64 `json:"points"`
-		ShareBps     int64   `json:"share_bps"`
-		SettlementV  string  `json:"settlement_version"`
-		AlphaRao     *int64  `json:"alpha_rao"`
-		BlockchainID string  `json:"blockchain_id"`
+		Epoch       int64   `json:"epoch"`
+		StartMillis int64   `json:"start_millis"`
+		EndMillis   int64   `json:"end_millis"`
+		Points      float64 `json:"points"`
+		ShareBps    int64   `json:"share_bps"`
+		SettlementV string  `json:"settlement_version"`
+		/* the payout in rao as a decimal string; alpha_rao is the older
+		   numeric name, read only when amount_rao is absent */
+		AmountRao    json.RawMessage `json:"amount_rao"`
+		AlphaRao     json.RawMessage `json:"alpha_rao"`
+		BlockchainID string          `json:"blockchain_id"`
 		/* bytes served that the epoch's operator-block points are shared by;
 		   absent from a server that predates the field */
 		ServedByteCount *int64 `json:"served_byte_count"`
@@ -136,6 +144,7 @@ func ensureEpochSchema(db *sql.DB) error {
 			last_attempt TEXT NOT NULL DEFAULT '',
 			last_error TEXT NOT NULL DEFAULT ''
 		)`,
+		epochReportedPriceSchema,
 	}
 	for _, stmt := range stmts {
 		if _, err := db.Exec(stmt); err != nil {
@@ -219,9 +228,22 @@ func storeEpochs(db *sql.DB, rows []epochRow, now time.Time) error {
 		if r.EndMillis > 0 && r.EndMillis <= now.UnixMilli() {
 			finalized = 1
 		}
+		/* the first poll that carries the alpha of an epoch already stored
+		   without one notes the price at that moment */
+		firstAlpha := false
+		if r.AlphaRao != nil {
+			if firstAlpha, err = alphaWasUnreported(tx, r.Epoch); err != nil {
+				return fmt.Errorf("store epoch %d: %w", r.Epoch, err)
+			}
+		}
 		if _, err := stmt.Exec(r.Epoch, r.Points, r.ShareBps, alpha, r.Settlement,
 			r.StartMillis, r.EndMillis, finalized, stamp); err != nil {
 			return fmt.Errorf("store epoch %d: %w", r.Epoch, err)
+		}
+		if firstAlpha {
+			if err := recordReportedPrice(tx, r.Epoch, now); err != nil {
+				return fmt.Errorf("store epoch %d price: %w", r.Epoch, err)
+			}
 		}
 	}
 	return tx.Commit()
@@ -286,8 +308,11 @@ func readEpochs(db *sql.DB, limit int) ([]epochView, error) {
 	if limit <= 0 {
 		limit = 104
 	}
-	rows, err := db.Query(`SELECT epoch, points, share_bps, alpha_rao, settlement,
-		start_millis, end_millis, finalized, served_bytes FROM epoch_stats ORDER BY epoch DESC LIMIT ?`, limit)
+	rows, err := db.Query(`SELECT s.epoch, s.points, s.share_bps, s.alpha_rao, s.settlement,
+		s.start_millis, s.end_millis, s.finalized, s.served_bytes,
+		p.close, p.candle_ts, p.fetched_at
+		FROM epoch_stats s LEFT JOIN epoch_reported_price p ON p.epoch = s.epoch
+		ORDER BY s.epoch DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -296,10 +321,16 @@ func readEpochs(db *sql.DB, limit int) ([]epochView, error) {
 	for rows.Next() {
 		var r epochView
 		var alpha sql.NullFloat64
-		var served sql.NullInt64
+		var served, candleTs, fetchedAt sql.NullInt64
+		var price sql.NullFloat64
 		if err := rows.Scan(&r.Epoch, &r.Points, &r.ShareBps, &alpha, &r.Settlement,
-			&r.StartMillis, &r.EndMillis, &r.Finalized, &served); err != nil {
+			&r.StartMillis, &r.EndMillis, &r.Finalized, &served,
+			&price, &candleTs, &fetchedAt); err != nil {
 			return nil, err
+		}
+		if price.Valid && candleTs.Valid && fetchedAt.Valid {
+			v, c, f := price.Float64, candleTs.Int64*1000, fetchedAt.Int64*1000
+			r.ReportedPriceUsd, r.ReportedPriceCandleMs, r.ReportedPriceFetchedMs = &v, &c, &f
 		}
 		if served.Valid {
 			v := served.Int64
@@ -340,15 +371,25 @@ func fetchJSON(rawURL, token string, out interface{}) error {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	start := time.Now()
 	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	dur := time.Since(start)
 	if err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: %s", rawURL, resp.Status)
+		herr := fmt.Errorf("GET %s: %s", rawURL, resp.Status)
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
+		return herr
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
+		return err
+	}
+	sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, nil, time.Now())
+	return nil
 }
 
 // fetchAccountEpochs reads /account/epochs once: the finalized epochs and, from
@@ -378,13 +419,53 @@ func epochRowsFrom(acc epochAPIAccount, firstV2 int64) []epochRow {
 			StartMillis: e.StartMillis,
 			EndMillis:   e.EndMillis,
 		}
-		if e.AlphaRao != nil {
-			v := *e.AlphaRao
-			r.AlphaRao = &v
-		}
+		r.AlphaRao = epochRaoFrom(e.Epoch, e.AmountRao, e.AlphaRao)
 		out = append(out, r)
 	}
 	return out
+}
+
+// epochRaoFrom picks the epoch payout in rao: amount_rao when present, else
+// the older alpha_rao. A value that is not a whole number in int64 range is
+// left unknown rather than guessed, and a warning names only the epoch.
+func epochRaoFrom(epoch int64, amount, legacy json.RawMessage) *int64 {
+	field, raw := "amount_rao", amount
+	if rawAbsent(raw) {
+		field, raw = "alpha_rao", legacy
+	}
+	if rawAbsent(raw) {
+		return nil
+	}
+	v, err := parseRao(raw)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "epochs: epoch %d: ignoring %s: %v\n", epoch, field, err)
+		return nil
+	}
+	return &v
+}
+
+func rawAbsent(raw json.RawMessage) bool {
+	t := strings.TrimSpace(string(raw))
+	return t == "" || t == "null"
+}
+
+// parseRao reads a rao amount sent as a decimal string or a bare JSON integer.
+// math/big keeps every digit, so no value passes through float64.
+func parseRao(raw json.RawMessage) (int64, error) {
+	text := strings.TrimSpace(string(raw))
+	if strings.HasPrefix(text, `"`) {
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return 0, errors.New("not a valid string")
+		}
+	}
+	n, ok := new(big.Int).SetString(text, 10)
+	if !ok {
+		return 0, errors.New("not a whole decimal number")
+	}
+	if n.Sign() < 0 || !n.IsInt64() {
+		return 0, errors.New("out of range")
+	}
+	return n.Int64(), nil
 }
 
 func fetchSNEpoch(token string) (snEpoch, error) {

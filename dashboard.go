@@ -60,6 +60,11 @@ type dashEpochRow struct {
 	ServedBytes *int64   `json:"servedBytes"`
 	StartMillis int64    `json:"startMillis"`
 	EndMillis   int64    `json:"endMillis"`
+	/* alpha price from the newest closed candle when the alpha first
+	   appeared; null for epochs with no stored price */
+	ReportedPriceUsd       *float64 `json:"reportedPriceUsd"`
+	ReportedPriceCandleMs  *int64   `json:"reportedPriceCandleMs"`
+	ReportedPriceFetchedMs *int64   `json:"reportedPriceFetchedMs"`
 }
 
 type dashWallet struct {
@@ -115,6 +120,15 @@ type dashPrice struct {
 	Pool      string   `json:"pool"`
 	Source    string   `json:"source"`
 	FetchedAt string   `json:"fetchedAt"`
+	/* bittensor-rpc or geckoterminal, and for RPC the endpoint, block and TAO price */
+	SourceFamily   string  `json:"sourceFamily,omitempty"`
+	SourceEndpoint string  `json:"sourceEndpoint,omitempty"`
+	Block          int64   `json:"block,omitempty"`
+	AlphaTAO       float64 `json:"alphaTao,omitempty"`
+	TaoUSDSource   string  `json:"taoUsdSource,omitempty"`
+	Fallback       string  `json:"fallback,omitempty"`
+	/* the warm RPC pool: active and standby endpoints, or the single one */
+	PoolState string `json:"poolState,omitempty"`
 }
 
 type dashData struct {
@@ -280,6 +294,9 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 			Epoch: e.Epoch, Points: e.Points, ShareBps: e.ShareBps,
 			Alpha: e.Alpha, Settlement: e.Settlement, ServedBytes: e.ServedBytes,
 			StartMillis: e.StartMillis, EndMillis: e.EndMillis,
+			ReportedPriceUsd:       e.ReportedPriceUsd,
+			ReportedPriceCandleMs:  e.ReportedPriceCandleMs,
+			ReportedPriceFetchedMs: e.ReportedPriceFetchedMs,
 		})
 	}
 	d.Points = dashPoints{
@@ -353,6 +370,9 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 			AlphaUSD: doc.AlphaUSD, TaoUSD: doc.TAOUSD, Change24h: doc.Change24h,
 			MarketCap: doc.MarketCap, FDV: doc.FDV, Pool: doc.Pool,
 			Source: doc.Source, FetchedAt: doc.FetchedAt,
+			SourceFamily: doc.SourceFamily, SourceEndpoint: doc.SourceEndpoint, Block: doc.Block,
+			AlphaTAO: doc.AlphaTAO, TaoUSDSource: doc.TAOUSDSource, Fallback: doc.Fallback,
+			PoolState: doc.PoolState,
 		}
 		for cur, rate := range doc.FX {
 			d.FX[cur] = rate

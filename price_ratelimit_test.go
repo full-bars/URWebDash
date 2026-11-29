@@ -1,0 +1,206 @@
+package main
+
+import (
+	"bytes"
+	"database/sql"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Taostats allows 5 requests per minute. These tests check the per-install
+// rolling minute budget against local fixtures only.
+
+const tsKey = "tao-key:sig"
+
+/* raiseDailyBudget lifts the daily budget so only the minute budget is tested */
+func raiseDailyBudget(t *testing.T) {
+	t.Helper()
+	old := sourceDailyBudget
+	sourceDailyBudget = 1000
+	t.Cleanup(func() { sourceDailyBudget = old })
+}
+
+func logRequests(t *testing.T, db *sql.DB, source string, at time.Time, n int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		if err := recordSourceRequest(db, source, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+/* geckoHourReply serves one hourly GeckoTerminal row for the asked interval */
+func geckoHourReply(r *http.Request) (int, http.Header, []byte) {
+	var before int64
+	fmt.Sscan(r.URL.Query().Get("before_timestamp"), &before)
+	return 0, nil, []byte(fmt.Sprintf(`{"data":{"attributes":{"ohlcv_list":[[%d,0.61,0.62,0.6,0.615,42]]}}}`, before-3600))
+}
+
+// Four requests in the last minute leave room for one more. A Taostats fill
+// needs two, so the pool request is the fifth and the TAO/USD request, the
+// sixth, is not sent. The run falls through to GeckoTerminal at once.
+func TestTaostatsSixthRequestInMinuteSkipped(t *testing.T) {
+	hourlyWindow(t)
+	raiseDailyBudget(t)
+	db := priceArchiveDB(t)
+	srv := &sourceServer{ts: taostatsReply(t, "0.002", "400"), gk: geckoHourReply}
+	startSourceServer(t, srv)
+	storeHours(t, db, allButHours(7)...)
+	logRequests(t, db, sourceTaostats, keysNow.Add(-10*time.Second), 4)
+	slept := 0
+	run, _ := runGapFill(db, priceGapSources(http.DefaultClient, envOf(map[string]string{"TAOSTATS_API_KEY": tsKey}), (&clock{keysNow}).now),
+		(&clock{keysNow}).now, func(time.Duration) { slept++ })
+	if srv.countPrefix("/ts/v1/subnets/pools/") != 1 || srv.countPrefix("/ts/v1/price/") != 0 || srv.countPrefix("/gk/") != 1 {
+		t.Fatalf("requests: %v", srv.paths())
+	}
+	if !strings.Contains(run.Disabled[sourceTaostats], "per-minute limit of 5") {
+		t.Errorf("disabled: %v", run.Disabled)
+	}
+	if n := sourceRequestsSince(db, sourceTaostats, keysNow.Add(-time.Minute)); n != 5 {
+		t.Errorf("%d Taostats requests logged in the minute, want 5", n)
+	}
+	if p := archiveOf(t, db, map[string]string{"TAOSTATS_API_KEY": tsKey}, "1h"); p.Candles[7].Source != sourceGecko {
+		t.Errorf("gap row: %+v", p.Candles[7])
+	}
+	/* only the spacing between the two real requests may wait: no retry loop */
+	if slept > 1 {
+		t.Errorf("slept %d times", slept)
+	}
+}
+
+// The budget is a rolling window: five requests close it for 60 seconds, and
+// a request exactly 60 seconds old no longer counts.
+func TestTaostatsMinuteBudgetRecovers(t *testing.T) {
+	hourlyWindow(t)
+	raiseDailyBudget(t)
+	db := priceArchiveDB(t)
+	logRequests(t, db, sourceTaostats, keysNow, 5)
+	for _, c := range []struct {
+		after time.Duration
+		open  bool
+	}{{0, false}, {59 * time.Second, false}, {60 * time.Second, true}} {
+		if ok, why := sourceGate(db, sourceTaostats, false, keysNow.Add(c.after)); ok != c.open {
+			t.Errorf("+%s: open %v (%s), want %v", c.after, ok, why, c.open)
+		}
+	}
+	/* a refresh does not bypass the minute budget */
+	if ok, _ := sourceGate(db, sourceTaostats, true, keysNow.Add(30*time.Second)); ok {
+		t.Error("refresh bypassed the minute budget")
+	}
+	srv := &sourceServer{ts: taostatsReply(t, "0.002", "400")}
+	startSourceServer(t, srv)
+	storeHours(t, db, allButHours(7)...)
+	env := map[string]string{"TAOSTATS_API_KEY": tsKey}
+	fillWith(t, db, env, &clock{keysNow.Add(30 * time.Second)})
+	if srv.countPrefix("/ts/") != 0 {
+		t.Fatalf("asked inside the spent minute: %v", srv.paths())
+	}
+	fillWith(t, db, env, &clock{keysNow.Add(time.Minute)})
+	if srv.countPrefix("/ts/") != 2 {
+		t.Fatalf("not asked after the minute: %v", srv.paths())
+	}
+	if p := archiveOf(t, db, env, "1h"); p.Candles[7].Source != sourceTaostats {
+		t.Errorf("gap row: %+v", p.Candles[7])
+	}
+}
+
+// A 429 from Taostats makes it unavailable for the run: no retry, the
+// Retry-After is stored, and GeckoTerminal fills the gap.
+func TestTaostats429FallsThrough(t *testing.T) {
+	hourlyWindow(t)
+	db := priceArchiveDB(t)
+	srv := &sourceServer{
+		ts: func(*http.Request) (int, http.Header, []byte) {
+			return 429, http.Header{"Retry-After": {"30"}}, []byte(`{"message":"Too Many Requests"}`)
+		},
+		gk: geckoHourReply,
+	}
+	startSourceServer(t, srv)
+	storeHours(t, db, allButHours(7, 9)...)
+	run := fillWith(t, db, map[string]string{"TAOSTATS_API_KEY": tsKey}, &clock{keysNow})
+	if srv.countPrefix("/ts/") != 1 || srv.countPrefix("/gk/") != 2 {
+		t.Fatalf("requests: %v", srv.paths())
+	}
+	if _, off := run.Disabled[sourceTaostats]; !off {
+		t.Errorf("taostats not skipped for the run: %v", run.Disabled)
+	}
+	if st := stateOf(t, db, sourceTaostats); st.State != stateRateLimited || st.Until != keysNow.Unix()+30 {
+		t.Errorf("state: %+v", st)
+	}
+}
+
+// Each install counts only its own requests: a spent budget in one database
+// does not close Taostats for another install on the same box.
+func TestTaostatsMinuteBudgetPerInstall(t *testing.T) {
+	hourlyWindow(t)
+	raiseDailyBudget(t)
+	dbA, dbB := priceArchiveDB(t), priceArchiveDB(t)
+	logRequests(t, dbA, sourceTaostats, keysNow, 5)
+	if ok, _ := sourceGate(dbA, sourceTaostats, false, keysNow); ok {
+		t.Fatal("install A: budget not spent")
+	}
+	if ok, why := sourceGate(dbB, sourceTaostats, false, keysNow); !ok {
+		t.Fatalf("install B closed by A's requests: %s", why)
+	}
+	srv := &sourceServer{ts: taostatsReply(t, "0.002", "400")}
+	startSourceServer(t, srv)
+	storeHours(t, dbB, allButHours(7)...)
+	fillWith(t, dbB, map[string]string{"TAOSTATS_API_KEY": tsKey}, &clock{keysNow})
+	if srv.countPrefix("/ts/") != 2 {
+		t.Errorf("install B requests: %v", srv.paths())
+	}
+	if n := sourceRequestsSince(dbA, sourceTaostats, keysNow.Add(-time.Minute)); n != 5 {
+		t.Errorf("install A log changed: %d", n)
+	}
+}
+
+// The run log line and the stored state name the limit and the 429, never
+// the key.
+func TestTaostatsLimitsKeepKeyOutOfLogs(t *testing.T) {
+	hourlyWindow(t)
+	raiseDailyBudget(t)
+	var buf bytes.Buffer
+	oldOut, oldFlags := log.Writer(), log.Flags()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(oldOut); log.SetFlags(oldFlags) })
+	env := map[string]string{"TAOSTATS_API_KEY": tsKey}
+
+	db := priceArchiveDB(t)
+	srv := &sourceServer{ts: taostatsReply(t, "0.002", "400"), gk: geckoHourReply}
+	startSourceServer(t, srv)
+	storeHours(t, db, allButHours(7)...)
+	logRequests(t, db, sourceTaostats, keysNow, 4)
+	c := &clock{keysNow}
+	run, err := runGapFill(db, priceGapSources(http.DefaultClient, envOf(env), c.now), c.now, noSleep)
+	logGapFill(run, err)
+
+	db2 := priceArchiveDB(t)
+	srv2 := &sourceServer{
+		ts: func(*http.Request) (int, http.Header, []byte) {
+			return 429, http.Header{"Retry-After": {"30"}}, []byte(`{"message":"Too Many Requests"}`)
+		},
+		gk: geckoHourReply,
+	}
+	startSourceServer(t, srv2)
+	storeHours(t, db2, allButHours(7)...)
+	run, err = runGapFill(db2, priceGapSources(http.DefaultClient, envOf(env), c.now), c.now, noSleep)
+	logGapFill(run, err)
+
+	out := buf.String()
+	if !strings.Contains(out, "per-minute limit of 5") || !strings.Contains(out, "HTTP 429") {
+		t.Errorf("log does not name the limits: %q", out)
+	}
+	if strings.Contains(out, tsKey) || strings.Contains(out, "tao-key") {
+		t.Errorf("key in log: %q", out)
+	}
+	for _, d := range []*sql.DB{db, db2} {
+		var n int
+		if err := d.QueryRow(`SELECT count(*) FROM price_source_state WHERE detail LIKE '%tao-key%'`).Scan(&n); err != nil || n != 0 {
+			t.Errorf("key stored: %d %v", n, err)
+		}
+	}
+}
