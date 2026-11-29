@@ -253,7 +253,7 @@ await mkSelect('24h');
 assert(MK.view.source === 'none' && text('mk-source').startsWith('No stored interval and no cached price'), 'empty: ' + text('mk-source'));
 assert(!html('mk-chart').includes('class="mk-close"') && text('mk-range-last') === '—' && els['mk-csv'].disabled, 'empty render');
 key('Home');
-assert(html('mk-readout').includes('No stored interval') && MK.gap === 0, 'empty range has a gap stop, not a price');
+assert(html('mk-readout').includes('No stored interval') && MK.idx === -1 && MK.gap === -1 && html('mk-over') === '' && els['mk-tip'].hidden === true, 'empty range has no interactive gap stop or crosshair');
 
 /* a failed archive request is reported and the cache is not asked */
 routes = {'/api/price-archive?timeframe=1h': 'fail'}; fetched = [];

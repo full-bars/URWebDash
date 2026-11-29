@@ -62,8 +62,8 @@ func TestIndexHTML_GraphLabels(t *testing.T) {
 	}
 }
 
-// The Markets chart's gap mark is a keyboard and pointer stop. The shared
-// inspector reports the gap bounds or the selected interval's exact values.
+// The Markets chart keeps gap marks visible and described in the legend/footer,
+// while pointer and keyboard inspection respond only to real stored intervals.
 func TestMarketsGapAndVolumeReadout(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -95,7 +95,7 @@ assert(els['mk-legend'].innerHTML.includes('No stored interval'), 'the legend na
 assert(els['mk-xcap'].textContent === 'Time axis: interval start, UTC. Right axis: USD.', 'x caption: ' + els['mk-xcap'].textContent);
 assert(ro().includes('Latest interval') && ro().includes('Reported pool volume (USD)'), 'default readout');
 
-/* Keyboard: ArrowRight stops on the missing run, then on the next interval. */
+/* Keyboard: ArrowRight skips the missing run and lands on the next real interval. */
 let prevented = 0; const key = k => mkKey({key: k, preventDefault(){ prevented++; }});
 mkFocusIn(); key('Home');
 for (let k = 0; k < 9; k++) key('ArrowRight');
@@ -103,28 +103,26 @@ assert(MK.idx === 9 && MK.gap === -1, 'tenth interval: ' + MK.idx);
 const c9 = v.rows[9];
 assert(ro().includes('$1,243.56') && ro().includes(esc(mkExact(c9.close))), 'interval readout: ' + ro());
 key('ArrowRight');
-assert(MK.gap === 0, 'ArrowRight stops on the gap: ' + MK.gap);
-for (const want of ['No stored interval','No data for this period','Sources checked:',mkIso(v.gaps[0][0]),mkIso(v.gaps[0][1])])
-  assert(ro().includes(want), 'gap readout: ' + ro());
-assert(!ro().includes('$') && !ro().includes('Close (USD)'), 'a gap has no value: ' + ro());
-assert(els['mk-over'].innerHTML.includes('class="mk-cur"') && !els['mk-over'].innerHTML.includes('<rect'), 'gap cursor, not a slab');
-key('ArrowRight');
-assert(MK.gap === -1 && MK.idx === 10 && v.rows[10].t === v.gaps[0][1], 'after the gap: ' + MK.idx);
-key('ArrowLeft'); assert(MK.gap === 0, 'ArrowLeft returns to the gap');
+assert(MK.gap === -1 && MK.idx === 10 && v.rows[10].t === v.gaps[0][1], 'ArrowRight skips the gap: ' + MK.idx);
+assert(els['mk-over'].innerHTML.includes('class="mk-cur"') && !els['mk-over'].innerHTML.includes('<rect'), 'real interval cursor');
+key('ArrowLeft'); assert(MK.gap === -1 && MK.idx === 9, 'ArrowLeft skips back over the gap');
 
-/* pointer: inside the band picks the gap, outside picks the nearest interval */
+/* pointer: inside the gap leaves readout unchanged with no crosshair/tooltip; real interval updates readout */
 els['mk-chart'].getBoundingClientRect = () => ({left: 0, width: 1000});
 const xOf = t => (t - v.x0) / (v.x1 - v.x0) * 1000;
+const beforeGap = ro();
 mkPointer({clientX: xOf((v.gaps[0][0] + v.gaps[0][1]) / 2)});
-assert(MK.gap === 0 && ro().includes('No data for this period'), 'pointer in the gap');
+assert(MK.gap === -1 && MK.idx === 9 && ro() === beforeGap, 'pointer in the gap leaves readout unchanged');
+assert(els['mk-over'].innerHTML === '' && els['mk-vover'].innerHTML === '' && els['mk-tip'].hidden === true, 'pointer in the gap produces no crosshair or tooltip');
 mkPointer({clientX: xOf(v.rows[0].t)});
-assert(MK.gap === -1 && MK.idx === 0, 'pointer on an interval: ' + MK.idx);
+assert(MK.gap === -1 && MK.idx === 0 && els['mk-over'].innerHTML.includes('class="mk-cur"') && els['mk-tip'].hidden === false, 'pointer on an interval: ' + MK.idx);
 /* A live refresh must not take away the interval someone is inspecting. */
 const selected = ro();
 mkRender();
 assert(MK.idx === 0 && ro() === selected, 'refresh keeps the selected interval');
 mkPointer({clientX:xOf(v.rows[5].t),pointerType:'touch',type:'pointermove'});
 assert(ro() === selected, 'vertical touch scrolling must not change selection');
+assert(els['mk-chart'].innerHTML.includes('pointer-events="none"'), 'gap marks remove pointer events');
 
 /* no gap: the gap legend hides */
 const full = [];

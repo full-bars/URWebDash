@@ -159,7 +159,10 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .mk-legend-glyph.down{color:var(--accent2)}
 .mk-window-note{margin:0 0 10px;padding:9px 12px;border:1px solid var(--accent2);border-left:3px solid var(--accent2);border-radius:calc(var(--radius) * .55);background:color-mix(in srgb,var(--accent2) 10%,var(--panel2));color:var(--head);font-size:13px;line-height:1.45;overflow-wrap:anywhere}
 #mk-price-card .mk-source,#tao-price-card .mk-source,#la-card .mk-source{margin:6px 0 0;font-size:13.5px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
-#mk-price-card .mk-plot,#tao-price-card .mk-plot{--mk-yw:84px;margin-top:4px}
+#mk-price-card .mk-plot,#tao-price-card .mk-plot{--mk-yw:84px;margin-top:4px;cursor:default}
+#mk-price-card .mk-plot.is-hit,#tao-price-card .mk-plot.is-hit{cursor:crosshair}
+#mk-price-card[data-view="tape"] .mk-plot.is-hit,#tao-price-card[data-view="tape"] .mk-plot.is-hit{cursor:default}
+#mk-price-card .mk-svg .mk-gap,#tao-price-card .mk-svg .mk-gap{pointer-events:none}
 #mk-price-card .mk-pane,#tao-price-card .mk-pane{height:clamp(190px,min(20vw,27vh),264px);background:linear-gradient(180deg,color-mix(in srgb,var(--bg) 50%,var(--panel2)),color-mix(in srgb,var(--panel2) 88%,var(--bg)));border:1px solid var(--line);border-radius:calc(var(--radius) * .55)}
 #mk-price-card .mk-vpane,#tao-price-card .mk-vpane{height:58px;margin-top:6px;background:color-mix(in srgb,var(--bg) 45%,var(--panel2));border:1px solid var(--line);border-radius:calc(var(--radius) * .45)}
 #mk-price-card[data-view="live"] .mk-vpane,#tao-price-card[data-view="live"] .mk-vpane{height:34px}
@@ -169,7 +172,6 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 #mk-price-card .mk-svg .mk-cur-h,#tao-price-card .mk-svg .mk-cur-h{stroke:var(--head);stroke-width:1;stroke-dasharray:2 4;opacity:.45}
 #mk-price-card .mk-svg .mk-cur-ring,#tao-price-card .mk-svg .mk-cur-ring{fill:none;stroke:var(--head);stroke-width:14;stroke-linecap:round;opacity:.95}
 #mk-price-card .mk-svg .mk-cur-core,#tao-price-card .mk-svg .mk-cur-core{fill:none;stroke:var(--accent);stroke-width:7;stroke-linecap:round}
-#mk-price-card .mk-svg .mk-cur-gap,#tao-price-card .mk-svg .mk-cur-gap{fill:none;stroke:var(--accent2);stroke-width:4;stroke-linecap:butt;opacity:.95}
 #mk-price-card .mk-yl span,#tao-price-card .mk-yl span{left:10px;font:600 13.5px/1 var(--mono);color:var(--head)}
 #mk-price-card .mk-xl,#tao-price-card .mk-xl{height:24px;margin-top:6px}
 #mk-price-card .mk-xl span,#tao-price-card .mk-xl span{font:600 13px/1.2 var(--mono);color:var(--head)}
@@ -230,7 +232,7 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .mk-quote-stem{stroke:var(--accent);stroke-width:1.75;opacity:.34}
 .mk-quote-halo{stroke:var(--accent);stroke-width:18;opacity:.26}
 .mk-quote{stroke:var(--accent);stroke-width:9.5;opacity:1}
-.mk-gap-mark{stroke:var(--muted);stroke-width:2;stroke-dasharray:2 5;opacity:.52}
+.mk-gap-mark{stroke:var(--muted);stroke-width:2;stroke-dasharray:2 5;opacity:.52;pointer-events:none}
 .mk-time-mark{stroke:var(--accent3);stroke-width:2.25;opacity:.9}
 .mk-zero-vol{fill:none;stroke:var(--accent3);stroke-width:2;opacity:.8}
 #mk-price-card .mk-svg .mk-bar,#tao-price-card .mk-svg .mk-bar{fill:var(--accent3);fill-opacity:.78}
@@ -250,7 +252,7 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .mk-help kbd{font:600 12px var(--mono);color:var(--head);background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:1px 5px}
 .mk-tape{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .mk-tile{min-width:0;min-height:96px;display:grid;align-content:space-between;gap:6px;padding:11px 13px;border:1px solid var(--line);border-left:5px solid var(--muted);border-radius:calc(var(--radius) * .65);background:var(--panel2);overflow-wrap:anywhere;cursor:pointer}
-.mk-tile:hover{border-color:var(--head)}
+.mk-tile:not(.mk-tile-gap):hover{border-color:var(--head)}
 .mk-tile.mk-tile-up{border-left-color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent) 16%,var(--panel2))}
 .mk-tile.mk-tile-down{border-left-color:var(--accent2);border-color:color-mix(in srgb,var(--accent2) 45%,var(--line));background:color-mix(in srgb,var(--accent2) 16%,var(--panel2))}
 .mk-tile.mk-tile-flat{border-left-color:var(--text)}
@@ -260,7 +262,7 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .mk-tile .mk-tile-px{font:600 13.5px/1.25 var(--mono);color:var(--text);font-variant-numeric:tabular-nums}
 .mk-tile .mk-tile-vol{display:flex;justify-content:space-between;gap:6px;font:600 12.5px/1.2 var(--mono);color:var(--text);font-variant-numeric:tabular-nums}
 .mk-tile .mk-tile-vol b{color:var(--accent3);font-weight:700}
-.mk-tile.mk-tile-gap{background:transparent;border-style:dashed;border-left-style:dashed;border-left-color:var(--muted);opacity:.78}
+.mk-tile.mk-tile-gap{background:transparent;border-style:dashed;border-left-style:dashed;border-left-color:var(--muted);opacity:.78;pointer-events:none;cursor:default}
 .mk-tile-gap .mk-move{color:var(--muted);font-size:16px}
 .mk-tile.is-selected{outline:2px solid var(--accent);outline-offset:-2px;background:color-mix(in srgb,var(--panel2) 82%,var(--head))}
 .mk-tile .mk-meter{height:8px;background:color-mix(in srgb,var(--bg) 70%,var(--line));border-radius:4px;overflow:hidden}
@@ -4652,11 +4654,11 @@ const MK_MODES={
   live:{title:'Live Quotes',meaning:'Recorded quotes connected only across contiguous real observations (gaps break the line). Never written into closed intervals.'}
 };
 const MK_MODE_KEY='urwebdash.markets.view';
-const MK_W=1000, MK_H=300, MK_VH=80, MK_VTOP=10, MK_TAPE_PAGE=12, MK_LIVE_GAP=60;
+const MK_W=1000, MK_H=300, MK_VH=80, MK_VTOP=10, MK_TAPE_PAGE=12, MK_LIVE_GAP=60, MK_HIT_PX=10;
 const MK_FIELDS=['source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','volume_usd','price_source','interval_state','source_choice','also_stored','trades','endpoint','validation_status','sources_agreed'];
 let MK_RANGE='24h', MK_MODE='close';
 try{ const saved=localStorage.getItem(MK_MODE_KEY); if(Object.hasOwn(MK_MODES,saved)) MK_MODE=saved; }catch(_){}
-let MK={arch:{},hist:{},raw:null,view:null,scale:null,idx:-1,gap:-1,seq:0,err:'',loadedAt:0,now:0,live:[],liveAt:0,liveLoaded:false,liveLoading:false,liveErr:false,pool:null,lastLiveTs:0,liveNew:null,watched:false};
+let MK={arch:{},hist:{},raw:null,view:null,scale:null,idx:-1,gap:-1,hover:false,seq:0,err:'',loadedAt:0,now:0,live:[],liveAt:0,liveLoaded:false,liveLoading:false,liveErr:false,pool:null,lastLiveTs:0,liveNew:null,watched:false};
 function mkReducedMotion(){
   try{ return typeof window!=='undefined'&&typeof window.matchMedia==='function'&&window.matchMedia('(prefers-reduced-motion: reduce)').matches; }catch(_){ return false; }
 }
@@ -4882,7 +4884,7 @@ function mkYScale(v){
 }
 function mkStroke(cls,d){ return '<path class="'+cls+'" d="'+d+'"/>'; }
 function mkGapMarks(v){
-  return v.gaps.map(([a,b])=>mkStroke('mk-gap-mark','M'+mkRound(mkX(v,a))+' '+(MK_H-4)+' H'+mkRound(mkX(v,b)))).join('');
+  return v.gaps.map(([a,b])=>'<path class="mk-gap-mark" d="M'+mkRound(mkX(v,a))+' '+(MK_H-4)+' H'+mkRound(mkX(v,b))+'" pointer-events="none"/>').join('');
 }
 function mkMarks(v,s){
   const slotW=v.step/Math.max(v.x1-v.x0,v.step)*MK_W;
@@ -4960,14 +4962,6 @@ function mkDetail(v,c){
     src:srcText(c),state:srcState(c),trades:c.trades==null?'—':String(c.trades),
     endpoint:c.endpoint?c.endpoint+(c.block?' at block #'+c.block:'')+(c.pool?' ('+c.pool+')':''):'—',
     check:srcCheck(c),agree:srcAgree(c)};
-}
-function mkGapWhy(v,from,to){
-  if(v.mode==='live') return 'No quote was recorded between these times (more than '+MK_LIVE_GAP+' s between retained live quotes).';
-  const a=MK.arch[v.tf];
-  const carriedInGap=((a&&a.candles)||[]).filter(c=>c&&c.carried&&c.t>=from&&c.t<to).length;
-  const chk=srcGapChecked(a,from,to);
-  if(carriedInGap) return carriedInGap+' carried interval'+(carriedInGap===1?'':'s')+' (no trade) omitted rather than plotted as traded prices. '+chk+'.';
-  return 'No completed interval is stored for this period; missing intervals stay blank. '+chk+'.';
 }
 /* the 24h high and low from the stored hourly candles */
 function mkSession(nowSec){
@@ -5120,11 +5114,12 @@ function mkDrawTime(v){
 function mkRender(){
   mkStrip();
   if(!document.getElementById('mk-chart')) return;
-  const prev=MK.view, row=prev&&prev.rows[MK.idx], gap=prev&&prev.gaps[MK.gap];
+  const prev=MK.view, row=prev&&prev.rows[MK.idx];
   MK.raw=mkView(MK_RANGE,mkNow());
   const v=MK.view=mkPresent(MK.raw,MK_MODE), meta=MK_MODES[v.mode], live=v.mode==='live';
   MK.idx=row&&prev.source===v.source?v.rows.findIndex(c=>c.t===row.t):-1;
-  MK.gap=gap&&prev.source===v.source?v.gaps.findIndex(g=>g[0]===gap[0]):-1;
+  MK.gap=-1;
+  if(MK.idx<0) MK.hover=false;
   const card=document.getElementById('mk-price-card'); if(card) card.setAttribute('data-view',v.mode);
   document.querySelectorAll('#mk-ranges button').forEach(b=>{
     b.setAttribute('aria-pressed',String(b.dataset.r===MK_RANGE));
@@ -5135,10 +5130,10 @@ function mkRender(){
   });
   document.querySelectorAll('#mk-modes button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===MK_MODE)));
   const csv=document.getElementById('mk-csv'); if(csv) csv.disabled=!MK.raw.rows.length;
-  const toTape=v.mode==='tape'&&v.stops.length>0, zone=typeof TZ==='string'&&TZ?TZ:'local time';
+  const toTape=v.mode==='tape'&&v.rows.length>0, zone=typeof TZ==='string'&&TZ?TZ:'local time';
   mkHide('mk-timeplot',toTape);
   mkHide('mk-tape',!toTape);
-  mkHide('mk-help',!v.stops.length);
+  mkHide('mk-help',!v.rows.length);
   if(!toTape) mkDrawTime(v);
   else MK.scale=null;
   mkSet('mk-view-title',meta.title);
@@ -5195,44 +5190,45 @@ function mkTile(v,s,i){
   const volume=c&&c.volume!=null?'<span class="mk-tile-vol"><span>Vol</span><b>'+esc(mkCompact(c.volume))+'</b></span>'+
     '<div class="mk-meter"><i style="width:'+mkRound(c.volume/(v.maxVol||1)*100)+'%"></i></div>':'';
   const tone=!c?' mk-tile-gap':mk?' mk-tile-'+mk.cls:'';
-  return '<div class="mk-tile'+tone+'" data-mk-stop="'+i+'"><span class="mk-at">'+esc(time)+
+  const attr=c?' data-mk-stop="'+i+'"':'';
+  return '<div class="mk-tile'+tone+'"'+attr+'><span class="mk-at">'+esc(time)+
     '</span><span class="mk-move">'+caption+'</span>'+px+volume+'</div>';
 }
-function mkTapeRender(v,idx){
+function mkTapeRender(v,idx,active){
   const tape=document.getElementById('mk-tape'), n=v.stops.length;
-  mkHide('mk-pager',v.mode!=='tape'||n<=MK_TAPE_PAGE);
-  if(v.mode!=='tape'||!tape||!n) return;
+  mkHide('mk-pager',v.mode!=='tape'||!v.rows.length||n<=MK_TAPE_PAGE);
+  if(v.mode!=='tape'||!tape||!v.rows.length||idx<0) return;
   const page=Math.floor(idx/MK_TAPE_PAGE), start=page*MK_TAPE_PAGE;
   if(MK.tapeView!==v||MK.tapePage!==page){
     tape.innerHTML=v.stops.slice(start,start+MK_TAPE_PAGE).map((s,i)=>mkTile(v,s,start+i)).join('');
     MK.tapePage=page; MK.tapeView=v;
   }
   tape.querySelector('.is-selected')?.classList.remove('is-selected');
-  tape.querySelector('[data-mk-stop="'+idx+'"]')?.classList.add('is-selected');
+  if(active) tape.querySelector('[data-mk-stop="'+idx+'"]')?.classList.add('is-selected');
   mkSet('mk-page','Page '+(page+1)+' of '+Math.ceil(n/MK_TAPE_PAGE));
   document.getElementById('mk-earlier').disabled=page===0;
   document.getElementById('mk-later').disabled=start+MK_TAPE_PAGE>=n;
 }
 function mkTapeStep(direction){
   const v=MK.view;
-  if(!v||v.mode!=='tape') return;
-  const i=(MK.tapePage+direction)*MK_TAPE_PAGE;
-  if(v.stops[i]) mkGo(v.stops[i]);
+  if(!v||v.mode!=='tape'||!v.rows.length) return;
+  const start=(MK.tapePage+direction)*MK_TAPE_PAGE;
+  if(start<0||start>=v.stops.length) return;
+  const slice=v.stops.slice(start,start+MK_TAPE_PAGE);
+  const hit=slice.find(s=>s.row!=null)||(direction<0?v.stops.slice(0,start).reverse().find(s=>s.row!=null):v.stops.slice(start+MK_TAPE_PAGE).find(s=>s.row!=null));
+  if(hit) mkFocus(hit.row);
 }
-function mkCurrentStop(v){
-  const i=v.stops.findIndex(s=>MK.gap>=0?s.gap===MK.gap:s.row===(MK.idx<0?v.rows.length-1:MK.idx));
-  return i<0?v.stops.length-1:i;
+function mkCurrentRow(v){
+  if(!v||!v.rows.length) return -1;
+  return MK.idx>=0&&MK.idx<v.rows.length?MK.idx:v.rows.length-1;
 }
-function mkReadFields(v,s){
-  if(!s) return [['Status',mkEmpty(v)]];
-  if(s.gap!=null){
-    const [from,to]=v.gaps[s.gap], live=v.mode==='live';
-    const fields=[['No stored interval',live?'No quote was recorded between these times.':'No data for this period'],
-      ['From (UTC)',mkIso(from)],['To (UTC)',mkIso(to)]];
-    if(!live) fields.push(['Coverage',srcGapChecked(MK.arch[v.tf],from,to)]);
-    return fields;
-  }
-  const i=s.row, c=v.rows[i], d=mkDetail(v,c), sample=c.source==='taostats';
+function mkRowStop(v,row){
+  if(!v||row<0) return -1;
+  return v.stops.findIndex(s=>s.row===row);
+}
+function mkReadFields(v,c,i){
+  if(!c) return [['Status',mkEmpty(v)]];
+  const d=mkDetail(v,c), sample=c.source==='taostats';
   const kind=c.live?'quote':c.cache?'cached close':'interval';
   const fields=[[MK.idx<0?'Latest '+kind:kind[0].toUpperCase()+kind.slice(1)+' '+(i+1)+' of '+v.rows.length,d.time]];
   if(c.live||c.cache) fields.push(['Timestamp (UTC)',d.utc],[c.live?'Quote (USD)':'Cached close (USD)',d.close]);
@@ -5257,18 +5253,10 @@ function mkReadFields(v,s){
   if(d.agree!=='—') fields.push(['Sources agreed',d.agree]);
   return fields;
 }
-function mkTipContent(v,s){
-  if(!s) return null;
+function mkTipContent(v,c){
+  if(!c) return null;
   const rowHtml=kv=>'<span class="mk-tip-k">'+esc(kv[0])+'</span><span class="mk-tip-v">'+esc(kv[1])+'</span>';
-  if(s.gap!=null){
-    const [from,to]=v.gaps[s.gap];
-    const fromL=typeof fmtTime==='function'?fmtTime(from*1000):mkIso(from);
-    const toL=typeof fmtTime==='function'?fmtTime(to*1000):mkIso(to);
-    return '<div class="mk-tip-head">No stored interval</div>'+
-      '<div class="mk-tip-utc">'+esc(fromL+' – '+toL)+'<br>'+esc(mkIso(from)+' – '+mkIso(to))+'</div>'+
-      '<div class="mk-tip-meta">'+esc(mkGapWhy(v,from,to))+'</div>';
-  }
-  const c=v.rows[s.row], d=mkDetail(v,c), sample=c.source==='taostats';
+  const d=mkDetail(v,c), sample=c.source==='taostats';
   const rows=[], meta=[];
   if(c.live||c.cache){
     rows.push([c.live?'Quote (USD)':'Cached close (USD)',d.close]);
@@ -5298,9 +5286,9 @@ function mkTipContent(v,s){
     '<div class="mk-tip-grid">'+rows.map(rowHtml).join('')+'</div>'+
     '<div class="mk-tip-meta">'+meta.map(m=>'<div>'+esc(m)+'</div>').join('')+'</div>';
 }
-function mkTipRender(v,s,active,x){
+function mkTipRender(v,c,active,x){
   const tip=document.getElementById('mk-tip'); if(!tip) return;
-  const html=active?mkTipContent(v,s):null;
+  const html=active?mkTipContent(v,c):null;
   if(!html){ tip.hidden=true; if(tip.innerHTML) tip.innerHTML=''; return; }
   tip.innerHTML=html; tip.hidden=false;
   const isTape=v.mode==='tape';
@@ -5320,85 +5308,122 @@ function mkTipRender(v,s,active,x){
     tip.style.transform='none';
   }
 }
-/* Hover, touch and keyboard inspection all update the same exact readout and tooltip. */
+/* Hover, touch and keyboard inspection respond only to rendered data marks/intervals. */
 function mkCursor(){
-  const v=MK.view, i=mkCurrentStop(v), s=v.stops[i];
-  const active=MK.idx>=0||MK.gap>=0;
-  mkTapeRender(v,i);
-  mkHTML('mk-readout',mkReadFields(v,s).map(mkCell).join(''));
-  if(v.mode==='tape'){ mkTipRender(v,s,active,null); return; }
-  const c=s&&v.rows[s.row], g=s&&v.gaps[s.gap], sc=MK.scale;
-  const x=c?mkMarkX(v,c):g?mkX(v,(g[0]+g[1])/2):null;
+  const v=MK.view; if(!v) return;
+  const row=mkCurrentRow(v), c=row>=0?v.rows[row]:null;
+  const active=!!(c&&MK.idx>=0&&MK.hover!==false);
+  const stopIdx=mkRowStop(v,row);
+  const plot=document.getElementById('mk-plot');
+  if(plot&&plot.classList&&plot.classList.toggle) plot.classList.toggle('is-hit',active&&v.mode!=='tape');
+  mkTapeRender(v,stopIdx,active);
+  mkHTML('mk-readout',mkReadFields(v,c,row).map(mkCell).join(''));
+  if(v.mode==='tape'){ mkTipRender(v,c,active,null); return; }
+  const sc=MK.scale;
+  const x=active&&c?mkMarkX(v,c):null;
   const rx=x==null?null:mkRound(x);
   let over='';
   if(rx!=null){
     over=mkStroke('mk-cur','M'+rx+' 0 V'+MK_H);
-    if(c&&sc){
+    if(sc){
       const cy=mkRound(sc.y(c.close));
       over+=mkStroke('mk-cur-h','M0 '+cy+' H'+MK_W)+
         mkStroke('mk-cur-ring','M'+rx+' '+cy+' h0')+
         mkStroke('mk-cur-core','M'+rx+' '+cy+' h0');
-    }else if(g){
-      over+=mkStroke('mk-cur-gap','M'+mkRound(mkX(v,g[0]))+' '+(MK_H-4)+' H'+mkRound(mkX(v,g[1])));
     }
   }
   mkHTML('mk-over',over);
   mkHTML('mk-vover',rx==null?'':mkStroke('mk-cur','M'+rx+' 0 V'+MK_VH));
-  mkTipRender(v,s,active,x);
+  mkTipRender(v,c,active,x);
 }
 function mkGo(st){
-  if(!st) return;
-  const i=st.row??-1, g=st.gap??-1;
-  if(i===MK.idx&&g===MK.gap) return;
-  MK.idx=i; MK.gap=g;
-  mkCursor();
+  if(!st||st.row==null) return;
+  mkFocus(st.row);
 }
 function mkFocus(i){
   const v=MK.view;
-  if(v&&v.rows[i]) mkGo({row:i});
+  if(!v||!v.rows[i]) return;
+  if(i===MK.idx&&MK.gap===-1&&MK.hover===true) return;
+  MK.idx=i; MK.gap=-1; MK.hover=true;
+  mkCursor();
+}
+function mkClearHover(){
+  if(!MK.hover) return;
+  MK.hover=false;
+  mkCursor();
 }
 function mkFocusIn(){
   const v=MK.view;
-  if(v&&MK.idx<0&&MK.gap<0) mkGo(v.stops[mkCurrentStop(v)]);
+  if(!v||!v.rows.length) return;
+  if(MK.idx<0||MK.hover===false) mkFocus(mkCurrentRow(v));
 }
 function mkLeave(blur){
   const plot=document.getElementById('mk-plot');
   if(!blur&&plot&&document.activeElement===plot) return;
-  if(MK.idx<0&&MK.gap<0) return;
-  MK.idx=-1; MK.gap=-1;
+  if(MK.idx<0&&MK.gap<0&&!MK.hover) return;
+  MK.idx=-1; MK.gap=-1; MK.hover=false;
   mkCursor();
 }
 function mkKey(e){
-  const v=MK.view; if(!v||!v.stops.length) return;
-  const i=mkCurrentStop(v), n=v.stops.length, page=v.mode==='tape'?MK_TAPE_PAGE:10;
+  const v=MK.view; if(!v||!v.rows.length) return;
+  const i=mkCurrentRow(v), n=v.rows.length, page=v.mode==='tape'?MK_TAPE_PAGE:10;
   const to={ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:n-1,PageUp:i-page,PageDown:i+page}[e.key];
   if(typeof to!=='number') return;
   e.preventDefault();
-  mkGo(v.stops[Math.max(0,Math.min(n-1,to))]);
+  mkFocus(Math.max(0,Math.min(n-1,to)));
+}
+function mkHitRow(v,e,chartId,laneId,volId,isLive){
+  if(!v||!v.rows.length) return -1;
+  if(v.mode==='tape'&&!isLive){
+    const tile=e.target&&e.target.closest?e.target.closest('[data-mk-stop]'):null;
+    if(!tile) return -1;
+    const st=v.stops[Number(tile.dataset.mkStop)];
+    return st&&st.row!=null&&v.rows[st.row]?st.row:-1;
+  }
+  const chart=document.getElementById(chartId);
+  if(!chart||!chart.getBoundingClientRect) return -1;
+  const b=chart.getBoundingClientRect();
+  if(!b.width) return -1;
+  if(typeof e.clientY==='number'&&b.height>0){
+    const inMain=e.clientY>=b.top&&e.clientY<=b.bottom;
+    const lane=document.getElementById(laneId), vol=document.getElementById(volId);
+    const vb=lane&&!lane.hidden&&vol&&vol.getBoundingClientRect?vol.getBoundingClientRect():null;
+    const inVol=!!(vb&&vb.height>0&&e.clientY>=vb.top&&e.clientY<=vb.bottom);
+    if(!inMain&&!inVol) return -1;
+  }
+  const px=e.clientX-b.left, f=px/b.width;
+  if(!Number.isFinite(f)||f<0||f>1) return -1;
+  const span=v.x1-v.x0;
+  if(!isLive&&v.source==='archive'){
+    if(span<=0){
+      const mx=mkMarkX(v,v.rows[0])/MK_W*b.width;
+      return Math.abs(mx-px)<=MK_HIT_PX?0:-1;
+    }
+    const t=v.x0+f*span;
+    return v.rows.findIndex(c=>t>=c.t&&(t<c.t+v.step||(t===v.x1&&t===c.t+v.step)));
+  }
+  let best=-1, bestDx=Infinity;
+  for(let i=0;i<v.rows.length;i++){
+    const mx=mkMarkX(v,v.rows[i])/MK_W*b.width;
+    const dx=Math.abs(mx-px);
+    if(dx<bestDx){ bestDx=dx; best=i; }
+  }
+  if(best>=0&&bestDx<=MK_HIT_PX) return best;
+  if(isLive&&span>0){
+    const t=v.x0+f*span;
+    for(let i=0;i<v.rows.length-1;i++){
+      const a=v.rows[i], z=v.rows[i+1];
+      if(z.t-a.t<=MK_LIVE_GAP&&t>=a.t&&t<=z.t) return (t-a.t)<=(z.t-t)?i:i+1;
+    }
+  }
+  return -1;
 }
 function mkPointer(e){
-  const v=MK.view, chart=document.getElementById('mk-chart');
-  if(!v||!v.stops.length||e.pointerType==='touch'&&e.type==='pointermove') return;
-  if(v.mode==='tape'){
-    const tile=e.target&&e.target.closest?e.target.closest('[data-mk-stop]'):null;
-    if(tile) mkGo(v.stops[Number(tile.dataset.mkStop)]);
-    return;
-  }
-  const b=chart.getBoundingClientRect(), f=(e.clientX-b.left)/b.width;
-  if(!b.width||f<0||f>1) return;
-  const span=v.x1-v.x0, t=v.x0+f*span, live=v.mode==='live';
-  const gi=v.gaps.findIndex(([a,z])=>(live?t>a:t>=a)&&(t<z||z===v.x1&&t===z));
-  if(v.source==='archive'||v.source==='none'){
-    if(gi>=0){ mkGo({gap:gi}); return; }
-    const i=v.rows.findIndex(c=>t>=c.t&&(t<c.t+v.step||t===v.x1&&t===c.t+v.step));
-    if(i>=0) mkFocus(i);
-    return;
-  }
-  let best=0;
-  v.rows.forEach((c,i)=>{ if(Math.abs(c.t-t)<Math.abs(v.rows[best].t-t)) best=i; });
-  /* Keep actual dots selectable at either end of a live gap. */
-  if(gi>=0&&Math.abs(t-v.rows[best].t)*b.width/span>5) mkGo({gap:gi});
-  else mkFocus(best);
+  const v=MK.view;
+  if(!v||!v.rows.length||e.pointerType==='touch'&&e.type==='pointermove') return;
+  const hit=mkHitRow(v,e,'mk-chart','mk-lane','mk-vol',v.mode==='live');
+  if(hit>=0) mkFocus(hit);
+  else mkClearHover();
 }
 function mkCsv(v){
   const src=v&&v.source==='archive'?'price-archive':'price-cache';
@@ -5476,13 +5501,13 @@ function mkLiveTick(){
 }
 function mkSelectView(mode){
   if(!Object.hasOwn(MK_MODES,mode)||mode===MK_MODE) return;
-  MK_MODE=mode; MK.idx=-1; MK.gap=-1;
+  MK_MODE=mode; MK.idx=-1; MK.gap=-1; MK.hover=false;
   try{ localStorage.setItem(MK_MODE_KEY,mode); }catch(_){}
   mkRender();
 }
 function mkSelect(range){
   if(!Object.hasOwn(MK_RANGES,range)) return;
-  MK_RANGE=range; MK.idx=-1; MK.gap=-1; MK.err='';
+  MK_RANGE=range; MK.idx=-1; MK.gap=-1; MK.hover=false; MK.err='';
   mkRender();
   return mkLoad();
 }
@@ -5940,7 +5965,7 @@ const TAO_MODE_KEY='urwebdash.markets.tao.view';
 const TAO_FIELDS=['asset','source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','price_source','interval_state'];
 let TAO_RANGE='24h', TAO_MODE='close';
 try{ const saved=localStorage.getItem(TAO_MODE_KEY); if(Object.hasOwn(MK_MODES,saved)) TAO_MODE=saved; }catch(_){}
-let TAO={arch:{},raw:null,view:null,scale:null,idx:-1,gap:-1,seq:0,err:'',loadedAt:0,now:0,live:[],current:null,liveLoaded:false,liveLoading:false,liveErr:false,interval:30,cgLatency:null,cgChecked:0,lastLiveTs:0,liveNew:null,tapeView:null,tapePage:0};
+let TAO={arch:{},raw:null,view:null,scale:null,idx:-1,gap:-1,hover:false,seq:0,err:'',loadedAt:0,now:0,live:[],current:null,liveLoaded:false,liveLoading:false,liveErr:false,interval:30,cgLatency:null,cgChecked:0,lastLiveTs:0,liveNew:null,tapeView:null,tapePage:0};
 function taoNow(){ return TAO.now||Math.floor(Date.now()/1000); }
 function taoTfName(tf){ return tf==='30m'?'30-minute':tfName(tf); }
 function taoCurrentQuote(){
@@ -6080,20 +6105,14 @@ function taoDrawTime(v){
   mkHide('tao-no-price',!!s);
   mkHTML('tao-no-price',s?'':'<div class="mk-empty-box"><b>No TAO/USD data in this range.</b><span>current quote only; no stored TAO history</span></div>');
 }
-function taoCurrentStop(v){
-  const i=v.stops.findIndex(s=>TAO.gap>=0?s.gap===TAO.gap:s.row===(TAO.idx<0?v.rows.length-1:TAO.idx));
-  return i<0?v.stops.length-1:i;
+function taoCurrentRow(v){
+  if(!v||!v.rows.length) return -1;
+  return TAO.idx>=0&&TAO.idx<v.rows.length?TAO.idx:v.rows.length-1;
 }
-function taoReadFields(v,s){
-  if(!s) return [['Asset','TAO/USD'],['Status','current quote only; no stored TAO history']];
-  if(s.gap!=null){
-    const [from,to]=v.gaps[s.gap];
-    return [['Asset','TAO/USD'],['No stored interval',v.effectiveLive?'No TAO quote was recorded between these times.':'No stored TAO interval for this period'],
-      ['From (UTC)',mkIso(from)],['To (UTC)',mkIso(to)]];
-  }
-  const c=v.rows[s.row];
+function taoReadFields(v,c,row){
+  if(!c) return [['Asset','TAO/USD'],['Status','current quote only; no stored TAO history']];
   const time=typeof fmtTime==='function'?fmtTime(c.t*1000):mkIso(c.t);
-  const fields=[['Asset','TAO/USD'],[TAO.idx<0?'Latest '+(c.live?'quote':'interval'):(c.live?'Quote ':'Interval ')+(s.row+1)+' of '+v.rows.length,time]];
+  const fields=[['Asset','TAO/USD'],[TAO.idx<0?'Latest '+(c.live?'quote':'interval'):(c.live?'Quote ':'Interval ')+(row+1)+' of '+v.rows.length,time]];
   if(c.live){
     fields.push(['Timestamp (UTC)',mkIso(c.t)],['TAO/USD quote',mkExact(c.close)],['Kind','live TAO quote, not a closed interval']);
   }else{
@@ -6105,15 +6124,10 @@ function taoReadFields(v,s){
   if(v.noHist) fields.push(['History status','current quote only; no stored TAO history']);
   return fields;
 }
-function taoTipContent(v,s){
-  if(!s) return null;
+function taoTipContent(v,c){
+  if(!c) return null;
   const rowHtml=kv=>'<span class="mk-tip-k">'+esc(kv[0])+'</span><span class="mk-tip-v">'+esc(kv[1])+'</span>';
-  if(s.gap!=null){
-    const [from,to]=v.gaps[s.gap];
-    return '<div class="mk-tip-head">TAO/USD · No stored interval</div><div class="mk-tip-utc">'+esc(mkIso(from)+' – '+mkIso(to))+'</div>'+
-      '<div class="mk-tip-meta">'+(v.effectiveLive?'No TAO quote was recorded in this span.':'No stored TAO interval for this period.')+'</div>';
-  }
-  const c=v.rows[s.row], time=typeof fmtTime==='function'?fmtTime(c.t*1000):mkIso(c.t);
+  const time=typeof fmtTime==='function'?fmtTime(c.t*1000):mkIso(c.t);
   const rows=c.live?[['TAO/USD',mkExact(c.close)]]:[['Open',mkExact(c.open)],['High',mkExact(c.high)],['Low',mkExact(c.low)],['Close',mkExact(c.close)]];
   const meta=['Asset: TAO/USD','Source: '+(c.source||'coingecko')];
   if(v.noHist) meta.push('current quote only; no stored TAO history');
@@ -6122,46 +6136,64 @@ function taoTipContent(v,s){
 }
 function taoCursor(){
   const v=TAO.view; if(!v) return;
-  const i=taoCurrentStop(v), s=v.stops[i], active=TAO.idx>=0||TAO.gap>=0;
-  if(v.mode==='tape'&&!v.effectiveLive&&v.stops.length){
+  const row=taoCurrentRow(v), c=row>=0?v.rows[row]:null;
+  const active=!!(c&&TAO.idx>=0&&TAO.hover!==false);
+  const stopIdx=mkRowStop(v,row), isTape=v.mode==='tape'&&!v.effectiveLive;
+  const plot=document.getElementById('tao-plot');
+  if(plot&&plot.classList&&plot.classList.toggle) plot.classList.toggle('is-hit',active&&!isTape);
+  if(isTape&&v.rows.length&&stopIdx>=0){
     const tape=document.getElementById('tao-tape'), n=v.stops.length;
     mkHide('tao-pager',n<=MK_TAPE_PAGE);
-    const page=Math.floor(i/MK_TAPE_PAGE), start=page*MK_TAPE_PAGE;
+    const page=Math.floor(stopIdx/MK_TAPE_PAGE), start=page*MK_TAPE_PAGE;
     if(TAO.tapeView!==v||TAO.tapePage!==page){
       if(tape) tape.innerHTML=v.stops.slice(start,start+MK_TAPE_PAGE).map((st,k)=>mkTile(v,st,start+k)).join('');
       TAO.tapePage=page; TAO.tapeView=v;
     }
     if(tape){
       tape.querySelector('.is-selected')?.classList.remove('is-selected');
-      tape.querySelector('[data-mk-stop="'+i+'"]')?.classList.add('is-selected');
+      if(active) tape.querySelector('[data-mk-stop="'+stopIdx+'"]')?.classList.add('is-selected');
     }
     mkSet('tao-page','Page '+(page+1)+' of '+Math.ceil(n/MK_TAPE_PAGE));
     const ear=document.getElementById('tao-earlier'), lat=document.getElementById('tao-later');
     if(ear) ear.disabled=page===0;
     if(lat) lat.disabled=start+MK_TAPE_PAGE>=n;
   }else mkHide('tao-pager',true);
-  mkHTML('tao-readout',taoReadFields(v,s).map(mkCell).join(''));
+  mkHTML('tao-readout',taoReadFields(v,c,row).map(mkCell).join(''));
+  const sc=TAO.scale;
+  const x=!isTape&&active&&c?mkMarkX(v,c):null, rx=x==null?null:mkRound(x);
   const tip=document.getElementById('tao-tip');
-  const html=active?taoTipContent(v,s):null;
+  const html=active?taoTipContent(v,c):null;
   if(tip){
-    if(!html){ tip.hidden=true; tip.innerHTML=''; }
+    if(!html){ tip.hidden=true; if(tip.innerHTML) tip.innerHTML=''; }
     else{
       tip.innerHTML=html; tip.hidden=false;
-      const isTape=v.mode==='tape'&&!v.effectiveLive;
       if(tip.classList&&tip.classList.toggle) tip.classList.toggle('mk-tip-tape',isTape);
+      if(tip.style){
+        if(isTape){ tip.style.left=''; tip.style.right=''; tip.style.maxWidth=''; tip.style.transform=''; }
+        else{
+          const pct=x==null?50:Math.max(0,Math.min(100,x/MK_W*100));
+          if(pct<50){
+            tip.style.left='calc((100% - var(--mk-yw)) * '+(pct/100)+' + 14px)';
+            tip.style.right='auto';
+            tip.style.maxWidth='min(330px, calc((100% - var(--mk-yw)) * '+((100-pct)/100)+' - 22px))';
+            tip.style.transform='none';
+          }else{
+            tip.style.left='auto';
+            tip.style.right='calc(var(--mk-yw) + (100% - var(--mk-yw)) * '+((100-pct)/100)+' + 14px)';
+            tip.style.maxWidth='min(330px, calc((100% - var(--mk-yw)) * '+(pct/100)+' - 22px))';
+            tip.style.transform='none';
+          }
+        }
+      }
     }
   }
-  if(v.mode==='tape'&&!v.effectiveLive) return;
-  const c=s&&v.rows[s.row], g=s&&v.gaps[s.gap], sc=TAO.scale;
-  const x=c?mkMarkX(v,c):g?mkX(v,(g[0]+g[1])/2):null, rx=x==null?null:mkRound(x);
+  if(isTape) return;
   let over='';
   if(rx!=null){
     over=mkStroke('mk-cur','M'+rx+' 0 V'+MK_H);
-    if(c&&sc){
+    if(sc){
       const cy=mkRound(sc.y(c.close));
       over+=mkStroke('mk-cur-h','M0 '+cy+' H'+MK_W)+mkStroke('mk-cur-ring','M'+rx+' '+cy+' h0')+mkStroke('mk-cur-core','M'+rx+' '+cy+' h0');
-    }else if(g){
-      over+=mkStroke('mk-cur-gap','M'+mkRound(mkX(v,g[0]))+' '+(MK_H-4)+' H'+mkRound(mkX(v,g[1])));
     }
   }
   mkHTML('tao-over',over);
@@ -6169,16 +6201,18 @@ function taoCursor(){
 }
 function taoRender(){
   if(!document.getElementById('tao-chart')) return;
+  const prev=TAO.view, row=prev&&prev.rows[TAO.idx];
   TAO.raw=taoView(TAO_RANGE,taoNow());
   const v=TAO.view=taoPresent(TAO.raw,TAO_MODE), meta=MK_MODES[v.mode];
-  if(TAO.idx>=v.rows.length) TAO.idx=-1;
-  if(TAO.gap>=v.gaps.length) TAO.gap=-1;
+  TAO.idx=row&&prev.source===v.source?v.rows.findIndex(c=>c.t===row.t):-1;
+  TAO.gap=-1;
+  if(TAO.idx<0) TAO.hover=false;
   const card=document.getElementById('tao-price-card'); if(card) card.setAttribute('data-view',v.effectiveLive?'live':v.mode);
   document.querySelectorAll('#tao-ranges button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.r===TAO_RANGE)));
   document.querySelectorAll('#tao-modes button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===TAO_MODE)));
   const csv=document.getElementById('tao-csv'); if(csv) csv.disabled=!TAO.raw.rows.length;
-  const toTape=v.mode==='tape'&&!v.effectiveLive&&v.stops.length>0, zone=typeof TZ==='string'&&TZ?TZ:'local time';
-  mkHide('tao-timeplot',toTape); mkHide('tao-tape',!toTape); mkHide('tao-help',!v.stops.length);
+  const toTape=v.mode==='tape'&&!v.effectiveLive&&v.rows.length>0, zone=typeof TZ==='string'&&TZ?TZ:'local time';
+  mkHide('tao-timeplot',toTape); mkHide('tao-tape',!toTape); mkHide('tao-help',!v.rows.length);
   if(!toTape) taoDrawTime(v); else TAO.scale=null;
   mkSet('tao-view-title',v.noHist?'TAO/USD · Live Quotes ('+meta.title+')':'TAO/USD · '+meta.title);
   mkSet('tao-grain',v.noHist?'current quote only; no stored TAO history':v.effectiveLive?'Observation time':taoTfName(v.tf)+' buckets · '+v.tf);
@@ -6200,40 +6234,46 @@ function taoRender(){
   const last=v.rows[v.rows.length-1];
   mkSet('tao-range-last',mkUsd(last?.close));
   mkSet('tao-range-kind',!last?'':last.live?'latest TAO quote ('+(last.source||'coingecko')+')':'latest stored TAO close ('+(last.source||'coingecko')+')');
-  mkSet('tao-info',v.rows.length?v.rows.length+(v.effectiveLive?' recorded TAO quote':' stored TAO interval')+(v.rows.length===1?'':'s')+' in range.':'No TAO observations in range.');
+  const g=v.gaps.length;
+  mkSet('tao-info',(v.rows.length?v.rows.length+(v.effectiveLive?' recorded TAO quote':' stored TAO interval')+(v.rows.length===1?'':'s')+' in range.':'No TAO observations in range.')+(g?' '+g+' gap'+(g===1?'':'s')+'.':''));
   const latTxt=TAO.cgLatency!=null?TAO.cgLatency+' ms':'never measured';
   const chkTxt=TAO.cgChecked?tfWhen(TAO.cgChecked)+' ('+mkIso(TAO.cgChecked)+')':'never checked';
   mkSet('tao-status','CoinGecko TAO/USD latency: '+latTxt+' · Last checked: '+chkTxt+' · Poll interval: '+(TAO.interval||30)+' s.');
   taoCursor();
 }
-function taoGo(st){ if(!st) return; const i=st.row??-1, g=st.gap??-1; if(i===TAO.idx&&g===TAO.gap) return; TAO.idx=i; TAO.gap=g; taoCursor(); }
-function taoFocusIn(){ const v=TAO.view; if(v&&TAO.idx<0&&TAO.gap<0) taoGo(v.stops[taoCurrentStop(v)]); }
-function taoLeave(blur){ const p=document.getElementById('tao-plot'); if(!blur&&p&&document.activeElement===p) return; if(TAO.idx<0&&TAO.gap<0) return; TAO.idx=-1; TAO.gap=-1; taoCursor(); }
+function taoFocus(i){
+  const v=TAO.view;
+  if(!v||!v.rows[i]) return;
+  if(i===TAO.idx&&TAO.gap===-1&&TAO.hover===true) return;
+  TAO.idx=i; TAO.gap=-1; TAO.hover=true;
+  taoCursor();
+}
+function taoGo(st){ if(!st||st.row==null) return; taoFocus(st.row); }
+function taoClearHover(){ if(!TAO.hover) return; TAO.hover=false; taoCursor(); }
+function taoFocusIn(){ const v=TAO.view; if(!v||!v.rows.length) return; if(TAO.idx<0||TAO.hover===false) taoFocus(taoCurrentRow(v)); }
+function taoLeave(blur){ const p=document.getElementById('tao-plot'); if(!blur&&p&&document.activeElement===p) return; if(TAO.idx<0&&TAO.gap<0&&!TAO.hover) return; TAO.idx=-1; TAO.gap=-1; TAO.hover=false; taoCursor(); }
 function taoKey(e){
-  const v=TAO.view; if(!v||!v.stops.length) return;
-  const i=taoCurrentStop(v), n=v.stops.length;
-  const to={ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:n-1,PageUp:i-10,PageDown:i+10}[e.key];
+  const v=TAO.view; if(!v||!v.rows.length) return;
+  const i=taoCurrentRow(v), n=v.rows.length, page=v.mode==='tape'&&!v.effectiveLive?MK_TAPE_PAGE:10;
+  const to={ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:n-1,PageUp:i-page,PageDown:i+page}[e.key];
   if(typeof to!=='number') return;
-  e.preventDefault(); taoGo(v.stops[Math.max(0,Math.min(n-1,to))]);
+  e.preventDefault(); taoFocus(Math.max(0,Math.min(n-1,to)));
 }
 function taoPointer(e){
-  const v=TAO.view, chart=document.getElementById('tao-chart');
-  if(!v||!v.stops.length||e.pointerType==='touch'&&e.type==='pointermove') return;
-  if(v.mode==='tape'&&!v.effectiveLive){
-    const tile=e.target&&e.target.closest?e.target.closest('[data-mk-stop]'):null;
-    if(tile) taoGo(v.stops[Number(tile.dataset.mkStop)]);
-    return;
-  }
-  const b=chart.getBoundingClientRect(), f=(e.clientX-b.left)/b.width;
-  if(!b.width||f<0||f>1) return;
-  const span=v.x1-v.x0, t=v.x0+f*span;
-  const gi=v.gaps.findIndex(([a,z])=>(v.effectiveLive?t>a:t>=a)&&(t<z||z===v.x1&&t===z));
-  if(!v.effectiveLive&&gi>=0){ taoGo({gap:gi}); return; }
-  let best=0; v.rows.forEach((c,i)=>{ if(Math.abs(c.t-t)<Math.abs(v.rows[best].t-t)) best=i; });
-  if(v.effectiveLive&&gi>=0&&span>0&&Math.abs(t-v.rows[best].t)*b.width/span>5) taoGo({gap:gi});
-  else taoGo({row:best});
+  const v=TAO.view;
+  if(!v||!v.rows.length||e.pointerType==='touch'&&e.type==='pointermove') return;
+  const hit=mkHitRow(v,e,'tao-chart','tao-lane','tao-vol',v.effectiveLive);
+  if(hit>=0) taoFocus(hit);
+  else taoClearHover();
 }
-function taoTapeStep(dir){ const v=TAO.view; if(!v||v.mode!=='tape') return; const i=(TAO.tapePage+dir)*MK_TAPE_PAGE; if(v.stops[i]) taoGo(v.stops[i]); }
+function taoTapeStep(dir){
+  const v=TAO.view; if(!v||v.mode!=='tape'||v.effectiveLive||!v.rows.length) return;
+  const start=(TAO.tapePage+dir)*MK_TAPE_PAGE;
+  if(start<0||start>=v.stops.length) return;
+  const slice=v.stops.slice(start,start+MK_TAPE_PAGE);
+  const hit=slice.find(s=>s.row!=null)||(dir<0?v.stops.slice(0,start).reverse().find(s=>s.row!=null):v.stops.slice(start+MK_TAPE_PAGE).find(s=>s.row!=null));
+  if(hit) taoFocus(hit.row);
+}
 function taoCsv(v){
   const rows=[TAO_FIELDS.join(',')].concat(((v&&v.rows)||[]).map(c=>
     ['TAO/USD',c.live?'tao-live-tail':'tao-archive',c.timeframe||'',mkIso(c.t),c.open,c.high,c.low,c.close,c.source||'coingecko',
@@ -6283,13 +6323,13 @@ function taoLoadLive(){
 }
 function taoSelectView(mode){
   if(!Object.hasOwn(MK_MODES,mode)||mode===TAO_MODE) return;
-  TAO_MODE=mode; TAO.idx=-1; TAO.gap=-1;
+  TAO_MODE=mode; TAO.idx=-1; TAO.gap=-1; TAO.hover=false;
   try{ localStorage.setItem(TAO_MODE_KEY,mode); }catch(_){}
   taoRender();
 }
 function taoSelect(range){
   if(!Object.hasOwn(TAO_RANGES,range)) return;
-  TAO_RANGE=range; TAO.idx=-1; TAO.gap=-1;
+  TAO_RANGE=range; TAO.idx=-1; TAO.gap=-1; TAO.hover=false;
   taoRender(); return taoLoad();
 }
 function taoOpen(){ taoRender(); taoLoadLive(); return taoLoad(); }

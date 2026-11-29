@@ -317,29 +317,37 @@ for (const mode of ['close', 'range']) {
   mkLeave(true);
   assert.equal(tip().hidden, true, mode + ': blur hides tip');
 
-  /* Arrow navigation to taostats sample, carried gap, and RPC interval */
+  /* Arrow navigation skips the gap [t0+2H, t0+4H] (including carried c2) and lands on c1 then c4. */
   mkFocusIn(); key('Home'); key('ArrowRight');
   assert.ok(tip().innerHTML.includes('Pool sample (USD)') && tip().innerHTML.includes('$0.7612345') && !tip().innerHTML.includes('High'));
-  key('ArrowRight'); /* gap [t0+2H, t0+4H] containing carried c2 */
-  assert.ok(tip().innerHTML.includes('No stored interval'));
-  assert.ok(tip().innerHTML.includes('carried interval'));
-  assert.ok(tip().innerHTML.includes('Sources checked: bittensor.ai, geckoterminal'));
-  key('ArrowRight'); /* c4 with RPC endpoint */
+  key('ArrowRight'); /* skips carried c2 and missing t0+3H, lands directly on c4 with RPC endpoint */
   assert.ok(tip().innerHTML.includes('RPC endpoint: Archive A'));
+  /* Hovering the gap leaves readout unchanged and produces no tooltip or crosshair. */
+  const beforeGapReadout = els['mk-readout'].innerHTML;
+  mkPointer({clientX: xOf(t0 + 3 * H), pointerType: 'mouse'});
+  assert.equal(els['mk-readout'].innerHTML, beforeGapReadout, mode + ': hovering gap leaves readout unchanged');
+  assert.equal(tip().hidden, true, mode + ': hovering gap hides tooltip');
+  assert.equal(els['mk-over'].innerHTML, '', mode + ': hovering gap clears crosshair');
 }
 
-/* 2. Move Tape: hover on tile and keyboard arrows update tooltip with tape class and exact values. */
+/* 2. Move Tape: hover on real tile updates tooltip; gap tile is non-interactive and keyboard skips it. */
 MK_MODE = 'tape'; MK.idx = -1; MK.gap = -1;
 mkRender();
 assert.equal(tip().hidden, true);
+assert.ok(els['mk-tape'].innerHTML.includes('class="mk-tile mk-tile-gap"'), 'gap tile remains visible');
+assert.ok(!els['mk-tape'].innerHTML.includes('mk-tile-gap" data-mk-stop='), 'gap tile is not an interactive stop');
 mkPointer({target: {closest: () => ({dataset: {mkStop: '0'}})}});
 assert.equal(tip().hidden, false);
 assert.equal(tip().classList.contains('mk-tip-tape'), true);
 assert.ok(tip().innerHTML.includes('$0.7654321') && tip().innerHTML.includes('Rose') && tip().innerHTML.includes('bittensor.ai'));
-key('ArrowRight'); key('ArrowRight'); /* gap tile */
-assert.ok(tip().innerHTML.includes('No stored interval') && tip().innerHTML.includes('carried interval'));
+const tapeBeforeGap = els['mk-readout'].innerHTML;
+mkPointer({target: {closest: () => null}}); /* blank space or pointer-events:none gap tile */
+assert.equal(els['mk-readout'].innerHTML, tapeBeforeGap, 'tape blank/gap hover leaves readout unchanged');
+assert.equal(tip().hidden, true, 'tape blank/gap hover hides tooltip');
+mkFocusIn(); key('Home'); key('ArrowRight'); key('ArrowRight'); /* skips gap tile, lands on c4 */
+assert.ok(tip().innerHTML.includes('RPC endpoint: Archive A'));
 
-/* 3. Live Quotes: larger marks (stem + halo + dot), hover/focus tooltip with RPC endpoint + block, and live gap reason. */
+/* 3. Live Quotes: larger marks (stem + halo + dot), hover/focus tooltip with RPC endpoint + block, keyboard skips live gap. */
 MK_MODE = 'live'; MK.idx = -1; MK.gap = -1;
 mkRender();
 assert.equal((els['mk-chart'].innerHTML.match(/class="mk-quote"/g) || []).length, 2);
@@ -349,9 +357,12 @@ mkFocusIn(); key('Home');
 for (const want of ['$0.771234567', 'live quote, not a stored interval', 'bittensor-rpc (Archive B)', 'RPC endpoint: Archive B at block #77', mkIso(MK.live[0].t)]) {
   assert.ok(tip().innerHTML.includes(want), 'live tip missing ' + want + ': ' + tip().innerHTML);
 }
-key('ArrowRight'); /* live gap (> 60s between -180s and -30s) */
-assert.ok(tip().innerHTML.includes('No stored interval') && tip().innerHTML.includes('more than 60 s between retained live quotes'));
-key('ArrowRight'); /* fallback quote: no RPC endpoint */
+const liveBeforeGap = els['mk-readout'].innerHTML;
+mkPointer({clientX: xOf((MK.live[0].t + MK.live[1].t) / 2), pointerType: 'mouse'});
+assert.equal(els['mk-readout'].innerHTML, liveBeforeGap, 'live gap hover leaves readout unchanged');
+assert.equal(tip().hidden, true, 'live gap hover hides tooltip');
+assert.equal(els['mk-over'].innerHTML, '', 'live gap hover clears crosshair');
+key('ArrowRight'); /* skips live gap (> 60s between -180s and -30s), lands on fallback quote */
 assert.ok(tip().innerHTML.includes('geckoterminal pool 0-25') && !tip().innerHTML.includes('RPC endpoint:'));
 `)
 }
