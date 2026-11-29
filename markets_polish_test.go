@@ -347,12 +347,12 @@ assert.equal(tip().hidden, true, 'tape blank/gap hover hides tooltip');
 mkFocusIn(); key('Home'); key('ArrowRight'); key('ArrowRight'); /* skips gap tile, lands on c4 */
 assert.ok(tip().innerHTML.includes('RPC endpoint: Archive A'));
 
-/* 3. Live Quotes: larger marks (stem + halo + dot), hover/focus tooltip with RPC endpoint + block, keyboard skips live gap. */
+/* 3. Live Quotes: clear ringed dots without vertical stems, hover/focus tooltip with RPC endpoint + block, keyboard skips live gap. */
 MK_MODE = 'live'; MK.idx = -1; MK.gap = -1;
 mkRender();
 assert.equal((els['mk-chart'].innerHTML.match(/class="mk-quote"/g) || []).length, 2);
 assert.equal((els['mk-chart'].innerHTML.match(/class="mk-quote-halo"/g) || []).length, 2);
-assert.equal((els['mk-chart'].innerHTML.match(/class="mk-quote-stem"/g) || []).length, 2);
+assert.equal((els['mk-chart'].innerHTML.match(/class="mk-quote-stem"/g) || []).length, 0);
 mkFocusIn(); key('Home');
 for (const want of ['$0.771234567', 'live quote, not a stored interval', 'bittensor-rpc (Archive B)', 'RPC endpoint: Archive B at block #77', mkIso(MK.live[0].t)]) {
   assert.ok(tip().innerHTML.includes(want), 'live tip missing ' + want + ': ' + tip().innerHTML);

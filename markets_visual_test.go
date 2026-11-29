@@ -186,3 +186,234 @@ const xs = d => [...d.matchAll(/[ML]([-0-9.]+) /g)].map(m => +m[1]);
 })().catch(e => { console.error('FAIL', e); process.exitCode = 1; });
 `)
 }
+
+// Verify fixes for the Live Quotes visual defects:
+// 1. Adaptive time-axis ticks and DOM overlap culling prevent label collisions.
+// 2. Latest-price badge sits in a reserved right Y-axis gutter without covering plotted data.
+// 3. Early isolated quotes and contiguous quotes all render consistent ringed dots with zero unexplained vertical stems.
+// 4. The topbar settings/header panel stays in document flow and never floats over charts at 1440x900.
+func TestMarketsLiveQuotesVisualDefects(t *testing.T) {
+	for _, gone := range []string{
+		".mk-quote-stem{",
+		".mk-live-badge{position:absolute;right:4px;",
+		".topbar{position:sticky;",
+	} {
+		if strings.Contains(indexHTML, gone) {
+			t.Errorf("index.html still contains %q", gone)
+		}
+	}
+	for _, want := range []string{
+		`#mk-price-card[data-view="live"] .mk-plot,#tao-price-card[data-view="live"] .mk-plot{--mk-yw:108px}`,
+		`.mk-live-badge{position:absolute;left:calc(100% + 12px);right:auto;max-width:calc(var(--mk-yw) - 12px);`,
+		`.mk-yl .mk-yl-covered{visibility:hidden}`,
+		`.mk-xl span.mk-xl-start{transform:none}.mk-xl span.mk-xl-mid{transform:translateX(-50%)}.mk-xl span.mk-xl-end{transform:translateX(-100%)}`,
+		`.mk-quote-halo{stroke:var(--head);stroke-width:12;opacity:.92}`,
+		`.mk-quote{stroke:var(--accent);stroke-width:7.5;opacity:1}`,
+		`.topbar{position:relative;display:flex;`,
+	} {
+		if !strings.Contains(indexHTML, want) {
+			t.Errorf("index.html missing %q", want)
+		}
+	}
+
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	escFn := sliceBetween(t, indexHTML, "const esc=s=>", "\n")
+	csvField := sliceBetween(t, indexHTML, "function prCsvField(v){", "function prCsv(rows){")
+	marketsJS := sliceBetween(t, indexHTML, "/* ---- markets ---- */", "/* ---- end markets ---- */")
+	tradeMixJS := sliceBetween(t, indexHTML, "/* ---- trade mix ---- */", "/* ---- end trade mix ---- */")
+	taoJS := sliceBetween(t, indexHTML, "/* ---- tao markets ---- */", "/* ---- end tao markets ---- */")
+
+	runNode(t, node, escFn+`
+const assert = require('node:assert/strict');
+const TZ = 'UTC';
+let chartWrites = 0;
+let xlWidth = 560;
+const els = {};
+const mkEl = id => {
+  let _html = '';
+  return {
+    id, textContent: '', className: '', hidden: false, disabled: false, style: {},
+    attrs: {}, dataset: {}, offsetWidth: 100, children: [],
+    get clientWidth(){ return (id === 'mk-xl' || id === 'tao-xl' || id === 'mk-chart' || id === 'tao-chart') ? xlWidth : 0; },
+    get innerHTML(){ return _html; },
+    set innerHTML(v){ if (id === 'mk-chart') chartWrites++; _html = v; },
+    setAttribute(k, v){ this.attrs[k] = v; },
+    querySelector(){ return null; },
+    getBoundingClientRect(){
+      if (id === 'mk-xl' || id === 'tao-xl') return {left: 0, top: 0, width: xlWidth, height: 24, bottom: 24};
+      if (id === 'mk-chart' || id === 'tao-chart') return {left: 0, top: 10, width: xlWidth || 1000, height: 240, bottom: 250};
+      if (id === 'mk-vol' || id === 'tao-vol') return {left: 0, top: 260, width: xlWidth || 1000, height: 34, bottom: 294};
+      return {left: 0, top: 0, width: 1000, height: 300, bottom: 300};
+    },
+    classList: {
+      set: new Set(),
+      add(...cs){ cs.forEach(c => this.set.add(c)); },
+      remove(...cs){ cs.forEach(c => this.set.delete(c)); },
+      contains(c){ return this.set.has(c); },
+      toggle(c, on){ on ? this.set.add(c) : this.set.delete(c); }
+    }
+  };
+};
+const document = {
+  activeElement: null, hidden: false,
+  getElementById(id){ return els[id] || (els[id] = mkEl(id)); },
+  querySelectorAll(){ return []; }
+};
+const localStorage = {getItem(){ return null; }, setItem(){}};
+const window = {matchMedia(){ return {matches: false}; }, addEventListener(){}};
+let D = {price: {}};
+`+csvField+priceSourcesJS(t)+marketsJS+tradeMixJS+taoJS+`
+
+const count = (id, cls) => (els[id].innerHTML.match(new RegExp('class="' + cls + '"', 'g')) || []).length;
+const assertNoTickOverlap = (ax, minGap, label) => {
+  assert.ok(ax.ticks.length >= 1, label + ': at least one tick');
+  const seen = new Set();
+  for (const tk of ax.ticks) {
+    assert.ok(!seen.has(tk.text), label + ': duplicate tick label ' + tk.text);
+    seen.add(tk.text);
+  }
+  for (let i = 0; i < ax.ticks.length - 1; i++) {
+    const gap = ax.ticks[i + 1].left - ax.ticks[i].right;
+    assert.ok(gap >= minGap, label + ': tick ' + i + ' (' + ax.ticks[i].text + ') overlaps tick ' + (i + 1) + ' (' + ax.ticks[i + 1].text + '), gap=' + gap);
+  }
+};
+
+/* 1. Tick collision: adaptive density across widths, short spans (with seconds), multi-day spans, and tiny widths. */
+const now = Date.UTC(2026, 10, 29, 7, 55, 0) / 1000;
+const spanView = (spanSec) => ({
+  mode: 'live', range: '24h', source: 'live', tf: '1h', step: 3600,
+  x0: now - spanSec, x1: now, rows: [{t: now - spanSec, close: 0.74}, {t: now, close: 0.7494}], gaps: []
+});
+
+/* 84m span at wide 720px fits 5 clean ticks; at narrow 360px reduces density cleanly without overlap. */
+const wide84m = mkTimeTicks(spanView(84 * 60), true, 720);
+assert.equal(wide84m.ticks.length, 5, 'wide 84m fits 5 ticks');
+assertNoTickOverlap(wide84m, 18, 'wide84m');
+
+const narrow84m = mkTimeTicks(spanView(84 * 60), true, 360);
+assert.ok(narrow84m.ticks.length < 5 && narrow84m.ticks.length >= 2, 'narrow 84m reduces density: ' + narrow84m.ticks.length);
+assertNoTickOverlap(narrow84m, 18, 'narrow84m');
+
+/* Short 120s span (includes seconds: 11:53:00 PM) at 540px split-grid width must reduce from 5 ticks to prevent overlap. */
+const shortSec = mkTimeTicks(spanView(120), true, 540);
+assert.ok(shortSec.ticks.length <= 4, 'short span with seconds adapts below 5 ticks: ' + shortSec.ticks.length);
+assertNoTickOverlap(shortSec, 18, 'shortSec');
+
+/* Multi-day 36h live span (includes date + time) at 560px 1440x900 width adapts down to avoid overlap. */
+const multiDay = mkTimeTicks(spanView(36 * 3600), true, 560);
+assert.ok(multiDay.ticks.length <= 3, 'multi-day live span adapts cleanly: ' + multiDay.ticks.length);
+assertNoTickOverlap(multiDay, 18, 'multiDay');
+
+/* Ultra-narrow width (130px) falls back to 1 centered tick rather than colliding. */
+const tiny = mkTimeTicks(spanView(84 * 60), true, 130);
+assert.equal(tiny.ticks.length, 1, 'ultra-narrow collapses to single tick');
+
+/* Tiny 2-second span deduplicates identical formatted ticks. */
+const twoSec = mkTimeTicks(spanView(2), true, 720);
+assertNoTickOverlap(twoSec, 18, 'twoSec');
+
+/* Post-render DOM overlap guard hides interior spans whose rendered boxes collide. */
+const fakeKids = [
+  {hidden: false, getBoundingClientRect(){ return {left: 0, right: 80, width: 80}; }},
+  {hidden: false, getBoundingClientRect(){ return {left: 85, right: 165, width: 80}; }}, /* overlaps tick 0 (< 12px gap) */
+  {hidden: false, getBoundingClientRect(){ return {left: 200, right: 280, width: 80}; }}, /* clear of tick 0 and tick 4 */
+  {hidden: false, getBoundingClientRect(){ return {left: 330, right: 410, width: 80}; }}, /* overlaps tick 4 (< 12px gap) */
+  {hidden: false, getBoundingClientRect(){ return {left: 415, right: 495, width: 80}; }},
+];
+mkCullAxisOverlap({children: fakeKids}, 12);
+assert.deepEqual(fakeKids.map(k => k.hidden), [false, true, false, true, false], 'post-render guard hides colliding interior ticks only');
+
+/* Hidden-tab render (width=0) followed by visible layout (width=340) updates #mk-xl without redrawing #mk-chart. */
+const q = (t, c, b) => ({t, close: c, source: 'bittensor-rpc (OnFinality)', endpoint: 'OnFinality', block: b, taoUsdSource: 'coingecko'});
+MK.now = now;
+MK_MODE = 'live';
+MK_RANGE = '1h';
+MK.liveLoaded = true;
+MK.live = [
+  q(now - 2800, 0.7412, 1), /* early isolated quote before >60s gap */
+  q(now - 2400, 0.7435, 2), /* early isolated quote before >60s gap */
+  q(now - 1500, 0.7458, 3), /* early isolated quote before >60s gap */
+  q(now - 20,   0.7485, 4), /* contiguous live tail */
+  q(now - 10,   0.7490, 5),
+  q(now - 5,    0.7492, 6),
+  q(now,        0.7494, 7),
+];
+xlWidth = 0; /* simulate hidden tab before layout */
+mkRender();
+const ticksWhileHidden = (els['mk-xl'].innerHTML.match(/<span/g) || []).length;
+assert.equal(ticksWhileHidden, 5);
+const writesBeforeReveal = chartWrites;
+xlWidth = 340; /* tab revealed at narrow width */
+mkRender();
+assert.equal(chartWrites, writesBeforeReveal, 'revealing tab recalculates axis ticks without redrawing #mk-chart');
+const ticksAfterReveal = (els['mk-xl'].innerHTML.match(/<span/g) || []).length;
+assert.ok(ticksAfterReveal <= 3, 'revealed narrow plot reduces visible ticks: ' + ticksAfterReveal);
+
+/* 2. Latest-price badge placement and Y-axis tick clearance. */
+xlWidth = 560;
+MK.chartKey = '';
+mkRender();
+assert.equal(els['mk-live-badge'].hidden, false, 'live badge visible');
+assert.equal(els['mk-live-badge'].textContent, '$0.7494', 'live badge displays exact formatted latest price');
+const badgeTopVal = parseFloat(els['mk-live-badge'].style.top);
+assert.ok(badgeTopVal >= 9 && badgeTopVal <= 91, 'live badge top clamped within [9%, 91%]: ' + badgeTopVal);
+/* Any Y-axis tick within 12% vertically of the badge must be marked mk-yl-covered; far ticks remain uncovered. */
+const ySpans = [...els['mk-yl'].innerHTML.matchAll(/<span([^>]*)style="top:([0-9.]+)%">([^<]+)<\/span>/g)];
+assert.equal(ySpans.length, 4, 'all 4 Y-axis ticks present');
+for (const [, attrs, topStr] of ySpans) {
+  const diff = Math.abs(parseFloat(topStr) - badgeTopVal);
+  const covered = attrs.includes('mk-yl-covered');
+  assert.equal(covered, diff < 12, 'Y tick at ' + topStr + '% vs badge ' + badgeTopVal + '% covered=' + covered);
+}
+
+/* 3. Mark/stem consistency: every early isolated quote and contiguous quote renders a ringed dot, zero stems, 1:1 with lower strip. */
+assert.equal(count('mk-chart', 'mk-quote-stem'), 0, 'no unexplained vertical stems in Live Quotes chart');
+assert.equal(count('mk-chart', 'mk-quote'), MK.live.length, 'every quote (including early isolated ones) renders a mk-quote dot');
+assert.equal(count('mk-chart', 'mk-quote-halo'), MK.live.length, 'every quote renders a contrasting mk-quote-halo');
+assert.equal(count('mk-vol', 'mk-time-mark'), MK.live.length, 'lower strip matches quote marks 1:1');
+/* Every quote dot uses non-zero renderable stroke segment h0.01 (never degenerate h0). */
+const quotePaths = [...els['mk-chart'].innerHTML.matchAll(/class="mk-quote" d="([^"]+)"/g)].map(m => m[1]);
+assert.equal(quotePaths.length, MK.live.length);
+for (const d of quotePaths) {
+  assert.ok(d.endsWith(' h0.01'), 'quote mark uses non-zero stroke segment: ' + d);
+}
+/* Head marker is painted after quote dots so it sits cleanly on top of the latest point. */
+const lastQuoteIdx = els['mk-chart'].innerHTML.lastIndexOf('class="mk-quote"');
+const headRingIdx = els['mk-chart'].innerHTML.indexOf('class="mk-live-head-ring"');
+assert.ok(headRingIdx > lastQuoteIdx, 'live head marker paints above quote dots');
+/* Only the contiguous 4-point tail connects with mk-live-path; the 3 early isolated quotes do NOT bridge gaps. */
+assert.equal(count('mk-chart', 'mk-live-path'), 1, 'only contiguous segment draws connecting line');
+assert.equal(MK.view.gaps.length, 3, 'gaps between early quotes stay intact');
+
+/* Switching out of Live Quotes hides the live badge and unmasks all Y-axis ticks. */
+MK.arch['1h'] = {timeframe: '1h', stepSeconds: 3600, candles: [
+  {t: now - 7200, open: 0.74, high: 0.75, low: 0.73, close: 0.745, volume: 100, source: 'bittensor.ai'},
+  {t: now - 3600, open: 0.745, high: 0.755, low: 0.74, close: 0.75, volume: 120, source: 'bittensor.ai'},
+]};
+MK_MODE = 'close';
+mkRender();
+assert.equal(els['mk-live-badge'].hidden, true, 'live badge hidden in Close view');
+assert.ok(!els['mk-yl'].innerHTML.includes('mk-yl-covered'), 'no Y ticks masked when live badge is hidden');
+
+/* TAO Live Quotes shares adaptive ticks, badge clearance, and zero stems. */
+TAO.now = now;
+TAO_MODE = 'live';
+TAO_RANGE = '1h';
+TAO.liveLoaded = true;
+TAO.live = [
+  {t: now - 2400, close: 310.5, source: 'coingecko'},
+  {t: now - 15, close: 312.1, source: 'coingecko'},
+  {t: now, close: 312.45, source: 'coingecko'},
+];
+xlWidth = 340;
+taoRender();
+assert.equal(count('tao-chart', 'mk-quote-stem'), 0, 'TAO live has zero vertical stems');
+assert.equal(count('tao-chart', 'mk-quote'), 3, 'TAO live renders all 3 quote dots');
+assert.equal(els['tao-live-badge'].hidden, false);
+assert.equal(els['tao-live-badge'].textContent, '$312.45');
+assert.ok((els['tao-xl'].innerHTML.match(/<span/g) || []).length <= 3, 'TAO narrow axis adapts density');
+`)
+}
