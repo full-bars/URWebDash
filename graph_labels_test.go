@@ -18,11 +18,9 @@ func TestIndexHTML_GraphLabels(t *testing.T) {
 	}{
 		"markets": {markets, []string{
 			`<span class="chart-title">SN25 <span class="mk-a">&alpha;</span> price</span>`,
-			`<i class="mk-sw mk-sw-line"></i>Price at interval end, USD</span>`,
-			`<span id="mk-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No stored interval</span>`,
-			`<i class="mk-sw mk-sw-bar"></i>Pool volume, USD &middot; reported, not liquidity</span>`,
-			`id="mk-xcap"`, `id="mk-tip"`,
-			`onblur="mkLeave(true)"`, `onpointerleave="mkLeave(false)"`,
+			`id="mk-view-title"`, `id="mk-meaning"`, `id="mk-legend"`, `id="mk-xcap"`,
+			`aria-labelledby="mk-view-title" aria-describedby="mk-meaning mk-help"`,
+			`onfocus="mkFocusIn()"`, `onpointerdown="mkPointer(event)"`, `onpointermove="mkPointer(event)"`,
 		}},
 		"archive": {archive, []string{
 			`<span class="chart-title">Price archive</span>`,
@@ -64,8 +62,8 @@ func TestIndexHTML_GraphLabels(t *testing.T) {
 	}
 }
 
-// The Markets chart: the gap band is a keyboard and pointer stop whose readout
-// and tip say there is no data, and an interval shows its exact pool volume.
+// The Markets chart's gap mark is a keyboard and pointer stop. The shared
+// inspector reports the gap bounds or the selected interval's exact values.
 func TestMarketsGapAndVolumeReadout(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -91,26 +89,25 @@ for (let k = 0; k < 24; k++) if (k !== 10 && k !== 11) {
 }
 MK.now = now; MK.arch['1h'] = {timeframe: '1h', stepSeconds: H, count: candles.length, candles};
 mkRender();
-const v = MK.view, ro = () => els['mk-readout'].innerHTML, tip = () => els['mk-tip'];
+const v = MK.view, ro = () => els['mk-readout'].innerHTML;
 assert(v.rows.length === 22 && v.gaps.length === 1, 'view: ' + v.rows.length + ' rows, ' + v.gaps.length + ' gaps');
-assert(els['mk-leg-gap'].hidden === false, 'the gap legend shows when a gap is drawn');
-assert(els['mk-xcap'].textContent === 'Time axis: interval start, UTC. Right axis: price in USD.', 'x caption: ' + els['mk-xcap'].textContent);
-assert(ro().includes('Latest interval') && ro().includes('Pool volume, USD (reported, not liquidity)') && tip().hidden, 'default readout, no tip');
+assert(els['mk-legend'].innerHTML.includes('No stored interval'), 'the legend names a gap mark');
+assert(els['mk-xcap'].textContent === 'Time axis: interval start, UTC. Right axis: USD.', 'x caption: ' + els['mk-xcap'].textContent);
+assert(ro().includes('Latest interval') && ro().includes('Reported pool volume (USD)'), 'default readout');
 
-/* keyboard: from the tenth interval, ArrowRight lands on the gap, then on the next interval */
+/* Keyboard: ArrowRight stops on the missing run, then on the next interval. */
 let prevented = 0; const key = k => mkKey({key: k, preventDefault(){ prevented++; }});
 mkFocusIn(); key('Home');
 for (let k = 0; k < 9; k++) key('ArrowRight');
 assert(MK.idx === 9 && MK.gap === -1, 'tenth interval: ' + MK.idx);
 const c9 = v.rows[9];
-assert(!tip().hidden && tip().innerHTML.includes('Pool volume, USD ' + mkVolText(c9.volume)) && tip().innerHTML.includes(esc(mkExact(c9.close))), 'interval tip: ' + tip().innerHTML);
-assert(mkVolText(c9.volume) === '$1,243.56', 'exact volume: ' + mkVolText(c9.volume));
+assert(ro().includes('$1,243.56') && ro().includes(esc(mkExact(c9.close))), 'interval readout: ' + ro());
 key('ArrowRight');
 assert(MK.gap === 0, 'ArrowRight stops on the gap: ' + MK.gap);
-assert(ro().includes('No stored interval') && ro().includes('No data for this period') && ro().includes('Sources checked:') && ro().includes(mkIso(v.gaps[0][0]) + ' to ' + mkIso(v.gaps[0][1])), 'gap readout: ' + ro());
-assert(!ro().includes('$') && (ro().match(/>—</g) || []).length === 3, 'a gap has no value, only dashes: ' + ro());
-assert(!tip().hidden && tip().innerHTML.includes('No stored interval') && tip().innerHTML.includes('Sources checked:'), 'gap tip: ' + tip().innerHTML);
-assert(els['mk-over'].innerHTML.includes('class="mk-gapon"') && els['mk-vover'].innerHTML.includes('class="mk-gapon"') && els['mk-dot'].hidden, 'gap highlight in both panes');
+for (const want of ['No stored interval','No data for this period','Sources checked:',mkIso(v.gaps[0][0]),mkIso(v.gaps[0][1])])
+  assert(ro().includes(want), 'gap readout: ' + ro());
+assert(!ro().includes('$') && !ro().includes('Close (USD)'), 'a gap has no value: ' + ro());
+assert(els['mk-over'].innerHTML.includes('class="mk-cur"') && !els['mk-over'].innerHTML.includes('<rect'), 'gap cursor, not a slab');
 key('ArrowRight');
 assert(MK.gap === -1 && MK.idx === 10 && v.rows[10].t === v.gaps[0][1], 'after the gap: ' + MK.idx);
 key('ArrowLeft'); assert(MK.gap === 0, 'ArrowLeft returns to the gap');
@@ -118,26 +115,26 @@ key('ArrowLeft'); assert(MK.gap === 0, 'ArrowLeft returns to the gap');
 /* pointer: inside the band picks the gap, outside picks the nearest interval */
 els['mk-chart'].getBoundingClientRect = () => ({left: 0, width: 1000});
 const xOf = t => (t - v.x0) / (v.x1 - v.x0) * 1000;
-mkLeave(true);
 mkPointer({clientX: xOf((v.gaps[0][0] + v.gaps[0][1]) / 2)});
 assert(MK.gap === 0 && ro().includes('No data for this period'), 'pointer in the gap');
 mkPointer({clientX: xOf(v.rows[0].t)});
 assert(MK.gap === -1 && MK.idx === 0, 'pointer on an interval: ' + MK.idx);
-/* leaving resets to the latest interval and hides the tip, unless focus stays */
-document.activeElement = els['mk-plot'];
-mkLeave(false); assert(MK.idx === 0, 'focus keeps the choice');
-document.activeElement = null;
-mkLeave(false); assert(MK.idx === -1 && MK.gap === -1 && tip().hidden, 'leave resets');
+/* A live refresh must not take away the interval someone is inspecting. */
+const selected = ro();
+mkRender();
+assert(MK.idx === 0 && ro() === selected, 'refresh keeps the selected interval');
+mkPointer({clientX:xOf(v.rows[5].t),pointerType:'touch',type:'pointermove'});
+assert(ro() === selected, 'vertical touch scrolling must not change selection');
 
 /* no gap: the gap legend hides */
 const full = [];
 for (let k = 0; k < 24; k++) { const t = now - (24 - k) * H; full.push({t, timeframe: '1h', open: 1, high: 1, low: 1, close: 1, volume: null}); }
 MK.arch['1h'] = {timeframe: '1h', stepSeconds: H, count: full.length, candles: full};
 mkRender();
-assert(MK.view.gaps.length === 0 && els['mk-leg-gap'].hidden === true, 'gap legend hides with no gap');
-/* an unknown volume is a dash, never zero */
+assert(MK.view.gaps.length === 0 && !els['mk-legend'].innerHTML.includes('No stored interval'), 'gap legend hides with no gap');
+/* An unknown volume is a dash, never zero. */
 mkFocus(0);
-assert(els['mk-readout'].innerHTML.includes('Pool volume, USD (reported, not liquidity)</span><span class="mk-rv">—<') && tip().innerHTML.includes('Pool volume, USD —'), 'unknown volume: ' + tip().innerHTML);
+assert(ro().includes('Reported pool volume (USD)</span><span class="mk-rv">—</span>') && els['mk-lane'].hidden, 'unknown volume: ' + ro());
 `)
 }
 

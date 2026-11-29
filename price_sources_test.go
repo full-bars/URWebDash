@@ -281,28 +281,25 @@ assert(els['pa-readout'].innerHTML.includes('<span class="mk-rv">geckoterminal (
 const pcsv = paCsv(candles).split('\r\n');
 assert(pcsv[0].endsWith(',fetched_at_utc,source,interval_state,source_choice,also_stored,trades,carried,endpoint,validation_status,sources_agreed'), 'pa header: ' + pcsv[0]);
 assert(pcsv[3].endsWith(',bittensor.ai,"carried (no trade, previous price)",only source,,0,true,,,') && pcsv[5].endsWith(',geckoterminal,traded interval,traded interval preferred over a carried one,bittensor.ai,,false,,,'), 'pa rows: ' + pcsv[3] + ' / ' + pcsv[5]);
-assert(st.includes('in this order: bittensor.ai, taostats, geckoterminal') && st.endsWith('Source state: bittensor.ai ok · taostats unavailable (HTTP 403, Cloudflare 1010) · geckoterminal ok.'), 'state line: ' + st);
+const detail = els['mk-source-detail'].textContent;
+assert(detail.includes('Priority: bittensor.ai, taostats, geckoterminal') && detail.endsWith('Source state: bittensor.ai ok · taostats unavailable (HTTP 403, Cloudflare 1010) · geckoterminal ok.'), 'source detail: ' + detail);
 assert(srcVol({source: 'taostats', volume: 5000}) === null && srcVol({source: 'bittensor.ai', volume: 5}) === 5, 'taostats has no interval volume');
 assert(srcStates(undefined) === '', 'no states, no text');
 assert(srcEsc('<b>') === '&lt;b&gt;' && srcText({source: 'x<y'}) === 'x<y', 'escaping');
 `)
 }
 
-// Every price mark's tip names its source and its state with exact values, a
-// gap names the sources that were already checked, the legend explains the
-// source label in words, and the source line shows what each source covers.
+// The Markets inspector and Payout Report tooltip both name the source and
+// state, and show which sources were checked for a missing interval.
 func TestPriceGapAndSourceReadouts(t *testing.T) {
 	for _, want := range []string{
-		`<span class="mk-leg-src">Source: the API that stored the interval, named in the tip and readout</span>`,
-		`<span id="mk-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No stored interval</span>`,
+		`id="mk-provenance" hidden><summary>Archive sources &amp; validation</summary>`,
+		`id="mk-readout" aria-live="polite"`,
 		`<span id="pa-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No stored interval</span>`,
 	} {
 		if strings.Count(indexHTML, want) < 1 {
 			t.Errorf("missing %s", want)
 		}
-	}
-	if strings.Count(indexHTML, `class="mk-leg-src"`) != 2 {
-		t.Error("both price charts need the source legend entry")
 	}
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -330,19 +327,17 @@ const arch = {timeframe: '1h', stepSeconds: H, count: 4, candles,
   gaps: [{from: t0 + 2 * H, to: t0 + 3 * H, end: t0 + 4 * H, slots: 2, checked: ['bittensor.ai', 'taostats']}],
   sourceStates: [{source: 'bittensor.ai', state: 'ok'}]};
 MK.arch['1h'] = arch; MK.now = t0 + 6 * H; MK_RANGE = '24h'; mkRender();
-const st = els['mk-source'].textContent;
+const st = els['mk-source-detail'].textContent;
 assert(st.includes('Coverage: bittensor.ai 2 (') && st.includes('taostats 1 (') && !st.includes('geckoterminal 0') && st.includes('2 expected intervals have no stored row.'), 'coverage: ' + st);
+const ro = () => els['mk-readout'].innerHTML;
 mkFocus(1);
-let tip = els['mk-tip'].innerHTML;
-assert(tip.includes('Source: taostats') && tip.includes('pool snapshot (one sampled price, no trades counted)') && tip.includes('$1.123456') && tip.includes('high $1.25'), 'taostats tip: ' + tip);
-assert(els['mk-readout'].innerHTML.includes('<span class="mk-l">State</span><span class="mk-rv">pool snapshot'), 'state cell: ' + els['mk-readout'].innerHTML);
+assert(ro().includes('taostats') && ro().includes('pool snapshot (one sampled price, no trades counted)') && ro().includes('$1.123456') && !ro().includes('High (USD)'), 'taostats sample: ' + ro());
 mkFocus(0);
-assert(els['mk-tip'].innerHTML.includes('Source: bittensor.ai') && els['mk-tip'].innerHTML.includes('traded interval'), 'bittensor tip');
+assert(ro().includes('bittensor.ai') && ro().includes('Open (USD)'), 'bittensor.ai interval');
 const gi = MK.view.gaps.findIndex(g => g[0] === t0 + 2 * H);
 assert(gi >= 0, 'gap: ' + JSON.stringify(MK.view.gaps));
 mkGo({gap: gi});
-assert(els['mk-readout'].innerHTML.includes('No stored interval') && els['mk-readout'].innerHTML.includes('Sources checked: bittensor.ai, taostats'), 'gap readout: ' + els['mk-readout'].innerHTML);
-assert(els['mk-tip'].innerHTML.includes('Sources checked: bittensor.ai, taostats'), 'gap tip: ' + els['mk-tip'].innerHTML);
+assert(ro().includes('No stored interval') && ro().includes('Sources checked: bittensor.ai, taostats'), 'gap readout: ' + ro());
 assert(srcGapChecked({gaps: [{from: 0, end: 10, checked: []}]}, 0, 10) === 'Sources checked: none yet', 'none yet');
 assert(srcGapChecked({gaps: []}, 0, 10) === 'Sources checked: not known for this period', 'unknown');
 assert(srcState({carried: true, source: 'bittensor.ai'}) === 'carried (no trade, previous price)' && srcState({partial: true}) === 'partial (interval not final)', 'states');
@@ -350,7 +345,7 @@ assert(srcState({carried: true, source: 'bittensor.ai'}) === 'carried (no trade,
 PA_TF = '1h'; PA = arch; paRender();
 assert(els['pa-info'].textContent.includes('Coverage: bittensor.ai 2'), 'pa info: ' + els['pa-info'].textContent);
 PA_SEL = {idx: 1, gap: -1}; paCursor();
-tip = els['pa-tip'].innerHTML;
+const tip = els['pa-tip'].innerHTML;
 assert(tip.includes('Source: taostats') && tip.includes('pool snapshot') && tip.includes('$1.123456'), 'pa tip: ' + tip);
 PA_SEL = {idx: -1, gap: 0}; paCursor();
 assert(els['pa-readout'].innerHTML.includes('No stored interval') && els['pa-tip'].innerHTML.includes('Sources checked: bittensor.ai, taostats'), 'pa gap: ' + els['pa-tip'].innerHTML);

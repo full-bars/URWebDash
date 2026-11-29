@@ -64,7 +64,7 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .pa-chart .pa-gapon{fill:var(--faint);fill-opacity:.3;stroke:var(--head);stroke-width:1;stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
 .pa-cap{color:var(--muted);font-size:11px;margin-top:2px}
 .pa-axis{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin-top:4px}
-/* markets: one graph style for every theme, colours from the theme tokens */
+/* Markets shares the dashboard's theme tokens. The price views do not restyle Trade Mix or Payout Report. */
 .mk-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;margin-bottom:16px}
 .mk-cell{padding:12px 14px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);margin:0 -1px -1px 0;min-width:0}
 .mk-l{font-size:10.5px;color:var(--muted);text-transform:var(--labels);letter-spacing:.08em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -93,11 +93,8 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .mk-svg{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible}
 .mk-svg .mk-grid{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
 .mk-svg .mk-gap{fill:var(--faint);fill-opacity:.16}
-.mk-svg .mk-area{fill:var(--accent);fill-opacity:.1;stroke:none}
-.mk-svg .mk-line{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .mk-svg .mk-bar{fill:var(--accent3);fill-opacity:.55}
 .mk-svg .mk-cur{stroke:var(--head);stroke-width:1;stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
-.mk-dot{position:absolute;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--bg);pointer-events:none}
 .mk-yl{position:absolute;top:0;bottom:0;left:100%;width:var(--mk-yw)}
 .mk-yl span{position:absolute;left:6px;transform:translateY(-50%);font:11px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
 .mk-xl{position:relative;height:18px;margin:4px var(--mk-yw) 0 0}
@@ -114,7 +111,6 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .mk-sw{display:inline-block;width:10px;height:10px;margin-right:5px;vertical-align:-1px;border-radius:2px}
 .mk-sw-line{height:2px;vertical-align:3px;background:var(--accent)}
 .mk-sw-gap{background:var(--faint);opacity:.45}
-.mk-sw-bar{background:var(--accent3);opacity:.75}
 .mk-svg .mk-gapon{fill:var(--faint);fill-opacity:.3;stroke:var(--head);stroke-width:1;stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
 .mk-xcap{margin:2px var(--mk-yw) 0 0;font-size:11px;color:var(--muted)}
 .mk-tip{position:absolute;top:26px;z-index:2;max-width:min(260px,70%);padding:6px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:calc(var(--radius) * .5);font:11.5px/1.45 var(--mono);font-variant-numeric:tabular-nums;color:var(--head);pointer-events:none;box-shadow:0 2px 10px rgba(0,0,0,.35)}
@@ -139,6 +135,74 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .tf-plot:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media (max-width:600px){.tf-row{grid-template-columns:1fr auto}.tf-bar{grid-column:1 / -1;grid-row:2}.tf-meta{grid-column:1 / -1}}
 @media (max-width:600px){.mk-plot{--mk-yw:54px}.mk-xl span:nth-child(2),.mk-xl span:nth-child(4){display:none}.mk-v:not(.mk-v-sm):not(.mk-v-xs){font-size:18px}.mk-cell-main .mk-v{font-size:20px}}
+
+/* Price views: one inspector below the marks, with no popup over the plot. */
+#mk-price-card [hidden]{display:none}
+.mk-view-picker{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:14px 0 0;padding-block:10px;border-block:1px solid var(--line)}
+.mk-view-picker > span{color:var(--muted);font-size:13px;font-weight:600}
+.mk-modes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:calc(var(--radius) * .75)}
+.mk-modes button,.mk-pager button{border:1px solid transparent;border-radius:calc(var(--radius) * .5);padding:7px 12px;background:none;color:var(--muted);font:inherit;font-size:13px;cursor:pointer;min-height:36px}
+.mk-modes button:hover,.mk-pager button:hover:not(:disabled){background:var(--panel2);color:var(--head)}
+.mk-modes button[aria-pressed="true"]{color:var(--head);background:var(--panel2);border-color:var(--line);box-shadow:inset 0 -2px var(--accent);font-weight:700}
+.mk-view-picker button:focus-visible,.mk-pager button:focus-visible,.mk-provenance summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mk-view-header{display:flex;justify-content:space-between;align-items:baseline;gap:6px 16px;flex-wrap:wrap;margin:16px 0 5px}
+.mk-view-header h3{color:var(--head);font-size:19px;font-weight:650}
+.mk-grain{font:12px/1.5 var(--mono);color:var(--muted)}
+.mk-meaning,.mk-view-legend,.mk-help,.mk-provenance,.mk-pager{font-size:13px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
+.mk-view-legend{display:flex;gap:3px 18px;flex-wrap:wrap;margin:9px 0 10px}
+.mk-legend-glyph{display:inline-block;min-width:1.25em;color:var(--accent);text-align:center;font-weight:750;margin-right:4px}
+.mk-legend-glyph.range,.mk-legend-glyph.gap{color:var(--text)}
+.mk-legend-glyph.volume,.mk-legend-glyph.timestamps{color:var(--accent3)}
+.mk-legend-glyph.down{color:var(--accent2)}
+#mk-price-card .mk-source{margin:8px 0 0;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+#mk-price-card .mk-plot{--mk-yw:74px}
+#mk-price-card .mk-pane{height:clamp(190px,29vw,330px);background:linear-gradient(0deg,var(--panel2),transparent 60%)}
+#mk-price-card .mk-vpane{height:52px}
+#mk-price-card[data-view="live"] .mk-vpane{height:22px}
+#mk-price-card .mk-yl span,#mk-price-card .mk-xl span{font-size:12px}
+#mk-price-card .mk-xl{height:20px}
+#mk-price-card .mk-xcap{font-size:12px;line-height:1.45;margin-right:0}
+#mk-price-card .mk-svg path{vector-effect:non-scaling-stroke}
+.mk-wick,.mk-open,.mk-close,.mk-sample,.mk-quote,.mk-gap-mark,.mk-time-mark{fill:none;stroke-linecap:round}
+.mk-wick{stroke:var(--muted);stroke-width:1.25}
+.mk-open{stroke:var(--text);stroke-width:1.5}
+.mk-close{stroke:var(--accent);stroke-width:2}
+.mk-sample{stroke:var(--muted);stroke-width:4}
+.mk-quote{stroke:var(--accent);stroke-width:4;opacity:.8}
+.mk-gap-mark{stroke:var(--muted);stroke-width:2;stroke-dasharray:1 4;opacity:.6}
+.mk-time-mark,.mk-zero-vol{fill:none;stroke:var(--accent3);stroke-width:1;opacity:.65}
+.mk-no-price{position:absolute;inset:0;display:grid;place-items:center;padding:18px;color:var(--text);font-size:14px;text-align:center;pointer-events:none}
+.mk-help{display:flex;flex-wrap:wrap;justify-content:space-between;gap:3px 12px;margin-top:9px}
+.mk-help kbd{font:inherit;color:var(--text)}
+.mk-tape{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.mk-tile{min-width:0;min-height:65px;display:grid;align-content:space-between;gap:3px;padding:7px 9px;border:1px solid var(--line);border-radius:calc(var(--radius) * .65);background:var(--panel2);overflow-wrap:anywhere}
+.mk-tile .mk-at{font:12px/1.35 var(--mono);color:var(--muted)}
+.mk-tile .mk-move{font:600 14px/1.4 var(--mono);color:var(--head);font-variant-numeric:tabular-nums}
+.mk-tile .mk-move .up{color:var(--accent)}.mk-tile .mk-move .down{color:var(--accent2)}
+.mk-tile.mk-tile-gap{background:none;border-style:dashed}
+.mk-tile-gap .mk-move{color:var(--muted)}
+.mk-tile.is-selected{outline:2px solid var(--accent);outline-offset:-2px;background:color-mix(in srgb,var(--panel2) 85%,var(--head))}
+.mk-tile .mk-meter{height:3px;background:var(--line);border-radius:4px}
+.mk-tile .mk-meter i{display:block;height:100%;border-radius:inherit;background:var(--accent3)}
+.mk-pager{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:7px}
+.mk-pager button{border-color:var(--line);color:var(--text)}
+.mk-pager button:disabled{cursor:default;opacity:.55}
+#mk-price-card .mk-readout{grid-template-columns:repeat(auto-fit,minmax(min(100%,196px),1fr))}
+#mk-price-card .mk-readout .mk-l{display:block;font-size:12px;letter-spacing:0;white-space:normal;overflow:visible;text-transform:none}
+#mk-price-card .mk-readout .mk-rv{font-size:14px}
+#mk-price-card .mk-info{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.mk-provenance{margin:8px 0 0}
+.mk-provenance summary{color:var(--text);cursor:pointer;width:fit-content;max-width:100%}
+.mk-provenance p{margin:5px 0 0}
+@media (max-width:1080px){.mk-tape{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (max-width:680px){.mk-tape{grid-template-columns:repeat(3,minmax(0,1fr))}.mk-view-picker{display:grid;grid-template-columns:1fr}.mk-modes button{min-height:40px;padding:6px}}
+@media (max-width:440px){
+  .mk-tape,.mk-modes{grid-template-columns:repeat(2,minmax(0,1fr))}.mk-tile{min-height:56px}
+  #mk-price-card .mk-xl span:nth-child(3){display:none}
+  #mk-price-card .mk-readout{grid-template-columns:1fr}
+  #mk-price-card .mk-readout>div{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 8px;padding:6px 9px}
+  #mk-price-card .mk-readout .mk-rv{font-size:13px;margin:0 0 0 auto;text-align:right;max-width:100%}
+}
 
 .toolbar{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
 .toolbar .info{color:var(--faint);font-size:14px;margin-right:auto}
@@ -615,11 +679,11 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <div class="mk-cell"><div class="mk-l">TAO / USD &middot; current quote</div><div class="mk-v" id="mk-tao">&mdash;</div><div class="mk-s">No TAO history is stored, so there is no TAO chart.</div></div>
       <div class="mk-cell"><div class="mk-l">Quote source</div><div class="mk-v mk-v-xs" id="mk-src" tabindex="0">&mdash;</div><div class="mk-s">Fetched <span id="mk-fetched">&mdash;</span></div></div>
     </div>
-    <div class="chart-container mk-card">
+    <div class="chart-container mk-card" id="mk-price-card">
       <div class="mk-head">
         <div class="mk-title"><span class="chart-title">SN25 <span class="mk-a">&alpha;</span> price</span>
-          <span class="mk-hv" id="mk-range-last">&mdash;</span><span class="mk-hd" id="mk-range-chg"></span></div>
-        <div class="mk-ranges" role="group" aria-label="Chart range">
+          <span class="mk-hv" id="mk-range-last">&mdash;</span><span class="mk-hd" id="mk-range-kind"></span></div>
+        <div class="mk-ranges" id="mk-ranges" role="group" aria-label="Chart range">
           <button type="button" data-r="1h" aria-pressed="false" onclick="mkSelect('1h')">1H</button>
           <button type="button" data-r="24h" aria-pressed="true" onclick="mkSelect('24h')">24H</button>
           <button type="button" data-r="7d" aria-pressed="false" onclick="mkSelect('7d')">7D</button>
@@ -629,31 +693,49 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
         </div>
         <button class="btn btn-sm" type="button" id="mk-csv" onclick="mkDownload()" disabled>&#11015; CSV</button>
       </div>
-      <div class="sub mk-source" id="mk-source">&mdash;</div>
-      <div class="mk-plot" id="mk-plot" tabindex="0" role="group" aria-roledescription="chart" aria-label="SN25 alpha price at interval end, with pool volume in USD below. Use the left and right arrow keys, Home and End to move between intervals and periods with no data." aria-describedby="mk-readout" onkeydown="mkKey(event)" onfocus="mkFocusIn()" onblur="mkLeave(true)" onpointerdown="mkPointer(event)" onpointermove="mkPointer(event)" onpointerleave="mkLeave(false)">
-        <div class="mk-pane">
-          <svg class="mk-svg" id="mk-chart" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true"></svg>
-          <svg class="mk-svg" id="mk-over" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true"></svg>
-          <span class="mk-dot" id="mk-dot" hidden></span>
-          <div class="mk-legend" aria-hidden="true"><span><i class="mk-sw mk-sw-line"></i>Price at interval end, USD</span><span id="mk-leg-gap" hidden><i class="mk-sw mk-sw-gap"></i>No stored interval</span><span class="mk-leg-src">Source: the API that stored the interval, named in the tip and readout</span><span class="mk-leg-chk">Status chip: STALE (fetch older than the interval TTL), OUTLIER (over 5% from the median, not served), DISPUTED (sources over 5% apart, no majority)</span></div>
-          <div class="mk-yl" id="mk-yl" aria-hidden="true"></div>
+      <div class="mk-view-picker">
+        <span id="mk-view-label">Price view</span>
+        <div class="mk-modes" id="mk-modes" role="group" aria-labelledby="mk-view-label">
+          <button type="button" data-view="close" aria-pressed="true" aria-controls="mk-plot" onclick="mkSelectView('close')">Close</button>
+          <button type="button" data-view="range" aria-pressed="false" aria-controls="mk-plot" onclick="mkSelectView('range')">Price Range</button>
+          <button type="button" data-view="tape" aria-pressed="false" aria-controls="mk-plot" onclick="mkSelectView('tape')">Move Tape</button>
+          <button type="button" data-view="live" aria-pressed="false" aria-controls="mk-plot" onclick="mkSelectView('live')">Live Quotes</button>
         </div>
-        <div class="mk-vpane">
-          <svg class="mk-svg" id="mk-vol" viewBox="0 0 1000 80" preserveAspectRatio="none" aria-hidden="true"></svg>
-          <svg class="mk-svg" id="mk-vover" viewBox="0 0 1000 80" preserveAspectRatio="none" aria-hidden="true"></svg>
-          <div class="mk-legend" aria-hidden="true"><span><i class="mk-sw mk-sw-bar"></i>Pool volume, USD &middot; reported, not liquidity</span></div>
-          <div class="mk-yl" id="mk-vl" aria-hidden="true"></div>
-        </div>
-        <div class="mk-xl" id="mk-xl" aria-hidden="true"></div>
-        <div class="mk-xcap" id="mk-xcap" aria-hidden="true"></div>
-        <div class="mk-tip" id="mk-tip" hidden aria-hidden="true"></div>
       </div>
+      <div class="mk-view-header"><h3 id="mk-view-title">Interval Closes</h3><span class="mk-grain" id="mk-grain"></span></div>
+      <p class="mk-meaning" id="mk-meaning"></p>
+      <div class="sub mk-source" id="mk-source">&mdash;</div>
+      <div class="mk-view-legend" id="mk-legend" role="group" aria-label="Chart legend"></div>
+      <div class="mk-plot" id="mk-plot" tabindex="0" role="group" aria-roledescription="chart" aria-labelledby="mk-view-title" aria-describedby="mk-meaning mk-help" onkeydown="mkKey(event)" onfocus="mkFocusIn()" onpointerdown="mkPointer(event)" onpointermove="mkPointer(event)">
+        <div id="mk-timeplot" aria-hidden="true">
+          <div class="mk-pane">
+            <svg class="mk-svg" id="mk-chart" viewBox="0 0 1000 300" preserveAspectRatio="none"></svg>
+            <svg class="mk-svg" id="mk-over" viewBox="0 0 1000 300" preserveAspectRatio="none"></svg>
+            <div class="mk-yl" id="mk-yl"></div>
+            <div class="mk-no-price" id="mk-no-price" hidden></div>
+          </div>
+          <div class="mk-vpane" id="mk-lane" hidden>
+            <svg class="mk-svg" id="mk-vol" viewBox="0 0 1000 80" preserveAspectRatio="none"></svg>
+            <svg class="mk-svg" id="mk-vover" viewBox="0 0 1000 80" preserveAspectRatio="none"></svg>
+            <div class="mk-yl" id="mk-vl"></div>
+          </div>
+          <div class="mk-xl" id="mk-xl"></div>
+        </div>
+        <div class="mk-tape" id="mk-tape" aria-hidden="true" hidden></div>
+      </div>
+      <div class="mk-xcap" id="mk-xcap"></div>
+      <div class="mk-pager" id="mk-pager" aria-label="Browse tape" role="group" hidden>
+        <button type="button" id="mk-earlier" onclick="mkTapeStep(-1)">&larr; Earlier</button>
+        <span id="mk-page" aria-live="polite"></span>
+        <button type="button" id="mk-later" onclick="mkTapeStep(1)">Later &rarr;</button>
+      </div>
+      <div class="mk-help" id="mk-help"><span>Hover or tap to inspect</span><span>Keyboard: <kbd>&larr;</kbd> <kbd>&rarr;</kbd> &middot; <kbd>Home</kbd> / <kbd>End</kbd></span></div>
       <div class="mk-readout" id="mk-readout" aria-live="polite">&mdash;</div>
       <div class="sub mk-info" id="mk-info">&mdash;</div>
+      <details class="mk-provenance" id="mk-provenance" hidden><summary>Archive sources &amp; validation</summary><p id="mk-source-detail"></p></details>
       <ul class="mk-notes">
-        <li>The line is the price at the end of each stored interval. Shaded bands mark periods with no stored interval, and the line does not cross them.</li>
-        <li>Volume is the trade volume the pool reports for each interval, in USD. It is not liquidity, and it is not a size you could trade at these prices.</li>
-        <li>History begins when this dashboard first stored an interval. The CSV holds the range shown above.</li>
+        <li>Reported pool volume is not liquidity, and it is not a size you could trade at these prices.</li>
+        <li>CSV exports raw records for the selected range, including available live tail records, regardless of the view.</li>
       </ul>
     </div>
     <div class="chart-container mk-card tf-card" id="tf-card">
@@ -4250,11 +4332,8 @@ function paDownload(){
 /* ---- end price archive ---- */
 
 /* ---- markets ---- */
-/* SN25 alpha from the candles in /api/price-archive. The in-memory
-   /api/price-history cache is shown only when the archive holds no candle for
-   the selected range, and the page names the source it shows. A missing candle
-   breaks the line and its period is shaded. TAO has no stored history, so it is
-   a current quote only. */
+/* Keep export rows independent of the selected view. Stored intervals and
+   cached closes never borrow values from one another or from the live feed. */
 const MK_RANGES={
   '1h': {tf:'5m',step:300,span:3600,hist:'1h'},
   '24h':{tf:'1h',step:3600,span:86400,hist:'24h'},
@@ -4263,10 +4342,18 @@ const MK_RANGES={
   '90d':{tf:'4h',step:14400,span:90*86400,hist:'30d'},
   'ALL':{tf:'1d',step:86400,span:0,hist:'30d'}
 };
-const MK_W=1000, MK_H=300, MK_VH=80;
+const MK_MODES={
+  close:{title:'Interval Closes',meaning:'Each dash is one interval-end price in USD. Marks are not connected.'},
+  range:{title:'Price Range · OHLC',meaning:'Each whisker spans the reported low to high. The two ticks show open and close, not the path between them.'},
+  tape:{title:'Move Tape',meaning:'Read left to right, then down. Each percentage is that interval’s open-to-close change, not a change from the previous close.'},
+  live:{title:'Live Quotes',meaning:'Dots are recorded quotes, not candles. Only the retained quotes within the selected range are shown.'}
+};
+const MK_MODE_KEY='urwebdash.markets.view';
+const MK_W=1000, MK_H=300, MK_VH=80, MK_VTOP=10, MK_TAPE_PAGE=12, MK_LIVE_GAP=60;
 const MK_FIELDS=['source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','volume_usd','price_source','interval_state','source_choice','also_stored','trades','endpoint','validation_status','sources_agreed'];
-let MK_RANGE='24h';
-let MK={arch:{},hist:{},view:null,idx:-1,gap:-1,seq:0,err:'',loadedAt:0,now:0,live:[],liveAt:0,pool:null};
+let MK_RANGE='24h', MK_MODE='close';
+try{ const saved=localStorage.getItem(MK_MODE_KEY); if(Object.hasOwn(MK_MODES,saved)) MK_MODE=saved; }catch(_){}
+let MK={arch:{},hist:{},raw:null,view:null,idx:-1,gap:-1,seq:0,err:'',loadedAt:0,now:0,live:[],liveAt:0,liveLoaded:false,liveErr:false,pool:null};
 function mkNow(){ return MK.now||Math.floor(Date.now()/1000); }
 /* a price is known only when it is a positive finite number */
 function mkPx(v){ return typeof v==='number'&&isFinite(v)&&v>0?v:null; }
@@ -4277,9 +4364,9 @@ function mkUsd(v){
   if(v<0.01) return '$'+v.toLocaleString('en-US',{maximumSignificantDigits:4});
   return '$'+v.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 }
-/* the readout shows the stored value, not a rounded one */
-function mkExact(v){ return v==null?'—':'$'+v.toLocaleString('en-US',{maximumFractionDigits:8}); }
-function mkVolText(v){ return v==null?'—':'$'+v.toLocaleString('en-US',{maximumFractionDigits:2}); }
+/* Preserve the precision of the JSON number, rather than the axis precision. */
+function mkExact(v){ return v==null?'—':'$'+v.toLocaleString('en-US',{maximumSignificantDigits:21}); }
+function mkVolText(v){ return mkExact(v); }
 function mkCompact(v){ return '$'+v.toLocaleString('en-US',{notation:'compact',maximumFractionDigits:1}); }
 function mkIso(sec){ return new Date(sec*1000).toISOString().replace('.000Z','Z'); }
 function mkFmt(sec,o){
@@ -4291,96 +4378,101 @@ function mkTick(sec,range,spanSec){
   if(range==='7d') return mkFmt(sec,{weekday:'short',day:'numeric'});
   return mkFmt(sec,spanSec>300*86400?{month:'short',year:'2-digit'}:{month:'short',day:'numeric'});
 }
-/* The rows, source, time axis and gaps for one range. The axis of a fixed
-   range ends now, so a stale archive shows as empty space and a shaded gap. */
 function mkView(range,nowSec){
-  const R=MK_RANGES[range]||MK_RANGES['24h'];
-  const from=R.span?nowSec-R.span:-Infinity;
-  const arch=MK.arch[R.tf];
-  /* a carried row holds the previous price, not a trade: it is counted, not drawn */
-  const inRange=((arch&&arch.candles)||[]).filter(c=>c&&c.t>=from&&c.t<=nowSec&&mkPx(c.close)!=null);
-  const carried=inRange.filter(c=>c.carried).length;
-  let rows=inRange.filter(c=>!c.carried)
-    .map(c=>({t:c.t,timeframe:c.timeframe||R.tf,open:mkPx(c.open),high:mkPx(c.high),low:mkPx(c.low),close:c.close,volume:mkVolume(srcVol(c)),
-      source:c.source||'',choice:c.choice||'',alsoStored:Array.isArray(c.alsoStored)?c.alsoStored:[],trades:typeof c.trades==='number'?c.trades:null}));
-  let source='archive', step=(arch&&arch.stepSeconds)||R.step;
-  if(!rows.length){
-    /* the cache holds closes only; its candle size is read from the data,
-       because a short range can be served from a longer cached one */
-    const pts=(MK.hist[R.hist]||[]).filter(p=>p&&p.t>=from&&p.t<=nowSec&&mkPx(p.close)!=null).sort((a,b)=>a.t-b.t);
-    rows=pts.map(p=>({t:p.t,timeframe:'',open:null,high:null,low:null,close:p.close,volume:null,source:'geckoterminal',choice:'',alsoStored:[],trades:null,cache:true}));
-    source=rows.length?'cache':'none';
-    let d=Infinity; for(let i=1;i<rows.length;i++) if(rows[i].t>rows[i-1].t) d=Math.min(d,rows[i].t-rows[i-1].t);
-    step=isFinite(d)?d:R.step;
+  const R=MK_RANGES[range];
+  const from=R.span?nowSec-R.span:-Infinity, inRange=c=>c&&Number.isSafeInteger(c.t)&&c.t>=from&&c.t<=nowSec&&mkPx(c.close)!=null;
+  const arch=MK.arch[R.tf], stored=((arch&&arch.candles)||[]).filter(inRange);
+  const carried=stored.filter(c=>c.carried).length;
+  let history=stored.filter(c=>!c.carried).map(c=>({...c,timeframe:c.timeframe||R.tf,
+    open:mkPx(c.open),high:mkPx(c.high),low:mkPx(c.low),volume:mkVolume(srcVol(c))}));
+  let source='archive';
+  if(!history.length){
+    history=(MK.hist[R.hist]||[]).filter(inRange).map(p=>({t:p.t,timeframe:'',open:null,high:null,low:null,close:p.close,
+      volume:null,source:'geckoterminal',cache:true}));
+    source=history.length?'cache':'none';
   }
-  /* the live tail: quotes polled after the last stored interval. They are
-     drawn on the line but are never candles, so they carry no open, high,
-     low or volume */
-  const lastT=rows.length?rows[rows.length-1].t:-Infinity;
-  const tail=(MK.live||[]).filter(p=>p&&p.t>lastT&&p.t>=from&&p.t<=nowSec&&mkPx(p.close)!=null)
-    .map(p=>({t:p.t,timeframe:'live',open:null,high:null,low:null,close:p.close,volume:null,source:p.source||'',choice:'',alsoStored:[],trades:null,
-      endpoint:p.endpoint||'',block:p.block||0,pool:p.pool||'',live:true}));
-  if(!rows.length&&tail.length){ source='live'; step=R.step; }
-  rows=rows.concat(tail);
-  const v={range,source,tf:source==='archive'?R.tf:'',step,rows,gaps:[],x0:from,x1:nowSec,carried:source==='archive'?carried:0,live:tail.length};
-  if(!rows.length) return v;
-  const first=rows[0].t, end=rows[rows.length-1].t+(rows[rows.length-1].live?0:step);
-  if(!R.span){ v.x0=first; v.x1=end; }
-  if(first-v.x0>step) v.gaps.push([v.x0,first]);
-  for(let i=1;i<rows.length;i++) if(mkBreak(rows[i-1],rows[i],step)) v.gaps.push([rows[i-1].t+step,rows[i].t]);
-  if(v.x1-end>step) v.gaps.push([end,v.x1]);
-  return v;
+  history.sort((a,b)=>a.t-b.t);
+  const quotes=(MK.live||[]).filter(inRange).map(p=>({...p,timeframe:'live',open:null,high:null,low:null,volume:null,live:true})).sort((a,b)=>a.t-b.t);
+  /* CSV still contains the tail after the last interval timestamp, not a
+     second copy of observations already in the interval part of the range. */
+  const tail=quotes.filter(p=>!history.length||p.t>history[history.length-1].t);
+  if(source==='none'&&tail.length) source='live';
+  return {range,source,tf:R.tf,step:(arch&&arch.stepSeconds)||R.step,from,now:nowSec,history,quotes,carried,
+    rows:history.concat(tail),live:tail.length};
 }
-/* a missing period between two rows. The first live point may follow the
-   last closed interval by up to two intervals, because the current interval
-   is still open */
-function mkBreak(prev,c,step){ return c.t-prev.t>(c.live&&!prev.live?2*step:step); }
+/* The archive uses complete buckets only. The other feeds don't promise an
+   interval length: keep their timestamps and never turn them into buckets. */
+function mkPresent(raw,mode){
+  const R=MK_RANGES[raw.range], live=mode==='live', rows=live?raw.quotes:raw.history;
+  const source=live?'live':raw.source==='live'?'none':raw.source, {step,now,tf}=raw;
+  const first=rows[0], last=rows[rows.length-1], gaps=[];
+  let x0=Number.isFinite(raw.from)?raw.from:(first?first.t:now), x1=now;
+  if(live&&first){
+    x0=first.t;
+    rows.forEach((c,i)=>{ const next=rows[i+1]?.t??now; if(next-c.t>MK_LIVE_GAP) gaps.push([c.t,next]); });
+  }else if(!live&&source!=='cache'){
+    x0=R.span?Math.min(Math.ceil(x0/step)*step,first?.t??Infinity):x0;
+    x1=R.span?Math.max(Math.floor(now/step)*step,last?last.t+step:x0):last?last.t+step:now;
+    if(last||MK.arch[tf]&&R.span){
+      let edge=x0;
+      for(const c of rows){ if(c.t>edge) gaps.push([edge,c.t]); edge=Math.max(edge,c.t+step); }
+      if(x1>edge) gaps.push([edge,x1]);
+    }
+  }
+  const stops=rows.map((c,row)=>({row,t:c.t})).concat(gaps.map((g,gap)=>({gap,t:g[0]}))).sort((a,b)=>a.t-b.t);
+  const maxVol=rows.reduce((m,c)=>c.volume==null?m:Math.max(m??0,c.volume),null);
+  return {mode,range:raw.range,source,tf,step,rows,gaps,stops,x0:Math.min(x0,x1),x1,maxVol,carried:raw.carried};
+}
 function mkX(v,t){ return v.x1===v.x0?MK_W/2:(t-v.x0)/(v.x1-v.x0)*MK_W; }
+function mkMarkX(v,c){ return mkX(v,c.t+(v.source==='archive'?v.step/2:0)); }
+function mkRound(n){ return Math.round(n*100)/100; }
+function mkOHLC(c){
+  return !c.live&&!c.cache&&c.source!=='taostats'&&c.open!=null&&c.low!=null&&c.high!=null&&
+    c.low<=Math.min(c.open,c.close)&&c.high>=Math.max(c.open,c.close);
+}
 function mkYScale(v){
-  const cs=v.rows.map(c=>c.close);
-  let lo=Math.min(...cs), hi=Math.max(...cs);
-  const pad=hi>lo?(hi-lo)*0.08:Math.max(hi*0.01,1e-9);
-  lo-=pad; hi+=pad;
+  let lo=Infinity, hi=0;
+  for(const c of v.rows){
+    const ohlc=v.mode==='range'&&mkOHLC(c);
+    lo=Math.min(lo,ohlc?c.low:c.close); hi=Math.max(hi,ohlc?c.high:c.close);
+  }
+  const pad=Math.max((hi-lo)*.1,hi*.002);
+  lo=Math.max(0,lo-pad); hi+=pad;
   return {lo,hi,y:p=>(hi-p)/(hi-lo)*MK_H};
 }
-/* one path per run of candles: a gap starts a new run and a lone candle
-   is a dot, so nothing is drawn across a missing period */
-function mkRuns(v){
-  const runs=[];
-  v.rows.forEach((c,i)=>{ if(i===0||mkBreak(v.rows[i-1],c,v.step)) runs.push([]); runs[runs.length-1].push(c); });
-  return runs;
+function mkStroke(cls,d){ return '<path class="'+cls+'" d="'+d+'"/>'; }
+function mkGapMarks(v){
+  return v.gaps.map(([a,b])=>mkStroke('mk-gap-mark','M'+mkRound(mkX(v,a))+' '+(MK_H-3)+' H'+mkRound(mkX(v,b)))).join('');
 }
-function mkPaths(v){
-  const s=mkYScale(v), r=n=>Math.round(n*100)/100, pt=c=>r(mkX(v,c.t))+' '+r(s.y(c.close));
-  const runs=mkRuns(v);
-  const line=runs.map(g=>'M'+pt(g[0])+(g.length===1?' h0':g.slice(1).map(c=>' L'+pt(c)).join(''))).join(' ');
-  const area=runs.filter(g=>g.length>1).map(g=>'M'+pt(g[0])+g.slice(1).map(c=>' L'+pt(c)).join('')+
-    ' L'+r(mkX(v,g[g.length-1].t))+' '+MK_H+' L'+r(mkX(v,g[0].t))+' '+MK_H+' Z').join(' ');
-  return {line,area,scale:s};
-}
-function mkGapRects(v,h){
-  const r=n=>Math.round(n*100)/100;
-  return v.gaps.map(g=>'<rect class="mk-gap" x="'+r(mkX(v,g[0]))+'" y="0" width="'+r(Math.max(mkX(v,g[1])-mkX(v,g[0]),1))+'" height="'+h+'"/>').join('');
+function mkMarks(v,s){
+  const w=Math.min(28,v.step/Math.max(v.x1-v.x0,v.step)*MK_W*.62), r=mkRound;
+  return v.rows.map(c=>{
+    const x=mkMarkX(v,c), close=r(s.y(c.close));
+    if(c.live||c.cache||c.source==='taostats'||v.mode==='range'&&!mkOHLC(c))
+      return mkStroke(c.live?'mk-quote':'mk-sample','M'+r(x)+' '+close+' h0');
+    if(v.mode==='close') return mkStroke('mk-close','M'+r(x-w/2)+' '+close+' H'+r(x+w/2));
+    return mkStroke('mk-wick','M'+r(x)+' '+r(s.y(c.high))+' V'+r(s.y(c.low)))+
+      mkStroke('mk-open','M'+r(x-w/2)+' '+r(s.y(c.open))+' H'+r(x))+
+      mkStroke('mk-close','M'+r(x)+' '+close+' H'+r(x+w/2));
+  }).join('');
 }
 function mkBars(v){
-  const vols=v.rows.map(c=>c.volume).filter(x=>x!=null);
-  if(!vols.length) return {html:'',max:null};
-  const max=Math.max(...vols)||1, r=n=>Math.round(n*100)/100;
-  const w=Math.max(v.step/Math.max(v.x1-v.x0,1)*MK_W*0.8,0.6);
-  const html=v.rows.map(c=>{
+  const w=Math.max(v.step/Math.max(v.x1-v.x0,v.step)*MK_W*.72,0.6), r=mkRound;
+  return v.rows.map(c=>{
     if(c.volume==null) return '';
-    const h=c.volume/max*(MK_VH-2);
-    return '<rect class="mk-bar" x="'+r(mkX(v,c.t)+(mkX(v,c.t+v.step)-mkX(v,c.t)-w)/2)+'" y="'+r(MK_VH-h)+'" width="'+r(w)+'" height="'+r(h)+'"/>';
+    const h=c.volume/(v.maxVol||1)*(MK_VH-MK_VTOP), x=mkMarkX(v,c);
+    if(c.volume===0) return mkStroke('mk-zero-vol','M'+r(x-w/2)+' '+(MK_VH-1)+' H'+r(x+w/2));
+    return '<rect class="mk-bar" x="'+r(x-w/2)+'" y="'+r(MK_VH-h)+'" width="'+r(w)+'" height="'+r(h)+'"/>';
   }).join('');
-  return {html,max:Math.max(...vols)};
 }
 function mkDetail(v,c){
   return {time:typeof fmtTime==='function'?fmtTime(c.t*1000):mkIso(c.t),utc:mkIso(c.t),
     open:mkExact(c.open),high:mkExact(c.high),low:mkExact(c.low),close:mkExact(c.close),volume:mkVolText(c.volume),
-    candle:c.live?'live quote, not stored as a candle':v.source==='archive'?tfName(c.timeframe)+' stored interval ('+c.timeframe+')':'interval-end price only, from the price cache',
+    candle:c.live?'live quote, not a stored interval':c.cache?'cached close; interval length and finality not reported':
+      c.source==='taostats'?'one pool sample in a '+c.timeframe+' bucket':tfName(c.timeframe)+' stored interval ('+c.timeframe+')',
     src:srcText(c),state:srcState(c),trades:c.trades==null?'—':String(c.trades),
     endpoint:c.endpoint?c.endpoint+(c.block?' at block #'+c.block:'')+(c.pool?' ('+c.pool+')':''):'—',
-    check:srcCheck(c),chips:srcChips(c),agree:srcAgree(c)};
+    check:srcCheck(c),agree:srcAgree(c)};
 }
 /* the 24h high and low from the stored hourly candles */
 function mkSession(nowSec){
@@ -4412,6 +4504,7 @@ function mkQuoteSource(p){
   if(!p||!p.source) return 'Source: not known';
   const bits=['Source: '+p.source];
   if(p.sourceFamily==='bittensor-rpc'){
+    if(p.sourceEndpoint) bits.push('Endpoint: '+p.sourceEndpoint);
     if(p.block) bits.push('block #'+p.block);
     if(typeof p.alphaTao==='number'&&p.alphaTao>0) bits.push(p.alphaTao.toPrecision(6)+' TAO per alpha, chain runtime price');
     if(p.taoUsdSource) bits.push('TAO/USD from '+p.taoUsdSource);
@@ -4420,157 +4513,250 @@ function mkQuoteSource(p){
   if(p.poolState) bits.push('RPC pool: '+p.poolState);
   return bits.join(' · ');
 }
+function mkHTML(id,html){
+  const el=document.getElementById(id);
+  if(el&&el.innerHTML!==html) el.innerHTML=html;
+}
+function mkHide(id,hidden){ const el=document.getElementById(id); if(el) el.hidden=hidden; }
 function mkSourceText(v){
-  return mkSourceBase(v)+(v.live?' '+mkLiveText(v.live):'');
-}
-/* the live tail and the pool that served it, named under the chart */
-function mkLiveText(n){
-  const pl=MK.pool, pool=!pl||!pl.active?'no warm RPC endpoint':pl.standby?'RPC active '+pl.active+', warm standby '+pl.standby:'single RPC endpoint '+pl.active+', no warm standby';
-  return 'Live tail: '+n+' quote'+(n===1?'':'s')+' after the last stored interval. They are not stored as candles. Polling every '+(MK.interval||30)+' s. Now: '+pool+'.';
-}
-function mkSourceBase(v){
-  const R=MK_RANGES[v.range];
-  if(v.source==='archive') return 'Source: stored '+tfName(v.tf)+' intervals ('+v.tf+') from the price archive of this dashboard: '+srcCounts(v.rows.filter(c=>!c.live))+
-    '. Each interval comes from one source, in this order: bittensor.ai, taostats, geckoterminal. A carried interval (no trade) is filled from the next source that traded. Two sources are never mixed into one value. '+
-    srcCoverage(MK.arch[v.tf])+(srcValidation(MK.arch[v.tf])?' '+srcValidation(MK.arch[v.tf]):'')+' '+srcStates((MK.arch[v.tf]||{}).sourceStates);
-  if(v.source==='live') return 'Source: live quotes only. The archive and the price cache have no interval for this range yet.';
-  if(v.source==='cache') return 'Source: the in-memory price cache, interval-end prices only. The archive has no '+R.tf+' interval for this range yet, so interval start, high, low and volume are not shown.';
+  if(v.mode==='live') return 'Source: /api/price-live.'+(v.rows.length?' '+srcCounts(v.rows)+'. The readout names each quote’s source and RPC endpoint.':'');
+  if(v.source==='archive') return 'Source: stored '+tfName(v.tf)+' intervals ('+v.tf+') from /api/price-archive · '+srcCounts(v.rows)+'.';
+  if(v.source==='cache') return 'Source: GeckoTerminal via /api/price-history. No stored interval in this range; only cached close fields are available.';
   if(MK.err) return MK.err;
-  if(MK.arch[R.tf]===undefined) return 'Loading stored intervals…';
-  return 'No stored interval and no cached price for this range yet. The archive fills as the dashboard fetches prices. '+srcStates(MK.arch[R.tf].sourceStates);
+  return MK.arch[v.tf]===undefined?'Loading stored intervals…':'No stored interval and no cached price in this range.';
+}
+function mkLiveStatus(){
+  const p=MK.pool;
+  const pool=p?.active?'Active RPC: '+p.active+' · '+(p.standby?'Warm standby: '+p.standby:'No warm standby'):'No active RPC endpoint reported';
+  return (MK.interval?'Poll interval now: '+MK.interval+' s · ':'')+pool+'.'+(MK.liveErr?' Could not refresh live quotes.':'');
+}
+function mkEmpty(v){
+  if(v.mode==='live') return MK.liveErr?'Could not load live quotes.':MK.liveLoaded?'No live quotes in this range.':'Loading live quotes…';
+  if(MK.arch[v.tf]===undefined) return MK.err||'Loading stored intervals…';
+  return 'No stored interval in this range.';
+}
+function mkLegend(v){
+  const cached=v.source==='cache', parts=[];
+  if(v.mode==='live') parts.push(['•','quote','Recorded quote, USD'],['│','timestamps','Lower strip: quote times'],
+    ['···','gap','Long gaps: more than '+MK_LIVE_GAP+' s without a quote']);
+  else if(v.mode==='tape'){
+    if(cached) parts.push(['•','range','Cached close only']);
+    else parts.push(['↑','up','Rose'],['↓','down','Fell'],['=','range','Unchanged'],['—','range','Move unavailable']);
+  }else if(cached) parts.push(['•','range','Cached close, USD']);
+  else{
+    if(v.mode==='range') parts.push(['↕','range','Low to high'],['─┤','range','Left tick: open'],['├─','close','Right tick: close']);
+    else parts.push(['—','close','Interval close, USD']);
+    parts.push(['•','range',v.mode==='range'?'Pool sample or close without OHLC':'Pool sample']);
+  }
+  if(v.mode==='tape'&&v.maxVol!=null) parts.push(['━','volume',v.maxVol?'Volume bar relative to largest in range':'All reported volumes are zero']);
+  if(v.mode!=='tape'&&v.mode!=='live'&&v.maxVol!=null) parts.push(['▮','volume','Lower bars: reported volume, USD. Baseline tick: zero']);
+  if(v.gaps.length&&v.mode!=='live') parts.push(['···','gap','No stored interval']);
+  return parts.map(([glyph,cls,label])=>'<span><b class="mk-legend-glyph '+cls+'" aria-hidden="true">'+esc(glyph)+'</b>'+esc(label)+'</span>').join('');
+}
+function mkDrawTime(v){
+  const s=v.rows.length?mkYScale(v):null, r=mkRound, live=v.mode==='live';
+  const delta=s?(s.hi-s.lo)/4:0, dp=Math.min(6,Math.max(2,Math.ceil(-Math.log10(delta))+1));
+  const axis=t=>t>=1000?mkCompact(t):'$'+(t<.001?t.toExponential(2):t.toFixed(dp));
+  const seen=new Set(), ticks=s?[0,1,2,3].map(k=>s.lo+delta*(k+.5))
+    .map(t=>[r(s.y(t)),axis(t)]).filter(([,label])=>!seen.has(label)&&seen.add(label)):[];
+  mkHTML('mk-chart',ticks.map(([y])=>'<line class="mk-grid" x1="0" x2="'+MK_W+'" y1="'+y+'" y2="'+y+'"/>').join('')+
+    mkGapMarks(v)+(s?mkMarks(v,s):''));
+  mkHTML('mk-yl',ticks.map(([y,label])=>'<span style="top:'+r(y/MK_H*100)+'%">'+label+'</span>').join(''));
+  const showLane=live?v.rows.length>0:v.maxVol!=null;
+  mkHide('mk-lane',!showLane);
+  mkHTML('mk-vol',live?v.rows.map(c=>mkStroke('mk-time-mark','M'+r(mkMarkX(v,c))+' 24 V70')).join(''):mkBars(v));
+  mkHTML('mk-vl',!live&&showLane?(v.maxVol?'<span style="top:'+(MK_VTOP/MK_VH*100)+'%">'+mkCompact(v.maxVol)+'</span>':'')+
+    '<span style="top:100%">'+mkCompact(0)+'</span>':'');
+  mkHTML('mk-xl',v.x1>v.x0&&(v.rows.length||v.gaps.length)?[0,1,2,3,4].map(k=>{
+    const t=v.x0+(v.x1-v.x0)*k/4;
+    const label=live?mkFmt(t,{hour:'numeric',minute:'2-digit',second:v.x1-v.x0<300?'2-digit':undefined}):mkTick(t,v.range,v.x1-v.x0);
+    const day=!live&&v.range==='24h'&&(k===0||k===4)?mkFmt(t,{weekday:'short'})+' ':'';
+    return '<span style="left:'+(k*25)+'%">'+esc(day+label)+'</span>';
+  }).join(''):'');
+  mkHide('mk-no-price',!!s);
+  mkSet('mk-no-price',s?'':mkEmpty(v));
 }
 function mkRender(){
   mkStrip();
-  const chart=document.getElementById('mk-chart'); if(!chart) return;
-  const v=mkView(MK_RANGE,mkNow());
-  MK.view=v;
-  if(MK.idx>=v.rows.length) MK.idx=-1;
-  if(!(MK.gap<v.gaps.length)) MK.gap=-1;
-  const lg=document.getElementById('mk-leg-gap'); if(lg) lg.hidden=!v.gaps.length;
-  mkSet('mk-xcap',v.rows.length?'Time axis: interval start, '+(typeof TZ==='string'&&TZ?TZ:'local time')+'. Right axis: price in USD.':'');
-  document.querySelectorAll('.mk-ranges button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.r===MK_RANGE?'true':'false'));
-  mkSet('mk-source',mkSourceText(v)+(MK.err&&v.rows.length?' '+MK.err:''));
-  const csv=document.getElementById('mk-csv'); if(csv) csv.disabled=!v.rows.length;
-  const vol=document.getElementById('mk-vol'), yl=document.getElementById('mk-yl'), vl=document.getElementById('mk-vl'), xl=document.getElementById('mk-xl');
-  if(!v.rows.length){
-    chart.innerHTML=''; if(vol) vol.innerHTML=''; if(yl) yl.innerHTML=''; if(vl) vl.innerHTML=''; if(xl) xl.innerHTML='';
-    mkSet('mk-range-last','—'); const hd=mkSet('mk-range-chg',''); if(hd) hd.className='mk-hd';
-    mkSet('mk-info','');
-    mkCursor();
-    return;
-  }
-  const P=mkPaths(v), s=P.scale, r=n=>Math.round(n*100)/100;
-  const ticks=[0,1,2,3].map(k=>s.lo+(s.hi-s.lo)*(k+0.5)/4);
-  chart.innerHTML=ticks.map(t=>'<line class="mk-grid" x1="0" x2="'+MK_W+'" y1="'+r(s.y(t))+'" y2="'+r(s.y(t))+'"/>').join('')+
-    mkGapRects(v,MK_H)+'<path class="mk-area" d="'+P.area+'"/><path class="mk-line" d="'+P.line+'"/>';
-  if(yl) yl.innerHTML=ticks.map(t=>'<span style="top:'+r(s.y(t)/MK_H*100)+'%">'+mkUsd(t)+'</span>').join('');
-  const B=mkBars(v);
-  if(vol) vol.innerHTML=mkGapRects(v,MK_VH)+B.html;
-  if(vl) vl.innerHTML=B.max==null?'<span style="top:50%">no volume</span>':'<span style="top:4%">'+mkCompact(B.max)+'</span>';
-  if(xl) xl.innerHTML=[0,1,2,3,4].map(k=>{ const t=v.x0+(v.x1-v.x0)*k/4;
-    return '<span style="left:'+(k*25)+'%">'+esc(mkTick(t,v.range,v.x1-v.x0))+'</span>'; }).join('');
-  const first=v.rows[0], last=v.rows[v.rows.length-1];
-  mkSet('mk-range-last',mkUsd(last.close));
-  const pct=(last.close-first.close)/first.close*100;
-  const hd=mkSet('mk-range-chg',v.rows.length>1?(pct>=0?'+':'')+pct.toFixed(2)+'% over the range shown':'');
-  if(hd) hd.className='mk-hd'+(v.rows.length>1?(pct>=0?' up':' down'):'');
-  const g=v.gaps.length;
-  const nk=v.rows.length-(v.live||0);
-  mkSet('mk-info',(nk?nk+(v.source==='archive'?' stored interval':' cached price')+(nk===1?'':'s'):'')+(v.live?(nk?' and ':'')+v.live+' live quote'+(v.live===1?'':'s'):'')+', '+
-    mkIso(first.t)+' to '+mkIso(last.t)+'. '+(g?g+' shaded gap'+(g===1?'':'s')+' with no data.':'No gaps.')+
-    (v.carried?' '+v.carried+' carried interval'+(v.carried===1?'':'s')+' (no trade) not drawn.':''));
+  if(!document.getElementById('mk-chart')) return;
+  const prev=MK.view, row=prev&&prev.rows[MK.idx], gap=prev&&prev.gaps[MK.gap];
+  MK.raw=mkView(MK_RANGE,mkNow());
+  const v=MK.view=mkPresent(MK.raw,MK_MODE), meta=MK_MODES[v.mode], live=v.mode==='live';
+  MK.idx=row&&prev.source===v.source?v.rows.findIndex(c=>c.t===row.t):-1;
+  MK.gap=gap&&prev.source===v.source?v.gaps.findIndex(g=>g[0]===gap[0]):-1;
+  const card=document.getElementById('mk-price-card'); if(card) card.setAttribute('data-view',v.mode);
+  document.querySelectorAll('#mk-ranges button').forEach(b=>{
+    b.setAttribute('aria-pressed',String(b.dataset.r===MK_RANGE));
+    if(b.dataset.r==='90d'){
+      b.textContent=live?'90D':'90D · 4h';
+      b.setAttribute('aria-label',live?'90 days':'90 days in 4-hour intervals');
+    }
+  });
+  document.querySelectorAll('#mk-modes button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===MK_MODE)));
+  const csv=document.getElementById('mk-csv'); if(csv) csv.disabled=!MK.raw.rows.length;
+  const toTape=v.mode==='tape'&&v.stops.length>0, zone=typeof TZ==='string'&&TZ?TZ:'local time';
+  mkHide('mk-timeplot',toTape);
+  mkHide('mk-tape',!toTape);
+  mkHide('mk-help',!v.stops.length);
+  if(!toTape) mkDrawTime(v);
+  mkSet('mk-view-title',meta.title);
+  mkSet('mk-grain',live?'Observation time':v.source==='cache'?'Cached timestamps':tfName(v.tf)+' buckets · '+v.tf);
+  const cachedMeaning=v.mode==='tape'?'The tape shows cached closes only; there is no open for a move.':'Dots are cached close fields, not full intervals.';
+  mkSet('mk-meaning',v.source==='cache'?cachedMeaning+' Interval length and finality are not reported.':meta.meaning);
+  mkHTML('mk-legend',mkLegend(v));
+  mkSet('mk-source',mkSourceText(v)+(!live&&MK.err&&v.rows.length?' '+MK.err:''));
+  mkSet('mk-xcap',v.stops.length?(toTape?'Tile time: ': 'Time axis: ')+
+    (live?'quote timestamp':v.source==='cache'?'cache timestamp':'interval start')+', '+zone+'.'+(toTape?'':' Right axis: USD.'):'');
+  const last=v.rows[v.rows.length-1];
+  mkSet('mk-range-last',mkUsd(last?.close));
+  mkSet('mk-range-kind',!last?'':last.live?'latest recorded quote':last.cache?'latest cached close':last.source==='taostats'?'latest pool sample':'latest stored close');
+  const n=v.rows.length, g=v.gaps.length;
+  mkSet('mk-info',live?((n?n+' recorded quote'+(n===1?'':'s')+' in range. ':'')+(MK.liveLoaded?mkLiveStatus():'')):
+    (n?n+(v.source==='archive'?' stored interval':' cached close')+(n===1?'':'s')+'. ':'')+
+    (g?g+' gap'+(g===1?'':'s')+'. ':'')+(v.carried?v.carried+' carried interval'+(v.carried===1?'':'s')+' (no trade) not drawn.':''));
+  const a=MK.arch[v.tf];
+  mkHide('mk-provenance',!a||live);
+  mkSet('mk-source-detail',!a||live?'':[
+    'Each bucket comes from one source. Priority: bittensor.ai, taostats, geckoterminal. A carried price can be replaced by a source that traded.',
+    srcCoverage(a),srcValidation(a),srcStates(a.sourceStates)
+  ].filter(Boolean).join(' '));
   mkCursor();
-}
-/* the cursor, the dot, the on-chart tip and the readout. The latest interval
-   is shown when nothing is chosen. A chosen gap says that no data is stored. */
-function mkTip(x,html){
-  const tip=document.getElementById('mk-tip'); if(!tip) return;
-  if(html==null){ tip.hidden=true; tip.innerHTML=''; return; }
-  tip.innerHTML=html; tip.hidden=false;
-  const pct=x/MK_W*100;
-  tip.style.left=pct<20?'0':pct>80?'auto':'calc((100% - var(--mk-yw)) * '+(pct/100)+')';
-  tip.style.right=pct>80?'var(--mk-yw)':'auto';
-  tip.style.transform=pct<20||pct>80?'none':'translateX(-50%)';
 }
 function mkCell(kv){ return '<div><span class="mk-l">'+esc(kv[0])+'</span><span class="mk-rv">'+esc(kv[1])+'</span></div>'; }
-function mkCursor(){
-  const v=MK.view, over=document.getElementById('mk-over'), vover=document.getElementById('mk-vover'), dot=document.getElementById('mk-dot');
-  const ro=document.getElementById('mk-readout');
-  if(!v||!v.rows.length){
-    if(over) over.innerHTML=''; if(vover) vover.innerHTML=''; if(dot) dot.hidden=true;
-    if(ro) ro.innerHTML='<div><span class="mk-l">Interval</span><span class="mk-rv">—</span></div>';
-    mkTip(0,null);
-    return;
-  }
-  const g=MK.gap>=0?v.gaps[MK.gap]:null;
-  if(g){
-    const r=n=>Math.round(n*100)/100, x0=r(mkX(v,g[0])), w=r(Math.max(mkX(v,g[1])-mkX(v,g[0]),1));
-    if(over) over.innerHTML='<rect class="mk-gapon" x="'+x0+'" y="0" width="'+w+'" height="'+MK_H+'"/>';
-    if(vover) vover.innerHTML='<rect class="mk-gapon" x="'+x0+'" y="0" width="'+w+'" height="'+MK_VH+'"/>';
-    if(dot) dot.hidden=true;
-    const when=t=>typeof fmtTime==='function'?fmtTime(t*1000):mkIso(t);
-    const chk=v.source==='archive'?srcGapChecked(MK.arch[v.tf],g[0],g[1]):'Sources checked: not known for this period';
-    if(ro) ro.innerHTML=[['No stored interval','No data for this period'],['From',when(g[0])],['To',when(g[1])],
-      ['UTC',mkIso(g[0])+' to '+mkIso(g[1])],['Interval end','—'],['Pool volume, USD','—'],['Source','—'],['Checked',chk]].map(mkCell).join('');
-    mkTip(x0+w/2,'<b>No stored interval</b><span>'+esc(when(g[0]))+' to '+esc(when(g[1]))+'</span><span>Price —, pool volume —</span><span>'+esc(chk)+'</span>');
-    return;
-  }
-  const i=MK.idx<0?v.rows.length-1:MK.idx, c=v.rows[i], x=Math.round(mkX(v,c.t)*100)/100, y=mkYScale(v).y(c.close);
-  if(over) over.innerHTML='<line class="mk-cur" x1="'+x+'" x2="'+x+'" y1="0" y2="'+MK_H+'"/>';
-  if(vover) vover.innerHTML='<line class="mk-cur" x1="'+x+'" x2="'+x+'" y1="0" y2="'+MK_VH+'"/>';
-  if(dot){ dot.hidden=false; dot.style.left=(x/MK_W*100)+'%'; dot.style.top=(y/MK_H*100)+'%'; }
-  const d=mkDetail(v,c);
-  if(ro) ro.innerHTML=[[MK.idx<0?'Latest interval':'Interval '+(i+1)+' of '+v.rows.length,d.time],['UTC',d.utc],['Interval start',d.open],['High',d.high],
-    ['Low',d.low],['Interval end',d.close],['Pool volume, USD (reported, not liquidity)',d.volume],['Trades',d.trades],['Kind',d.candle],['State',d.state],['Source',d.src],['Endpoint',d.endpoint],['Check',d.check],['Sources agreed',d.agree]]
-    .map(mkCell).join('');
-  if(c.live){
-    mkTip(x,MK.idx<0?null:'<b>'+esc(d.time)+'</b><span>Live quote '+esc(d.close)+'</span><span>Source: '+esc(c.source||'—')+'</span><span>Endpoint: '+esc(d.endpoint)+'</span><span>'+esc(d.state)+'</span>');
-    return;
-  }
-  mkTip(x,MK.idx<0?null:'<b>'+esc(d.time)+'</b><span>Source: '+esc(c.source||'—')+(c.endpoint?' · endpoint '+esc(c.endpoint):'')+'</span><span>'+esc(d.state)+'</span><span>'+(d.chips?d.chips+' ':'')+esc(d.agree)+'</span><span>Open '+esc(d.open)+' · high '+esc(d.high)+' · low '+esc(d.low)+'</span><span>Interval end '+esc(d.close)+'</span><span>Pool volume, USD '+esc(d.volume)+'</span>');
+function mkMove(c){
+  if(c.cache||c.live||c.source==='taostats'||c.open==null) return null;
+  const pct=(c.close-c.open)/c.open*100;
+  if(!Number.isFinite(pct)) return null;
+  if(pct===0) return {glyph:'=',cls:'flat',label:'Unchanged',text:'0.00%'};
+  const abs=Math.abs(pct), text=abs<.01?'<0.01%':abs.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+'%';
+  return pct>0?{glyph:'↑',cls:'up',label:'Rose',text:'+'+text}:{glyph:'↓',cls:'down',label:'Fell',text:'−'+text};
 }
-/* the keyboard and pointer stops: every interval and every period with no data, in time order */
-function mkStops(v){
-  return v.rows.map((c,i)=>({row:i,t:c.t})).concat(v.gaps.map((g,j)=>({gap:j,t:g[0]}))).sort((a,b)=>a.t-b.t);
+function mkTile(v,s,i){
+  const c=v.rows[s.row], date=mkFmt(s.t,{month:'short',day:'numeric'});
+  const clock=mkFmt(s.t,{hour:'numeric',minute:'2-digit'});
+  const time=['1h','24h'].includes(v.range)?clock:v.tf==='1d'&&v.source!=='cache'?date:date+' · '+clock;
+  const mk= c ? mkMove(c) : null;
+  const caption=mk?'<span class="'+mk.cls+'">'+mk.glyph+'</span> '+esc(mk.text):
+    !c?'··· Gap':c.cache?'• Close only':c.source==='taostats'?'• Pool sample':'— No move data';
+  const volume=c&&c.volume!=null?'<div class="mk-meter"><i style="width:'+mkRound(c.volume/(v.maxVol||1)*100)+'%"></i></div>':'';
+  return '<div class="mk-tile'+(c?'':' mk-tile-gap')+'" data-mk-stop="'+i+'"><span class="mk-at">'+esc(time)+
+    '</span><span class="mk-move">'+caption+'</span>'+volume+'</div>';
+}
+function mkTapeRender(v,idx){
+  const tape=document.getElementById('mk-tape'), n=v.stops.length;
+  mkHide('mk-pager',v.mode!=='tape'||n<=MK_TAPE_PAGE);
+  if(v.mode!=='tape'||!tape||!n) return;
+  const page=Math.floor(idx/MK_TAPE_PAGE), start=page*MK_TAPE_PAGE;
+  if(MK.tapeView!==v||MK.tapePage!==page){
+    tape.innerHTML=v.stops.slice(start,start+MK_TAPE_PAGE).map((s,i)=>mkTile(v,s,start+i)).join('');
+    MK.tapePage=page; MK.tapeView=v;
+  }
+  tape.querySelector('.is-selected')?.classList.remove('is-selected');
+  tape.querySelector('[data-mk-stop="'+idx+'"]')?.classList.add('is-selected');
+  mkSet('mk-page','Page '+(page+1)+' of '+Math.ceil(n/MK_TAPE_PAGE));
+  document.getElementById('mk-earlier').disabled=page===0;
+  document.getElementById('mk-later').disabled=start+MK_TAPE_PAGE>=n;
+}
+function mkTapeStep(direction){
+  const v=MK.view;
+  if(!v||v.mode!=='tape') return;
+  const i=(MK.tapePage+direction)*MK_TAPE_PAGE;
+  if(v.stops[i]) mkGo(v.stops[i]);
+}
+function mkCurrentStop(v){
+  const i=v.stops.findIndex(s=>MK.gap>=0?s.gap===MK.gap:s.row===(MK.idx<0?v.rows.length-1:MK.idx));
+  return i<0?v.stops.length-1:i;
+}
+function mkReadFields(v,s){
+  if(!s) return [['Status',mkEmpty(v)]];
+  if(s.gap!=null){
+    const [from,to]=v.gaps[s.gap], live=v.mode==='live';
+    const fields=[['No stored interval',live?'No quote was recorded between these times.':'No data for this period'],
+      ['From (UTC)',mkIso(from)],['To (UTC)',mkIso(to)]];
+    if(!live) fields.push(['Coverage',srcGapChecked(MK.arch[v.tf],from,to)]);
+    return fields;
+  }
+  const i=s.row, c=v.rows[i], d=mkDetail(v,c), sample=c.source==='taostats';
+  const kind=c.live?'quote':c.cache?'cached close':'interval';
+  const fields=[[MK.idx<0?'Latest '+kind:kind[0].toUpperCase()+kind.slice(1)+' '+(i+1)+' of '+v.rows.length,d.time]];
+  if(c.live||c.cache) fields.push(['Timestamp (UTC)',d.utc],[c.live?'Quote (USD)':'Cached close (USD)',d.close]);
+  else{
+    fields.push(['Start (UTC)',d.utc],['End (UTC)',mkIso(c.t+v.step)]);
+    if(sample) fields.push(['Pool sample (USD)',d.close]);
+    else fields.push(['Open (USD)',d.open],['High (USD)',d.high],['Low (USD)',d.low],['Close (USD)',d.close]);
+    fields.push(['Reported pool volume (USD)',d.volume]);
+    if(c.trades!=null) fields.push(['Trades',d.trades]);
+  }
+  if(v.mode==='tape'){
+    const m=mkMove(c);
+    fields.push(['Open to close',m?m.label+' · '+m.text:'Move unavailable']);
+  }
+  fields.push(['Kind',d.candle],['Source',d.src]);
+  if(c.endpoint) fields.push(['RPC endpoint',d.endpoint]);
+  if(sample) fields.push(['State',d.state]);
+  if(v.mode==='range'&&!c.live&&!c.cache&&!sample&&!mkOHLC(c)) fields.push(['OHLC','Complete range not available']);
+  if(d.check!=='no conflict') fields.push(['Validation',d.check]);
+  if(d.agree!=='—') fields.push(['Sources agreed',d.agree]);
+  return fields;
+}
+/* Hover, touch and keyboard inspection all update the same exact readout. */
+function mkCursor(){
+  const v=MK.view, i=mkCurrentStop(v), s=v.stops[i];
+  mkTapeRender(v,i);
+  mkHTML('mk-readout',mkReadFields(v,s).map(mkCell).join(''));
+  if(v.mode==='tape') return;
+  const c=s&&v.rows[s.row], g=s&&v.gaps[s.gap];
+  const x=c?mkMarkX(v,c):g?mkX(v,(g[0]+g[1])/2):null;
+  const marker=h=>x==null?'':mkStroke('mk-cur','M'+mkRound(x)+' 0 V'+h);
+  mkHTML('mk-over',marker(MK_H));
+  mkHTML('mk-vover',marker(MK_VH));
 }
 function mkGo(st){
-  if(st.gap!=null){ MK.gap=st.gap; mkCursor(); return; }
-  mkFocus(st.row);
-}
-function mkFocus(i){
-  const v=MK.view; if(!v||!v.rows.length) return;
-  MK.idx=Math.max(0,Math.min(v.rows.length-1,i)); MK.gap=-1;
+  if(!st) return;
+  const i=st.row??-1, g=st.gap??-1;
+  if(i===MK.idx&&g===MK.gap) return;
+  MK.idx=i; MK.gap=g;
   mkCursor();
 }
-function mkFocusIn(){ const v=MK.view; if(MK.idx<0&&!(MK.gap>=0)&&v&&v.rows.length) mkFocus(v.rows.length-1); }
-/* leaving the chart returns the readout to the latest interval, unless the
-   keyboard still holds focus on it */
-function mkLeave(blur){
-  const plot=document.getElementById('mk-plot');
-  if(!blur&&plot&&document.activeElement===plot) return;
-  MK.idx=-1; MK.gap=-1; mkCursor();
+function mkFocus(i){
+  const v=MK.view;
+  if(v&&v.rows[i]) mkGo({row:i});
+}
+function mkFocusIn(){
+  const v=MK.view;
+  if(v&&MK.idx<0&&MK.gap<0) mkGo(v.stops[mkCurrentStop(v)]);
 }
 function mkKey(e){
-  const v=MK.view; if(!v||!v.rows.length) return;
-  const st=mkStops(v), n=st.length;
-  let i=st.findIndex(x=>MK.gap>=0?x.gap===MK.gap:x.row===(MK.idx<0?v.rows.length-1:MK.idx));
-  if(i<0) i=n-1;
-  const to={ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:n-1,PageUp:i-10,PageDown:i+10}[e.key];
-  if(to===undefined) return;
+  const v=MK.view; if(!v||!v.stops.length) return;
+  const i=mkCurrentStop(v), n=v.stops.length, page=v.mode==='tape'?MK_TAPE_PAGE:10;
+  const to={ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:n-1,PageUp:i-page,PageDown:i+page}[e.key];
+  if(typeof to!=='number') return;
   e.preventDefault();
-  mkGo(st[Math.max(0,Math.min(n-1,to))]);
+  mkGo(v.stops[Math.max(0,Math.min(n-1,to))]);
 }
-/* a period with no data under the pointer, else the nearest stored interval */
 function mkPointer(e){
   const v=MK.view, chart=document.getElementById('mk-chart');
-  if(!v||!v.rows.length||!chart) return;
-  const b=chart.getBoundingClientRect(); if(!b.width) return;
-  const t=v.x0+Math.max(0,Math.min(1,(e.clientX-b.left)/b.width))*(v.x1-v.x0);
-  const gi=v.gaps.findIndex(g=>t>g[0]&&t<g[1]);
-  if(gi>=0){ if(gi!==MK.gap){ MK.gap=gi; mkCursor(); } return; }
+  if(!v||!v.stops.length||e.pointerType==='touch'&&e.type==='pointermove') return;
+  if(v.mode==='tape'){
+    const tile=e.target?.closest('[data-mk-stop]');
+    if(tile) mkGo(v.stops[Number(tile.dataset.mkStop)]);
+    return;
+  }
+  const b=chart.getBoundingClientRect(), f=(e.clientX-b.left)/b.width;
+  if(!b.width||f<0||f>1) return;
+  const span=v.x1-v.x0, t=v.x0+f*span, live=v.mode==='live';
+  const gi=v.gaps.findIndex(([a,z])=>(live?t>a:t>=a)&&(t<z||z===v.x1&&t===z));
+  if(v.source==='archive'||v.source==='none'){
+    if(gi>=0){ mkGo({gap:gi}); return; }
+    const i=v.rows.findIndex(c=>t>=c.t&&(t<c.t+v.step||t===v.x1&&t===c.t+v.step));
+    if(i>=0) mkFocus(i);
+    return;
+  }
   let best=0;
   v.rows.forEach((c,i)=>{ if(Math.abs(c.t-t)<Math.abs(v.rows[best].t-t)) best=i; });
-  if(best!==MK.idx||MK.gap>=0) mkFocus(best);
+  /* Keep actual dots selectable at either end of a live gap. */
+  if(gi>=0&&Math.abs(t-v.rows[best].t)*b.width/span>5) mkGo({gap:gi});
+  else mkFocus(best);
 }
 function mkCsv(v){
   const src=v&&v.source==='archive'?'price-archive':'price-cache';
@@ -4587,7 +4773,7 @@ function mkCsv(v){
   return rows.join('\r\n')+'\r\n';
 }
 function mkDownload(){
-  const v=MK.view; if(!v||!v.rows.length) return;
+  const v=MK.raw; if(!v||!v.rows.length) return;
   const url=URL.createObjectURL(new Blob([mkCsv(v)],{type:'text/csv;charset=utf-8'}));
   const a=document.createElement('a');
   a.href=url; a.download='alpha-price-'+v.range.toLowerCase()+'.csv';
@@ -4616,16 +4802,25 @@ function mkLoadLive(){
   if(document.hidden) return Promise.resolve();
   MK.liveAt=Date.now();
   return fetch('/api/price-live?watch=1',{cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
-    .then(d=>{ if(d&&Array.isArray(d.points)){ MK.live=d.points; MK.pool=d.pool||null; MK.interval=d.intervalSeconds; mkRender(); } })
-    .catch(()=>{});
+    .then(d=>{
+      if(!d||!Array.isArray(d.points)) throw new Error('bad live data');
+      MK.live=d.points; MK.pool=d.pool||null; MK.interval=d.intervalSeconds; MK.liveLoaded=true; MK.liveErr=false;
+      mkRender();
+    }).catch(()=>{ MK.liveErr=true; if(MK_MODE==='live') mkRender(); });
 }
 function mkLiveTick(){
   const el=document.getElementById('section-markets');
   if(!document.hidden&&el&&el.classList&&el.classList.contains('active')) mkLoadLive();
 }
+function mkSelectView(mode){
+  if(!Object.hasOwn(MK_MODES,mode)||mode===MK_MODE) return;
+  MK_MODE=mode; MK.idx=-1; MK.gap=-1;
+  try{ localStorage.setItem(MK_MODE_KEY,mode); }catch(_){}
+  mkRender();
+}
 function mkSelect(range){
-  if(!MK_RANGES[range]) return;
-  MK_RANGE=range; MK.idx=-1; MK.gap=-1;
+  if(!Object.hasOwn(MK_RANGES,range)) return;
+  MK_RANGE=range; MK.idx=-1; MK.gap=-1; MK.err='';
   mkRender();
   return mkLoad();
 }

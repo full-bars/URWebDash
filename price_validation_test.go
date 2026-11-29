@@ -249,12 +249,12 @@ func archiveRequest(t *testing.T, db *sql.DB, clock func() time.Time, url string
 	return p
 }
 
-// The readout, tip and CSV name the status as a text chip and count the
-// sources that agreed. The legend explains the chip.
+// The archive tip explains its chips. Markets renders the same source checks
+// in the inspector and details panel, exercised in TestMarketsPriceViews.
 func TestValidationReadoutAndCSV(t *testing.T) {
 	for _, want := range []string{"Status chip: STALE", "DISPUTED (sources over 5% apart, no majority)"} {
-		if strings.Count(indexHTML, want) != 2 {
-			t.Errorf("both price legends must explain the chip: %q", want)
+		if strings.Count(indexHTML, want) != 1 {
+			t.Errorf("archive legend must explain the chip: %q", want)
 		}
 	}
 	node, err := exec.LookPath("node")
