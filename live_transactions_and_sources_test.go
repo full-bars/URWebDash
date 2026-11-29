@@ -443,7 +443,7 @@ const SRC_DATA = `+string(srcJSONBytes)+`;
   assert.ok(els['la-readout'].innerHTML.includes('Last 24 hours'), 'window readout includes window name');
 
   /* Hover/focus on individual swap row shows exact fields + source */
-  laPickTx(0);
+  laPickTx(laTxKey(FLOW.trades[0]));
   assert.ok(els['la-readout'].innerHTML.includes('verified Taostats extrinsic'), 'swap readout notes verified extrinsic');
   assert.ok(els['la-readout'].innerHTML.includes('geckoterminal pool 0-25/trades'), 'swap readout names trades source');
 

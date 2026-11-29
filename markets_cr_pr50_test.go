@@ -1,0 +1,661 @@
+package main
+
+import (
+	"os/exec"
+	"testing"
+)
+
+func TestMarketsCRPR50FrontendFixes(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+
+	escFn := sliceBetween(t, indexHTML, "const esc=s=>", "\n")
+	csvField := sliceBetween(t, indexHTML, "function prCsvField(v){", "function prCsv(rows){")
+	srcJS := priceSourcesJS(t)
+	marketsJS := sliceBetween(t, indexHTML, "/* ---- markets ---- */", "/* ---- end markets ---- */")
+	tradeMixJS := sliceBetween(t, indexHTML, "/* ---- trade mix ---- */", "/* ---- end trade mix ---- */")
+	liveActJS := sliceBetween(t, indexHTML, "/* ---- live activity ---- */", "/* ---- end live activity ---- */")
+	taoJS := sliceBetween(t, indexHTML, "/* ---- tao markets ---- */", "/* ---- end tao markets ---- */")
+	stylesJS := sliceBetween(t, indexHTML, "/* ---- markets styles ---- */", "/* ---- end markets styles ---- */")
+
+	runNode(t, node, escFn+`
+const assert = require('node:assert/strict');
+const TZ = 'UTC';
+
+/* Controllable clock for freshness/throttle assertions */
+let fakeNow = Date.UTC(2030, 5, 1, 12, 0, 0);
+const origDateNow = Date.now;
+Date.now = () => fakeNow;
+
+const store = {};
+const localStorage = {
+  getItem(k){ return Object.hasOwn(store, k) ? store[k] : null; },
+  setItem(k, v){ store[k] = String(v); }
+};
+
+function makeClassList(initial){
+  const set = new Set((initial || '').split(/\s+/).filter(Boolean));
+  return {
+    set,
+    add(...cs){ cs.forEach(c => set.add(c)); },
+    remove(...cs){ cs.forEach(c => set.delete(c)); },
+    contains(c){ return set.has(c); },
+    toggle(c, on){ on ? set.add(c) : set.delete(c); }
+  };
+}
+
+function unescHtml(s){
+  return String(s).replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
+const document = {
+  hidden: false,
+  activeElement: null,
+  getElementById(id){ return els[id] || (els[id] = mkEl(id)); },
+  querySelectorAll(sel){
+    if (sel === '#ms-styles button') return styleBtns;
+    if (sel === '#ms-ranges button') return msRangeBtns;
+    if (sel === '#mk-ranges button') return mkRangeBtns;
+    if (sel === '#tao-ranges button') return taoRangeBtns;
+    if (sel === '.la-win-tile') return els['la-windows'] ? els['la-windows']._tiles : [];
+    if (sel === '.la-tx-row') return els['la-tx-wrap'] ? els['la-tx-wrap']._rows : [];
+    if (sel === '.la-win-tile,.la-tx-row') {
+      return (els['la-windows'] ? els['la-windows']._tiles : []).concat(els['la-tx-wrap'] ? els['la-tx-wrap']._rows : []);
+    }
+    return [];
+  }
+};
+
+function makeDomNode(opts){
+  const node = {
+    id: opts.id || '',
+    tagName: opts.tagName || 'DIV',
+    dataset: opts.dataset || {},
+    attrs: opts.attrs || {},
+    style: {},
+    hidden: false,
+    disabled: false,
+    textContent: '',
+    clientWidth: 1000,
+    parent: opts.parent || null,
+    classList: makeClassList(opts.cls || ''),
+    focusCount: 0,
+    setAttribute(k, v){ this.attrs[k] = v; },
+    removeAttribute(k){ delete this.attrs[k]; },
+    getBoundingClientRect(){ return {left: 0, top: 0, width: 1000, height: 400}; },
+    focus(){ this.focusCount++; document.activeElement = this; },
+    closest(sel){
+      let cur = this;
+      while (cur) {
+        if (sel.startsWith('.') && cur.classList.contains(sel.slice(1))) return cur;
+        cur = cur.parent;
+      }
+      return null;
+    },
+    querySelector(sel){
+      if (sel === '.la-tx-link' && this._link) return this._link;
+      if (sel === '.la-tx-list' && this._list) return this._list;
+      return null;
+    },
+    querySelectorAll(sel){
+      if (sel === '.la-win-tile') return this._tiles || [];
+      if (sel === '.la-tx-row') return this._rows || [];
+      return [];
+    }
+  };
+  return node;
+}
+
+const els = {};
+function mkEl(id){
+  const el = makeDomNode({id});
+  let rawHtml = '';
+  el.innerHTMLWrites = 0;
+  el._tiles = [];
+  el._rows = [];
+  el._list = null;
+  Object.defineProperty(el, 'innerHTML', {
+    get(){ return rawHtml; },
+    set(v){
+      el.innerHTMLWrites++;
+      rawHtml = String(v);
+      if (id === 'la-windows') {
+        const tiles = [];
+        const re = /data-la-win="([^"]*)"/g;
+        let m;
+        while ((m = re.exec(rawHtml)) !== null) {
+          tiles.push(makeDomNode({cls: 'la-win-tile', dataset: {laWin: unescHtml(m[1])}, parent: el}));
+        }
+        el._tiles = tiles;
+      } else if (id === 'la-tx-wrap') {
+        const hasList = rawHtml.includes('class="la-tx-list"');
+        el._list = hasList ? makeDomNode({cls: 'la-tx-list', attrs: {tabindex: '-1'}, parent: el}) : null;
+        const rows = [];
+        const parts = rawHtml.split('<div class="la-tx-row ').slice(1);
+        for (const p of parts) {
+          const km = p.match(/data-la-tx="([^"]*)"/);
+          if (!km) continue;
+          const row = makeDomNode({cls: 'la-tx-row', dataset: {laTx: unescHtml(km[1])}, parent: el._list || el});
+          if (p.includes('class="la-tx-link"')) {
+            row._link = makeDomNode({tagName: 'A', cls: 'la-tx-link', parent: row});
+          }
+          rows.push(row);
+        }
+        el._rows = rows;
+      }
+    }
+  });
+  return el;
+}
+
+const mkBtn = (attr, val) => { const b = mkEl(attr + '-' + val); b.dataset[attr] = val; return b; };
+const styleBtns = ['terminal', 'heatmap', 'pulse', 'compare'].map(s => mkBtn('style', s));
+const msRangeBtns = ['1h', '24h', '7d', '30d', '90d', 'ALL'].map(r => mkBtn('r', r));
+const mkRangeBtns = ['1h', '24h', '7d', '30d', '90d', 'ALL'].map(r => mkBtn('r', r));
+const taoRangeBtns = ['1h', '24h', '7d', '30d', '90d', 'ALL'].map(r => mkBtn('r', r));
+const window = {matchMedia(){ return {matches: false}; }};
+let D = {price: {}};
+
+function deferred(){
+  let resolve, reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return {promise, resolve, reject};
+}
+
+let fetchHandler = async url => { throw new Error('unexpected fetch: ' + url); };
+globalThis.fetch = (url, opts) => fetchHandler(url, opts);
+
+`+csvField+srcJS+marketsJS+tradeMixJS+liveActJS+taoJS+stylesJS+`
+
+function makeCandles(tf, step, count, baseTs, closeStart, src){
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const t = baseTs - (count - i) * step;
+    const c = closeStart + i * 0.1;
+    out.push({t, timeframe: tf, source: src || 'bittensor.ai', open: c - 0.05, high: c + 0.1, low: c - 0.1, close: c, volume: 50});
+  }
+  return out;
+}
+
+(async () => {
+  const nowSec = Math.floor(fakeNow / 1000);
+  MK.now = nowSec;
+  TAO.now = nowSec;
+
+  /* =========================================================================
+     1. Finding 2: mkLoad sequence guard (arch, hist, err, loadedAt, render)
+     ========================================================================= */
+  {
+    const d1 = deferred(), d2 = deferred();
+    const calls = [];
+    fetchHandler = url => {
+      calls.push(url);
+      if (calls.length === 1) return d1.promise;
+      if (calls.length === 2) return d2.promise;
+      throw new Error('unexpected call #' + calls.length + ': ' + url);
+    };
+
+    MK_RANGE = '24h';
+    const p1 = mkLoad();
+    MK_RANGE = '7d';
+    const p2 = mkLoad();
+
+    /* Newer seq (p2) finishes first with fresh 1h candles */
+    const newer1h = {timeframe: '1h', stepSeconds: 3600, candles: makeCandles('1h', 3600, 6, nowSec, 2.0)};
+    fakeNow += 5000;
+    const loadedAt2 = fakeNow;
+    d2.resolve({ok: true, status: 200, json: async () => newer1h});
+    await p2;
+
+    assert.equal(MK.arch['1h'].candles[0].close, newer1h.candles[0].close, 'seq2 wrote MK.arch[1h]');
+    assert.equal(MK.err, '', 'seq2 cleared MK.err');
+    assert.equal(MK.loadedAt, loadedAt2, 'seq2 updated MK.loadedAt');
+
+    /* Older seq (p1) resolves late with stale 1h candles: must NOT overwrite MK.arch, MK.err, MK.loadedAt */
+    const stale1h = {timeframe: '1h', stepSeconds: 3600, candles: makeCandles('1h', 3600, 6, nowSec, 0.5)};
+    fakeNow += 10000;
+    d1.resolve({ok: true, status: 200, json: async () => stale1h});
+    await p1;
+
+    assert.equal(MK.arch['1h'].candles[0].close, newer1h.candles[0].close, 'superseded mkLoad must not overwrite MK.arch');
+    assert.equal(MK.loadedAt, loadedAt2, 'superseded mkLoad must not overwrite MK.loadedAt');
+    assert.equal(MK.err, '', 'superseded mkLoad must not touch MK.err');
+
+    /* Superseded mkLoad rejection must NOT set MK.err over a healthy newer load */
+    const d3 = deferred(), d4 = deferred();
+    let idx = 0;
+    fetchHandler = () => (++idx === 1 ? d3.promise : d4.promise);
+    MK_RANGE = '24h';
+    const p3 = mkLoad();
+    const p4 = mkLoad();
+    fakeNow += 1000;
+    const loadedAt4 = fakeNow;
+    d4.resolve({ok: true, status: 200, json: async () => newer1h});
+    await p4;
+    fakeNow += 1000;
+    d3.resolve({ok: false, status: 500, json: async () => ({})});
+    await p3;
+    assert.equal(MK.err, '', 'superseded archive error must not overwrite healthy MK.err');
+    assert.equal(MK.loadedAt, loadedAt4, 'superseded archive error must not overwrite MK.loadedAt');
+
+    /* Superseded mkLoad success must NOT clear a real error from a newer load */
+    const d5 = deferred(), d6 = deferred();
+    idx = 0;
+    fetchHandler = () => (++idx === 1 ? d5.promise : d6.promise);
+    const p5 = mkLoad();
+    const p6 = mkLoad();
+    fakeNow += 1000;
+    const loadedAt6 = fakeNow;
+    d6.resolve({ok: false, status: 503, json: async () => ({})});
+    await p6;
+    assert.equal(MK.err, 'Could not load the price archive.');
+    fakeNow += 1000;
+    d5.resolve({ok: true, status: 200, json: async () => stale1h});
+    await p5;
+    assert.equal(MK.err, 'Could not load the price archive.', 'superseded success must not clear newer error');
+    assert.equal(MK.arch['1h'].candles[0].close, newer1h.candles[0].close, 'superseded success must not overwrite MK.arch');
+    assert.equal(MK.loadedAt, loadedAt6, 'superseded success must not overwrite MK.loadedAt');
+
+    /* Superseded /api/price-history fallback must NOT write MK.hist or MK.err */
+    const dArch7 = deferred(), dHist7 = deferred(), dArch8 = deferred();
+    MK.arch = {}; MK.hist = {}; MK.err = '';
+    fetchHandler = url => {
+      if (url === '/api/price-archive?timeframe=1h' && !dArch7.used) { dArch7.used = true; return dArch7.promise; }
+      if (url === '/api/price-history?range=24h') return dHist7.promise;
+      if (url === '/api/price-archive?timeframe=1h') return dArch8.promise;
+      throw new Error('unexpected url: ' + url);
+    };
+    MK_RANGE = '24h';
+    const p7 = mkLoad();
+    dArch7.resolve({ok: true, status: 200, json: async () => ({timeframe: '1h', stepSeconds: 3600, candles: []})});
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    const p8 = mkLoad();
+    fakeNow += 2000;
+    const loadedAt8 = fakeNow;
+    dArch8.resolve({ok: true, status: 200, json: async () => newer1h});
+    await p8;
+    fakeNow += 2000;
+    dHist7.resolve({ok: true, status: 200, json: async () => [{t: nowSec - 60, close: 0.42}]});
+    await p7;
+    assert.equal(MK.hist['24h'], undefined, 'superseded cache response must not write MK.hist');
+    assert.equal(MK.loadedAt, loadedAt8, 'superseded cache response must not write MK.loadedAt');
+    assert.equal(MK.err, '', 'superseded cache response must not write MK.err');
+  }
+
+  /* =========================================================================
+     2. Finding 4: taoLoad sequence guard, malformed payload error, TAO.archAt
+     ========================================================================= */
+  {
+    TAO.arch = {}; TAO.archAt = {}; TAO.err = ''; TAO.loadedAt = 0;
+
+    /* Valid load records TAO.arch, TAO.archAt, clears TAO.err */
+    const fresh30m = {timeframe: '30m', stepSeconds: 1800, candles: makeCandles('30m', 1800, 10, nowSec, 300, 'coingecko')};
+    fakeNow += 1000;
+    const tGood = fakeNow;
+    fetchHandler = async url => {
+      assert.equal(url, '/api/tao-archive?timeframe=30m');
+      return {ok: true, status: 200, json: async () => fresh30m};
+    };
+    TAO_RANGE = '24h';
+    await taoLoad();
+    assert.equal(TAO.arch['30m'].candles.length, 10);
+    assert.equal(TAO.archAt['30m'], tGood, 'taoLoad sets TAO.archAt[tf]');
+    assert.equal(TAO.err, '');
+    assert.equal(TAO.loadedAt, tGood);
+
+    /* Malformed payload sets explicit TAO.err and preserves previous TAO.arch / TAO.archAt */
+    fakeNow += 1000;
+    const tBad = fakeNow;
+    fetchHandler = async () => ({ok: true, status: 200, json: async () => ({status: 'oops'})});
+    await taoLoad();
+    assert.equal(TAO.err, 'Could not load TAO archive.', 'malformed payload must set explicit TAO.err');
+    assert.equal(TAO.arch['30m'].candles.length, 10, 'malformed payload must not wipe existing TAO.arch');
+    assert.equal(TAO.archAt['30m'], tGood, 'malformed payload must not overwrite TAO.archAt');
+    assert.equal(TAO.loadedAt, tBad);
+
+    /* Superseded taoLoad success/error must NOT overwrite TAO.arch, TAO.archAt, TAO.err, TAO.loadedAt */
+    const td1 = deferred(), td2 = deferred();
+    let tidx = 0;
+    fetchHandler = () => (++tidx === 1 ? td1.promise : td2.promise);
+    TAO_RANGE = '1h';
+    const tp1 = taoLoad();
+    TAO_RANGE = '24h';
+    const tp2 = taoLoad();
+
+    const newer30m = {timeframe: '30m', stepSeconds: 1800, candles: makeCandles('30m', 1800, 12, nowSec, 350, 'coingecko')};
+    fakeNow += 3000;
+    const t2 = fakeNow;
+    td2.resolve({ok: true, status: 200, json: async () => newer30m});
+    await tp2;
+    assert.equal(TAO.arch['30m'].candles[0].close, newer30m.candles[0].close);
+    assert.equal(TAO.archAt['30m'], t2);
+    assert.equal(TAO.err, '');
+
+    const older30m = {timeframe: '30m', stepSeconds: 1800, candles: makeCandles('30m', 1800, 8, nowSec, 200, 'coingecko')};
+    fakeNow += 3000;
+    td1.resolve({ok: true, status: 200, json: async () => older30m});
+    await tp1;
+    assert.equal(TAO.arch['30m'].candles[0].close, newer30m.candles[0].close, 'superseded taoLoad must not overwrite TAO.arch');
+    assert.equal(TAO.archAt['30m'], t2, 'superseded taoLoad must not overwrite TAO.archAt');
+    assert.equal(TAO.loadedAt, t2, 'superseded taoLoad must not overwrite TAO.loadedAt');
+
+    const td3 = deferred(), td4 = deferred();
+    tidx = 0;
+    fetchHandler = () => (++tidx === 1 ? td3.promise : td4.promise);
+    const tp3 = taoLoad();
+    const tp4 = taoLoad();
+    fakeNow += 2000;
+    const t4 = fakeNow;
+    td4.resolve({ok: false, status: 500, json: async () => ({})});
+    await tp4;
+    assert.equal(TAO.err, 'Could not load TAO archive.');
+    fakeNow += 2000;
+    td3.resolve({ok: true, status: 200, json: async () => older30m});
+    await tp3;
+    assert.equal(TAO.err, 'Could not load TAO archive.', 'superseded taoLoad success must not clear newer TAO.err');
+    assert.equal(TAO.loadedAt, t4, 'superseded taoLoad must not update TAO.loadedAt');
+  }
+
+  /* =========================================================================
+     3. Finding 16: TAO.archAt[tf] freshness & Compare re-fetch / throttle
+     ========================================================================= */
+  {
+    MS_STYLE = 'compare';
+    MS_TAO_ASKED = {};
+    MS_TAO_SEQ = {};
+    TAO.arch = {};
+    TAO.archAt = {};
+    MK.arch['1h'] = {timeframe: '1h', stepSeconds: 3600, candles: makeCandles('1h', 3600, 48, nowSec, 1.0)};
+    MK_RANGE = '7d';
+    MK.raw = mkView('7d', nowSec);
+
+    /* 3a. Empty first answer is stored, throttled for 60s, then treated as stale and replaced once rows arrive */
+    let req4h = 0;
+    let payload4h = {timeframe: '4h', stepSeconds: 14400, candles: []};
+    fetchHandler = async url => {
+      if (url === '/api/tao-archive?timeframe=4h') {
+        req4h++;
+        return {ok: true, status: 200, json: async () => payload4h};
+      }
+      return {ok: true, status: 200, json: async () => ({timeframe: '1h', stepSeconds: 3600, candles: []})};
+    };
+
+    MS.key = '';
+    msRender();
+    await new Promise(r => setImmediate(r));
+    assert.equal(req4h, 1, 'missing 4h fetched once');
+    assert.equal(TAO.arch['4h'].candles.length, 0);
+
+    /* Within 60s throttle: no second request even though candles is empty */
+    fakeNow += 30000;
+    msRender();
+    await new Promise(r => setImmediate(r));
+    assert.equal(req4h, 1, '60s throttle prevents duplicate fetch');
+
+    /* After 60s (still < 5m): empty candles array is treated as stale -> re-fetches and replaces! */
+    fakeNow += 35000;
+    payload4h = {timeframe: '4h', stepSeconds: 14400, candles: makeCandles('4h', 14400, 12, nowSec, 260, 'coingecko')};
+    msRender();
+    await new Promise(r => setImmediate(r));
+    assert.equal(req4h, 2, 'empty candles treated as stale after 60s throttle');
+    assert.equal(TAO.arch['4h'].candles.length, 12, 'non-empty response replaced empty cached entry');
+    assert.equal(TAO.archAt['4h'], fakeNow, 'msLoadTao recorded TAO.archAt[4h]');
+    assert.equal(MS.hits.filter(h => h.panel === 'tao').length, 12, 'Compare re-rendered with new TAO rows');
+
+    /* 3b. Fresh within 5 minutes: no re-fetch even after 60s */
+    fakeNow += 120000;
+    msRender();
+    await new Promise(r => setImmediate(r));
+    assert.equal(req4h, 2, 'fresh 4h entry (<5m) must not re-fetch');
+
+    /* 3c. Older than 5 minutes (>300000ms): re-fetches; failure keeps old rows */
+    fakeNow += 200000; /* 320s since last load */
+    fetchHandler = async url => {
+      if (url === '/api/tao-archive?timeframe=4h') {
+        req4h++;
+        return {ok: false, status: 503, json: async () => ({})};
+      }
+      return {ok: true, status: 200, json: async () => ({})};
+    };
+    const oldArchAt = TAO.archAt['4h'];
+    msRender();
+    await new Promise(r => setImmediate(r));
+    assert.equal(req4h, 3, 'stale (>5m) entry triggers re-fetch');
+    assert.equal(TAO.arch['4h'].candles.length, 12, 'failed re-fetch keeps old cached rows');
+    assert.equal(TAO.archAt['4h'], oldArchAt, 'failed re-fetch preserves previous archAt');
+
+    /* Throttle holds for 60s after failed re-fetch, then succeeds and replaces cached rows */
+    fakeNow += 30000;
+    msRender();
+    await new Promise(r => setImmediate(r));
+    assert.equal(req4h, 3, '60s throttle holds after failed re-fetch');
+
+    fakeNow += 35000;
+    const refreshed4h = {timeframe: '4h', stepSeconds: 14400, candles: makeCandles('4h', 14400, 15, nowSec, 275, 'coingecko')};
+    fetchHandler = async url => {
+      if (url === '/api/tao-archive?timeframe=4h') {
+        req4h++;
+        return {ok: true, status: 200, json: async () => refreshed4h};
+      }
+      return {ok: true, status: 200, json: async () => ({})};
+    };
+    msRender();
+    await new Promise(r => setImmediate(r));
+    assert.equal(req4h, 4, 'retry after 60s throttle runs');
+    assert.equal(TAO.arch['4h'].candles.length, 15, 'successful re-fetch replaces cached rows');
+    assert.equal(TAO.archAt['4h'], fakeNow, 'successful re-fetch updates TAO.archAt[4h]');
+
+    /* 3d. Shared freshness with taoLoad(): fresh 30m loaded by taoLoad is NOT re-fetched by Compare */
+    let req30m = 0;
+    fetchHandler = async url => {
+      if (url === '/api/tao-archive?timeframe=30m') {
+        req30m++;
+        return {ok: true, status: 200, json: async () => ({timeframe: '30m', stepSeconds: 1800, candles: makeCandles('30m', 1800, 20, nowSec, 280, 'coingecko')})};
+      }
+      return {ok: true, status: 200, json: async () => ({})};
+    };
+    TAO_RANGE = '24h';
+    await taoLoad();
+    assert.equal(req30m, 1);
+    MK_RANGE = '24h';
+    MK.raw = mkView('24h', nowSec);
+    MS.key = '';
+    msRender();
+    await new Promise(r => setImmediate(r));
+    assert.equal(req30m, 1, 'Compare respects TAO.archAt set by taoLoad');
+  }
+
+  /* =========================================================================
+     4. Finding 3: swap identity, skip rebuild, focus restore/fallback, windows
+     ========================================================================= */
+  {
+    /* Key stability: id -> txId -> block|t|trader fallback */
+    assert.equal(laTxKey({id: 'batch-1', txId: '9609053-0018', block: 9609053, t: 100, trader: '5A'}), 'batch-1');
+    assert.equal(laTxKey({id: 'batch-2', txId: '9609053-0018', block: 9609053, t: 100, trader: '5A'}), 'batch-2');
+    assert.equal(laTxKey({txId: '9609053-0019', block: 9609053, t: 100, trader: '5A'}), '9609053-0019');
+    assert.equal(laTxKey({block: 9609053, t: 1795912972, trader: '5Alice'}), '9609053|1795912972|5Alice');
+
+    const baseWins = [
+      {window: 'm5', buys: 2, sells: 1, buyers: 2, sellers: 1, uniqueTraders: 3, volumeUsd: 100},
+      {window: 'h1', buys: 10, sells: 4, buyers: 7, sellers: 3, uniqueTraders: 9, volumeUsd: 1200}
+    ];
+    const swapA = {
+      id: 'swap-A', t: nowSec - 60, timeIso: mkIso(nowSec - 60), block: 9609050,
+      direction: 'buy', alphaAmount: 12.5, taoAmount: 0.05, volumeUsd: 9.1,
+      trader: '5TraderAAA111111', pool: 'SN25 / TAO (0-25)', txId: '9609050-0001',
+      explorerUrl: 'https://taostats.io/extrinsic/9609050-0001', source: 'geckoterminal pool 0-25/trades'
+    };
+    const swapB = {
+      t: nowSec - 120, timeIso: mkIso(nowSec - 120), block: 9609040,
+      direction: 'sell', alphaAmount: 25, taoAmount: 0.1, volumeUsd: 18.2,
+      trader: '5TraderBBB222222', pool: 'SN25 / TAO (0-25)', txId: '',
+      explorerUrl: '', source: 'geckoterminal pool 0-25/trades'
+    };
+    const swapNew = {
+      id: 'swap-NEW', t: nowSec - 10, timeIso: mkIso(nowSec - 10), block: 9609055,
+      direction: 'sell', alphaAmount: 99, taoAmount: 0.4, volumeUsd: 72.5,
+      trader: '5TraderNEW999999', pool: 'SN25 / TAO (0-25)', txId: '9609055-0002',
+      explorerUrl: 'https://taostats.io/extrinsic/9609055-0002', source: 'geckoterminal pool 0-25/trades'
+    };
+
+    LA = {kind: null, key: null};
+    LA_SIG = {win: '', tx: ''};
+    TF.data = {
+      source: 'geckoterminal pool 0-25',
+      pool: 'SN25 / TAO (0-25)',
+      latest: {t: nowSec - 30, fetchedAt: nowSec - 5, windows: baseWins},
+      trades: [swapA, swapB],
+      tradesSource: 'geckoterminal pool 0-25/trades',
+      tradesAsOf: nowSec - 5
+    };
+    renderLiveActivity();
+
+    const txWrap = els['la-tx-wrap'];
+    const winBox = els['la-windows'];
+    assert.equal(txWrap.innerHTMLWrites, 1);
+    assert.equal(winBox.innerHTMLWrites, 1);
+    assert.equal(txWrap._rows[0].dataset.laTx, 'swap-A');
+    assert.equal(txWrap._rows[1].dataset.laTx, '9609040|' + swapB.t + '|5TraderBBB222222');
+
+    /* Focus swapA (index 0) */
+    const rowA0 = txWrap._rows[0];
+    rowA0.focus();
+    laPickTx(rowA0.dataset.laTx);
+    assert.deepEqual(LA, {kind: 'tx', key: 'swap-A'});
+    assert.ok(els['la-readout'].innerHTML.includes('5TraderAAA111111'));
+    assert.equal(rowA0.classList.contains('on'), true);
+
+    /* Unchanged refresh (only tradesAsOf moved): skips rebuilding both DOM lists and preserves exact focused node */
+    TF.data = {...TF.data, tradesAsOf: nowSec};
+    renderLiveActivity();
+    assert.equal(txWrap.innerHTMLWrites, 1, 'unchanged swaps must skip innerHTML rebuild');
+    assert.equal(winBox.innerHTMLWrites, 1, 'unchanged windows must skip innerHTML rebuild');
+    assert.equal(document.activeElement, rowA0, 'focus stays on exact same DOM node');
+    assert.equal(rowA0.classList.contains('on'), true, 'highlight preserved');
+
+    /* New swap prepended at index 0 -> swapA shifts to index 1: rebuilds, restores focus to swapA, readout still shows swapA */
+    TF.data = {...TF.data, trades: [swapNew, swapA, swapB]};
+    renderLiveActivity();
+    assert.equal(txWrap.innerHTMLWrites, 2, 'changed swaps triggers rebuild');
+    assert.equal(txWrap._rows[0].dataset.laTx, 'swap-NEW');
+    assert.equal(txWrap._rows[1].dataset.laTx, 'swap-A');
+    assert.equal(document.activeElement, txWrap._rows[1], 'focus restored to swap-A at index 1');
+    assert.deepEqual(LA, {kind: 'tx', key: 'swap-A'}, 'LA.key stayed on swap-A');
+    assert.equal(txWrap._rows[1].classList.contains('on'), true, 'highlight restored on swap-A');
+    assert.equal(txWrap._rows[0].classList.contains('on'), false, 'new row at index 0 is NOT highlighted');
+    assert.ok(els['la-readout'].innerHTML.includes('5TraderAAA111111'), 'readout still shows swap-A');
+    assert.ok(!els['la-readout'].innerHTML.includes('5TraderNEW999999'), 'readout must NOT show shifted index-0 swap');
+
+    /* Link inside focused swap row also keeps focus on its rebuilt link */
+    txWrap._rows[1]._link.focus();
+    TF.data = {...TF.data, trades: [{...swapNew, id: 'swap-NEW2', txId: '9609056-0001'}, swapNew, swapA]};
+    renderLiveActivity();
+    assert.equal(document.activeElement, txWrap._rows[2]._link, 'focus restored to rebuilt extrinsic link inside swap-A');
+    assert.deepEqual(LA, {kind: 'tx', key: 'swap-A'});
+
+    /* Focused swap disappears from top 15 -> clear LA, focus list container (.la-tx-list), reset readout */
+    TF.data = {...TF.data, trades: [swapNew, swapB]};
+    renderLiveActivity();
+    assert.deepEqual(LA, {kind: null, key: null}, 'LA cleared when focused swap disappears');
+    assert.equal(document.activeElement, txWrap._list, 'focus moved to list container (.la-tx-list)');
+    assert.ok(els['la-readout'].innerHTML.includes('Hover or focus any rolling window or swap row'), 'readout reset to default');
+
+    /* Focus fallback swapB, then trades become empty -> clear LA, focus #la-tx-wrap */
+    const rowB = txWrap._rows[1];
+    rowB.focus();
+    laPickTx(rowB.dataset.laTx);
+    assert.equal(LA.key, '9609040|' + swapB.t + '|5TraderBBB222222');
+    TF.data = {...TF.data, trades: []};
+    renderLiveActivity();
+    assert.deepEqual(LA, {kind: null, key: null});
+    assert.equal(document.activeElement, txWrap, 'focus moved to #la-tx-wrap when list becomes empty');
+
+    /* Window tiles: skip unchanged, restore focus to same window after count change, fallback to #la-windows if gone */
+    const h1Tile = winBox._tiles[1];
+    assert.equal(h1Tile.dataset.laWin, 'h1');
+    h1Tile.focus();
+    laPickWin('h1');
+    assert.deepEqual(LA, {kind: 'win', key: 'h1'});
+    const beforeWinWrites = winBox.innerHTMLWrites;
+    renderLiveActivity();
+    assert.equal(winBox.innerHTMLWrites, beforeWinWrites, 'unchanged window tiles skip rebuild');
+    assert.equal(document.activeElement, h1Tile);
+
+    TF.data = {
+      ...TF.data,
+      latest: {
+        t: nowSec, fetchedAt: nowSec,
+        windows: [
+          {window: 'm5', buys: 5, sells: 2, buyers: 4, sellers: 2, uniqueTraders: 5, volumeUsd: 250},
+          {window: 'h1', buys: 14, sells: 5, buyers: 9, sellers: 4, uniqueTraders: 11, volumeUsd: 1550}
+        ]
+      }
+    };
+    renderLiveActivity();
+    assert.equal(winBox.innerHTMLWrites, beforeWinWrites + 1, 'changed window counts rebuild tiles');
+    assert.equal(document.activeElement, winBox._tiles[1], 'focus restored to h1 tile');
+    assert.deepEqual(LA, {kind: 'win', key: 'h1'});
+    assert.equal(winBox._tiles[1].classList.contains('on'), true);
+
+    /* Focused window tile disappears -> clear LA and focus #la-windows container */
+    TF.data = {
+      ...TF.data,
+      latest: {t: nowSec + 60, fetchedAt: nowSec + 60, windows: [baseWins[0]]}
+    };
+    renderLiveActivity();
+    assert.deepEqual(LA, {kind: null, key: null}, 'LA cleared when focused window disappears');
+    assert.equal(document.activeElement, winBox, 'focus moved to #la-windows container');
+  }
+
+  /* =========================================================================
+     5. Parent decision: 90D in TAO_RANGES and Compare TAO panel for 90D
+     ========================================================================= */
+  {
+    assert.deepEqual(TAO_RANGES['90d'], {tf: '4d', step: 345600, span: 90 * 86400});
+
+    const sn4h = makeCandles('4h', 14400, 120, nowSec, 1.1, 'bittensor.ai');
+    /* Put a real gap in the 90D TAO 4d series by omitting one 4-day slot */
+    const all4d = makeCandles('4d', 345600, 60, nowSec, 180, 'coingecko');
+    const tao4d = all4d.filter((_, idx) => idx !== all4d.length - 5);
+
+    const asked = [];
+    fetchHandler = async url => {
+      asked.push(url);
+      if (url === '/api/price-archive?timeframe=4h') return {ok: true, status: 200, json: async () => ({timeframe: '4h', stepSeconds: 14400, candles: sn4h})};
+      if (url === '/api/price-archive?timeframe=1h') return {ok: true, status: 200, json: async () => ({timeframe: '1h', stepSeconds: 3600, candles: makeCandles('1h', 3600, 24, nowSec, 1.2, 'bittensor.ai')})};
+      if (url === '/api/tao-archive?timeframe=4d') return {ok: true, status: 200, json: async () => ({timeframe: '4d', stepSeconds: 345600, candles: tao4d})};
+      throw new Error('unexpected 90d fetch: ' + url);
+    };
+
+    TAO.arch = {}; TAO.archAt = {}; MS_TAO_ASKED = {}; MS_TAO_SEQ = {};
+    MK_RANGE = '90d';
+    MS_STYLE = 'terminal';
+    await msSelectStyle('compare');
+
+    assert.equal(MK_RANGE, '90d', 'Compare keeps 90d instead of falling back to 30d');
+    assert.equal(TAO_RANGE, '90d', 'msRange syncs TAO_RANGE to 90d');
+    assert.equal(msRangeBtns[4].disabled, false, '90D button is enabled in Compare');
+    assert.ok(asked.includes('/api/tao-archive?timeframe=4d'), '90D Compare loads 4d TAO archive');
+
+    const svg = els['ms-svg'].innerHTML;
+    assert.ok(svg.includes('SN25 α / USD · 90D'), 'Compare renders SN25 90D panel');
+    assert.ok(svg.includes('TAO / USD · 90D'), 'Compare renders TAO 90D panel');
+    assert.ok(svg.includes('/api/tao-archive'), 'TAO panel names /api/tao-archive');
+    assert.ok(els['ms-src'].textContent.includes('TAO: stored 4-day intervals from /api/tao-archive'), 'source line names 4-day TAO intervals: ' + els['ms-src'].textContent);
+
+    const taoHits = MS.hits.filter(h => h.panel === 'tao');
+    assert.ok(taoHits.length >= 21 && taoHits.length <= 23, '90D slices 60 4d candles to ~22 candles in 90d span (got ' + taoHits.length + ')');
+
+    /* Gap in 90D TAO panel stays non-interactive */
+    const gapMatch = svg.match(/<g class="ms-gap" pointer-events="none"><rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/);
+    assert.ok(gapMatch, '90D Compare draws non-interactive gap band');
+    assert.equal(msHitAt(+gapMatch[1] + +gapMatch[3] / 2, +gapMatch[2] + +gapMatch[4] / 2), -1, 'gap band has no hit target');
+  }
+
+  Date.now = origDateNow;
+  console.log('ok');
+})().catch(e => { Date.now = origDateNow; console.error(e); process.exitCode = 1; });
+`)
+}

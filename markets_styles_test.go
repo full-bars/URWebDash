@@ -143,7 +143,7 @@ msSelectStyle('compare');
 assert(MS.hits.some(h => h.panel === 'sn') && MS.hits.some(h => h.panel === 'tao'), 'both panels interactive');
 assert(svg().includes('SN25 α / USD · 24H') && svg().includes('TAO / USD · 24H'), 'panel names with range');
 assert(svg().includes('/api/price-archive') && svg().includes('/api/tao-archive') && svg().includes('Source: coingecko 48'), 'each panel names its source');
-assert(rangeBtns[4].disabled === true && rangeBtns[3].disabled === false, '90D off in Compare, TAO has no 90D series');
+assert(rangeBtns[4].disabled === false && rangeBtns[3].disabled === false, '90D enabled in Compare now that TAO has a 90D series');
 assert(hitAtGap() === -1, 'compare gap must not be a hit');
 const ti = MS.hits.findIndex(h => h.panel === 'tao' && h.v.rows[h.row].t === now - 3600);
 ro = readout(ti);
