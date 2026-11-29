@@ -26,7 +26,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,6 +70,9 @@ const (
 	taoDisputeThreshold = 0.10
 
 	taoFillMinInterval = 2 * time.Minute
+
+	/* a keyed source block lifts after this long, so a temporary refusal recovers */
+	taoBlockedCooldown = 6 * time.Hour
 )
 
 var taoCandleSteps = map[string]int64{
@@ -224,12 +229,47 @@ func ensureTaoPriceSchema(db *sql.DB) error {
 			}
 		}
 	}
+	return cleanupCoinGeckoOHLCSlots(db)
+}
+
+/*
+cleanupCoinGeckoOHLCSlots drops CoinGecko OHLC rows stored with the candle's
+close time as its slot start, the layout earlier builds of this branch wrote.
+The marker row keeps it one-time: rows stored by this build keep their place.
+Nothing released ever wrote the old layout, so this touches dev databases only.
+*/
+func cleanupCoinGeckoOHLCSlots(db *sql.DB) error {
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS tao_schema_migrations (
+		name TEXT PRIMARY KEY,
+		applied_at INTEGER NOT NULL
+	)`); err != nil {
+		return fmt.Errorf("tao price schema marker: %w", err)
+	}
+	const name = "coingecko_ohlc_interval_start"
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM tao_schema_migrations WHERE name = ?`, name).Scan(&n); err != nil {
+		return fmt.Errorf("tao price schema marker read: %w", err)
+	}
+	if n > 0 {
+		return nil
+	}
+	if _, err := db.Exec(`DELETE FROM tao_price_candles WHERE source = ? AND kind = ?`, sourceCoinGecko, taoKindOHLC); err != nil {
+		return fmt.Errorf("tao price schema cleanup: %w", err)
+	}
+	if _, err := db.Exec(`INSERT INTO tao_schema_migrations (name, applied_at) VALUES (?, ?)`, name, time.Now().Unix()); err != nil {
+		return fmt.Errorf("tao price schema marker write: %w", err)
+	}
 	return nil
 }
 
 /*
 parseCoinGeckoTaoOHLC parses [[ts_ms, open, high, low, close], ...] into
-closed TAO/USD OHLC candles aligned to step.
+
+	closed TAO/USD OHLC candles aligned to step. CoinGecko reports the close
+	time of each candle, so the stored timestamp is closeTime - step, the
+	interval start. A row not aligned to step is skipped, and a row whose
+	interval has not closed yet (close time after now) is dropped; a row
+	closing exactly at now is kept.
 */
 func parseCoinGeckoTaoOHLC(raw []byte, tf string, step int64, now time.Time) ([]taoCandle, error) {
 	var rows [][]float64
@@ -241,16 +281,20 @@ func parseCoinGeckoTaoOHLC(raw []byte, tf string, step int64, now time.Time) ([]
 		if len(r) < 5 {
 			continue
 		}
-		ts := int64(r[0]) / 1000
+		closeSec := int64(r[0]) / 1000
+		start := closeSec - step
 		o, h, l, c := r[1], r[2], r[3], r[4]
-		if ts <= 0 || !finite(o) || !finite(h) || !finite(l) || !finite(c) || o <= 0 || h <= 0 || l <= 0 || c <= 0 {
+		if start <= 0 || !finite(o) || !finite(h) || !finite(l) || !finite(c) || o <= 0 || h <= 0 || l <= 0 || c <= 0 {
 			continue
 		}
-		if ts+step > now.Unix() {
-			continue /* open interval: never store partial candles */
+		if start%step != 0 {
+			continue /* not an interval start this timeframe can hold */
+		}
+		if closeSec > now.Unix() {
+			continue /* interval still open: never store a partial candle */
 		}
 		out = append(out, taoCandle{
-			T:         ts,
+			T:         start,
 			Timeframe: tf,
 			Source:    sourceCoinGecko,
 			Endpoint:  taoEndpointCoinGeckoOHLC,
@@ -775,6 +819,65 @@ func getTaoSourceState(db *sql.DB, source string) (sourceState, bool) {
 	return s, err == nil
 }
 
+func clearTaoSourceState(db *sql.DB, source string) {
+	if db == nil {
+		return
+	}
+	_, _ = db.Exec(`DELETE FROM tao_source_state WHERE source = ?`, source)
+}
+
+/* keyFingerprint is a short, non-reversible fingerprint of a source key */
+func keyFingerprint(key string) string {
+	k := strings.TrimSpace(key)
+	if k == "" {
+		return "nokey"
+	}
+	sum := sha256.Sum256([]byte(k))
+	return hex.EncodeToString(sum[:6])
+}
+
+/* taoKeyFingerprintIn reads the fingerprint a blocked state was recorded with */
+func taoKeyFingerprintIn(detail string) string {
+	const pre, suf = "[key ", "]"
+	i := strings.LastIndex(detail, pre)
+	if i < 0 {
+		return ""
+	}
+	rest := detail[i+len(pre):]
+	if j := strings.Index(rest, suf); j >= 0 {
+		return rest[:j]
+	}
+	return ""
+}
+
+/* stripKeyFingerprint keeps the stored marker out of the reasons the page shows */
+func stripKeyFingerprint(detail string) string {
+	const pre = "[key "
+	i := strings.LastIndex(detail, pre)
+	if i < 0 {
+		return detail
+	}
+	return strings.TrimSpace(detail[:i])
+}
+
+/*
+taoBlockCanClear tells whether a stored unavailable block should lift: no
+
+	expiry was ever recorded (a row from an earlier build), the expiry has
+	passed, or the configured key changed. COINGECKO_REFRESH=1 and
+	TAOSTATS_REFRESH=1 bypass the block altogether in the caller.
+*/
+func taoBlockCanClear(st sourceState, s taoHistorySource, now time.Time) bool {
+	if st.Until == 0 || now.Unix() >= st.Until {
+		return true
+	}
+	stored := taoKeyFingerprintIn(st.Detail)
+	if stored == "" {
+		return false
+	}
+	return stored != keyFingerprint(s.Key)
+}
+
 /* ---------- Capability & coverage-ranked TAO history orchestrator --------- */
 
 type taoSourceAttempt struct {
@@ -917,10 +1020,15 @@ func rankTaoCandidates(db *sql.DB, sources []taoHistorySource, tf string, step i
 			}
 		}
 		if st, ok := getTaoSourceState(db, s.Source); ok {
-			if st.State == stateUnavailable && !s.Refresh {
+			if st.State == stateUnavailable && (s.Refresh || taoBlockCanClear(st, s, now)) {
+				/* an explicit refresh, a passed expiry or a changed key clears the block */
+				clearTaoSourceState(db, s.Source)
+				st = sourceState{}
+			}
+			if st.State == stateUnavailable {
 				skipped = append(skipped, taoSourceAttempt{
 					Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
-					Outcome: "skipped", Reason: "blocked (" + st.Detail + ")", At: now.Unix(),
+					Outcome: "skipped", Reason: "blocked (" + stripKeyFingerprint(st.Detail) + ")", At: now.Unix(),
 				})
 				continue
 			}
@@ -1128,6 +1236,7 @@ func defaultTaoHistorySources(getenv func(string) string) []taoHistorySource {
 	}
 	cgKey := strings.TrimSpace(getenv("COINGECKO_API_KEY"))
 	tsKey := strings.TrimSpace(getenv("TAOSTATS_API_KEY"))
+	cgRefresh := getenv("COINGECKO_REFRESH") == "1"
 	tsRefresh := getenv("TAOSTATS_REFRESH") == "1"
 
 	all := []taoHistorySource{
@@ -1145,6 +1254,8 @@ func defaultTaoHistorySources(getenv func(string) string) []taoHistorySource {
 			MaxHistorySpan:   365 * 24 * time.Hour,
 			MaxSlotsPerCall:  180,
 			PerMinLimit:      taoCoinGeckoPerMinLimit,
+			Key:              cgKey,
+			Refresh:          cgRefresh,
 			Host:             func() string { return restHost(taoOHLCBaseURL) },
 			SupportsTF:       func(tf string) bool { _, ok := taoCandleSteps[tf]; return ok },
 			Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time) ([]taoCandle, time.Duration, error) {
@@ -1176,6 +1287,8 @@ func defaultTaoHistorySources(getenv func(string) string) []taoHistorySource {
 			MaxHistorySpan:   365 * 24 * time.Hour,
 			MaxSlotsPerCall:  180,
 			PerMinLimit:      taoCoinGeckoPerMinLimit,
+			Key:              cgKey,
+			Refresh:          cgRefresh,
 			Host:             func() string { return restHost(taoMarketChartBaseURL) },
 			SupportsTF:       func(tf string) bool { _, ok := taoCandleSteps[tf]; return ok },
 			Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time) ([]taoCandle, time.Duration, error) {
@@ -1282,7 +1395,7 @@ func (s *taoHistStatus) getAttempts(tf string) ([]taoSourceAttempt, int64, strin
 	return append([]taoSourceAttempt(nil), s.attempted[tf]...), at, errMsg
 }
 
-func noteTaoSourceError(db *sql.DB, source string, err error, now time.Time) string {
+func noteTaoSourceError(db *sql.DB, source, key string, err error, now time.Time) string {
 	var rl *restRateLimitedError
 	if errors.As(err, &rl) {
 		setTaoSourceState(db, sourceState{
@@ -1302,9 +1415,11 @@ func noteTaoSourceError(db *sql.DB, source string, err error, now time.Time) str
 			})
 			return fe.Detail
 		case fe.Blocked:
+			/* a keyed block lifts after taoBlockedCooldown or when the key changes */
+			detail := fe.Detail + " [key " + keyFingerprint(key) + "]"
 			setTaoSourceState(db, sourceState{
-				Source: source, State: stateUnavailable, Detail: fe.Detail,
-				UpdatedAt: now.Unix(),
+				Source: source, State: stateUnavailable, Detail: detail,
+				Until: now.Add(taoBlockedCooldown).Unix(), UpdatedAt: now.Unix(),
 			})
 			return fe.Detail
 		default:
@@ -1405,7 +1520,7 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 		}
 		if ferr != nil {
 			lastErr = ferr
-			reason := noteTaoSourceError(db, best.Source, ferr, now)
+			reason := noteTaoSourceError(db, best.Source, best.Key, ferr, now)
 			rep.Attempted = append(rep.Attempted, taoSourceAttempt{
 				Source: best.Source, Endpoint: best.Endpoint, Kind: best.Kind,
 				Outcome: "failed", Reason: reason, LatencyMs: latPtr, At: now.Unix(),
@@ -1477,7 +1592,7 @@ func fetchTaoOHLC(db *sql.DB, days int, tf string, now time.Time) (int, error) {
 		latPtr = int64Ptr(ms)
 	}
 	if err != nil {
-		reason := noteTaoSourceError(db, sourceCoinGecko, err, now)
+		reason := noteTaoSourceError(db, sourceCoinGecko, os.Getenv("COINGECKO_API_KEY"), err, now)
 		taoHistState.setOutcome(tf, now, []taoSourceAttempt{{
 			Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC, Kind: taoKindOHLC,
 			Outcome: "failed", Reason: reason, LatencyMs: latPtr, At: now.Unix(),

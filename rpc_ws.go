@@ -272,8 +272,14 @@ func (c *wsConn) readMessage() ([]byte, error) {
 call sends one JSON-RPC request and reads until the reply with its id. Other
 
 	messages (subscription noise) are skipped, at most wsMaxSkipped of them.
+	The socket deadline is the earlier of the context deadline and the
+	per-call timeout, so a refresh with a short budget cannot be held for the
+	full per-call timeout on every step.
 */
-func (c *wsConn) call(method string, params []any, out any) error {
+func (c *wsConn) call(ctx context.Context, method string, params []any, out any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.nextID++
 	id := c.nextID
 	if params == nil {
@@ -283,14 +289,32 @@ func (c *wsConn) call(method string, params []any, out any) error {
 	if err != nil {
 		return err
 	}
-	_ = c.conn.SetDeadline(time.Now().Add(c.timeout))
-	if err := c.writeFrame(wsOpText, body); err != nil {
+	deadline := time.Now().Add(c.timeout)
+	fromCtx := false
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline, fromCtx = d, true
+	}
+	/* a socket timeout at the context's own deadline is the caller's deadline, not the endpoint's fault */
+	expired := func(err error) error {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		if fromCtx && !time.Now().Before(deadline) {
+			return context.DeadlineExceeded
+		}
 		return err
 	}
+	_ = c.conn.SetDeadline(deadline)
+	if err := c.writeFrame(wsOpText, body); err != nil {
+		return expired(err)
+	}
 	for i := 0; i <= wsMaxSkipped; i++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		raw, err := c.readMessage()
 		if err != nil {
-			return err
+			return expired(err)
 		}
 		var env struct {
 			ID     json.RawMessage `json:"id"`

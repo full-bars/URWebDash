@@ -364,16 +364,16 @@ type rpcSystemHealth struct {
 
 /* rpcConn is one open JSON-RPC connection. wsConn is the real one, tests use fakes */
 type rpcConn interface {
-	call(method string, params []any, out any) error
+	call(ctx context.Context, method string, params []any, out any) error
 	ping() error
 	close()
 }
 
 /* checkHealth makes the system_health call and returns its round trip */
-func checkHealth(c rpcConn) (time.Duration, error) {
+func checkHealth(ctx context.Context, c rpcConn) (time.Duration, error) {
 	start := time.Now()
 	var h rpcSystemHealth
-	if err := c.call("system_health", nil, &h); err != nil {
+	if err := c.call(ctx, "system_health", nil, &h); err != nil {
 		return 0, fmt.Errorf("system_health: %w", err)
 	}
 	rtt := time.Since(start)
@@ -390,19 +390,20 @@ func checkHealth(c rpcConn) (time.Duration, error) {
 quoteFromConn reads the price on one open connection: a health check when the
 
 	measurement is due, then the best block hash, its header, and the runtime
-	price at that same hash, so the price and the block number match.
+	price at that same hash, so the price and the block number match. Every
+	call carries ctx, so a caller deadline bounds the whole lookup.
 */
-func quoteFromConn(c rpcConn, probe bool) (rpcQuote, error) {
+func quoteFromConn(ctx context.Context, c rpcConn, probe bool) (rpcQuote, error) {
 	var q rpcQuote
 	if probe {
-		rtt, err := checkHealth(c)
+		rtt, err := checkHealth(ctx, c)
 		q.RTT = rtt
 		if err != nil {
 			return q, err
 		}
 	}
 	var hash string
-	if err := c.call("chain_getBlockHash", nil, &hash); err != nil {
+	if err := c.call(ctx, "chain_getBlockHash", nil, &hash); err != nil {
 		return q, fmt.Errorf("chain_getBlockHash: %w", err)
 	}
 	if !blockHashRe.MatchString(hash) {
@@ -411,7 +412,7 @@ func quoteFromConn(c rpcConn, probe bool) (rpcQuote, error) {
 	var hdr struct {
 		Number string `json:"number"`
 	}
-	if err := c.call("chain_getHeader", []any{hash}, &hdr); err != nil {
+	if err := c.call(ctx, "chain_getHeader", []any{hash}, &hdr); err != nil {
 		return q, fmt.Errorf("chain_getHeader: %w", err)
 	}
 	var n int64
@@ -419,7 +420,7 @@ func quoteFromConn(c rpcConn, probe bool) (rpcQuote, error) {
 		return q, fmt.Errorf("chain_getHeader: bad block number")
 	}
 	var res string
-	if err := c.call("state_call", []any{"SwapRuntimeApi_current_alpha_price", scaleU16(snNetuid), hash}, &res); err != nil {
+	if err := c.call(ctx, "state_call", []any{"SwapRuntimeApi_current_alpha_price", scaleU16(snNetuid), hash}, &res); err != nil {
 		return q, fmt.Errorf("state_call: %w", err)
 	}
 	p, err := decodeAlphaPrice(res)
@@ -458,6 +459,11 @@ func fetchRPCQuote(ctx context.Context, sel *rpcSelector, eps []rpcEndpoint, now
 		if err == nil {
 			return q, nil
 		}
+		if ctx.Err() != nil {
+			/* the caller's own deadline ended the try: no cooldown for the endpoint */
+			errs = append(errs, ep.Label+": "+err.Error())
+			break
+		}
 		sel.noteFailure(ep, err, now())
 		errs = append(errs, ep.Label+": "+err.Error())
 	}
@@ -471,7 +477,7 @@ func quoteOnce(ctx context.Context, sel *rpcSelector, ep rpcEndpoint, now func()
 	}
 	defer c.close()
 	probe := sel.needsProbe(ep.URL, now())
-	q, err := quoteFromConn(c, probe)
+	q, err := quoteFromConn(ctx, c, probe)
 	if q.RTT > 0 {
 		sel.noteProbe(ep.URL, q.RTT, now())
 	}
