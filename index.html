@@ -402,6 +402,7 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .la-tx-row{display:grid;grid-template-columns:minmax(96px,auto) 76px minmax(110px,1fr) minmax(88px,auto) minmax(110px,auto) minmax(110px,auto);align-items:center;gap:6px 12px;padding:9px 12px;background:var(--panel2);font:12px/1.4 var(--mono);font-variant-numeric:tabular-nums;color:var(--text);min-width:0}
 .la-tx-row:hover,.la-tx-row.on{background:color-mix(in srgb,var(--panel2) 82%,var(--head))}
 .la-tx-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.la-tx-list:focus-visible,#la-tx-wrap:focus-visible,#la-windows:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .la-dir{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:4px;font-weight:700;font-size:11px;width:fit-content}
 .la-dir-buy{background:rgba(74,222,128,.14);color:#4ade80;border:1px solid rgba(74,222,128,.55)}
 .la-dir-sell{background:rgba(237,143,255,.14);color:#ED8FFF;border:1px solid rgba(237,143,255,.55)}
@@ -1081,11 +1082,11 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
         <h3>Recent pool swaps</h3>
         <span class="sub" id="la-tx-meta">Source: geckoterminal pool 0-25/trades</span>
       </div>
-      <div id="la-tx-wrap"></div>
+      <div id="la-tx-wrap" tabindex="-1"></div>
       <div class="mk-readout" id="la-readout" aria-live="polite">&mdash;</div>
       <div class="la-subhead la-subhead-win"><h3>Rolling windows</h3></div>
       <div class="la-warn" id="la-warn">Rolling windows overlap (24h includes 6h, 1h, 30m, 15m, and 5m) &mdash; do not sum windows. Counts are transactions, not dollars. USD volume is reported pool volume, not liquidity. Live activity is never written into the closed price archive.</div>
-      <div class="la-win-grid" id="la-windows" role="list" aria-label="Live rolling trading activity windows" onpointerleave="laLeave()"></div>
+      <div class="la-win-grid" id="la-windows" tabindex="-1" role="list" aria-label="Live rolling trading activity windows" onpointerleave="laLeave()"></div>
     </div>
     </div>
     <div class="chart-container mk-card" id="tao-price-card" data-view="close">
@@ -1097,6 +1098,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
           <button type="button" data-r="24h" aria-pressed="true" onclick="taoSelect('24h')">24H</button>
           <button type="button" data-r="7d" aria-pressed="false" onclick="taoSelect('7d')">7D</button>
           <button type="button" data-r="30d" aria-pressed="false" onclick="taoSelect('30d')">30D</button>
+          <button type="button" data-r="90d" aria-pressed="false" onclick="taoSelect('90d')">90D</button>
           <button type="button" data-r="ALL" aria-pressed="false" onclick="taoSelect('ALL')">ALL</button>
         </div>
         <button class="btn btn-sm" type="button" id="tao-csv" onclick="taoDownload()" disabled>&#11015; CSV</button>
@@ -5845,14 +5847,32 @@ function mkLoad(){
   const get=u=>fetch(u,{cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)));
   const tfs=R.tf==='1h'?['1h']:[R.tf,'1h'];
   return Promise.all(tfs.map(tf=>get('/api/price-archive?timeframe='+tf)
-      .then(d=>{ if(d&&d.timeframe===tf&&Array.isArray(d.candles)) MK.arch[tf]=d; else throw new Error('bad archive'); })))
-    .then(()=>{
+      .then(d=>{
+        if(seq!==MK.seq) return null;
+        if(d&&d.timeframe===tf&&Array.isArray(d.candles)) return [tf,d];
+        throw new Error('bad archive');
+      })))
+    .then(rows=>{
+      if(seq!==MK.seq) return;
+      for(const r of rows) if(r) MK.arch[r[0]]=r[1];
       MK.err='';
       if(mkView(range,mkNow()).source==='archive') return;
-      return get('/api/price-history?range='+R.hist).then(p=>{ if(Array.isArray(p)) MK.hist[R.hist]=p; })
-        .catch(()=>{ MK.err='Could not load the price cache.'; });
-    }, ()=>{ MK.err='Could not load the price archive.'; })
-    .then(()=>{ MK.loadedAt=Date.now(); if(seq===MK.seq) mkRender(); });
+      return get('/api/price-history?range='+R.hist).then(p=>{
+        if(seq!==MK.seq) return;
+        if(Array.isArray(p)) MK.hist[R.hist]=p;
+      }).catch(()=>{
+        if(seq!==MK.seq) return;
+        MK.err='Could not load the price cache.';
+      });
+    }, ()=>{
+      if(seq!==MK.seq) return;
+      MK.err='Could not load the price archive.';
+    })
+    .then(()=>{
+      if(seq!==MK.seq) return;
+      MK.loadedAt=Date.now();
+      if(seq===MK.seq) mkRender();
+    });
 }
 /* the live tail and the pool state. It never starts a price fetch: the
    server polls on its own and this reads what it stored */
@@ -6231,6 +6251,45 @@ const LA_WIN_MEANING={
 };
 const LA_EXPLORER_RE=/^https:\/\/taostats\.io\/extrinsic\/\d+-\d{4}$/;
 let LA={kind:null,key:null};
+let LA_SIG={win:'',tx:''};
+function laTxKey(tr){
+  if(!tr) return '';
+  if(tr.id) return String(tr.id);
+  if(tr.txId) return String(tr.txId);
+  return (tr.block||'')+'|'+(tr.t||0)+'|'+(tr.trader||'');
+}
+function laFocusedWin(el){
+  if(!el) return null;
+  if(el.classList&&el.classList.contains('la-win-tile')) return (el.dataset&&el.dataset.laWin)||'';
+  if(typeof el.closest==='function'){
+    const tile=el.closest('.la-win-tile');
+    if(tile) return (tile.dataset&&tile.dataset.laWin)||'';
+  }
+  return null;
+}
+function laFocusedRow(el){
+  if(!el) return null;
+  if(el.classList&&el.classList.contains('la-tx-row')) return {key:(el.dataset&&el.dataset.laTx)||'',link:false};
+  if(typeof el.closest==='function'){
+    const row=el.closest('.la-tx-row');
+    if(row) return {key:(row.dataset&&row.dataset.laTx)||'',link:!!(el.classList&&el.classList.contains('la-tx-link'))};
+  }
+  return null;
+}
+function laFindByData(root,sel,prop,val){
+  if(!root||typeof root.querySelectorAll!=='function') return null;
+  for(const el of root.querySelectorAll(sel)){
+    if(el&&el.dataset&&el.dataset[prop]===val) return el;
+  }
+  return null;
+}
+function laFocusEl(el){
+  if(el&&typeof el.focus==='function') el.focus({preventScroll:true});
+}
+function laSyncActive(){
+  document.querySelectorAll('.la-win-tile').forEach(el=>el.classList.toggle('on',LA.kind==='win'&&!!(el.dataset&&el.dataset.laWin===LA.key)));
+  document.querySelectorAll('.la-tx-row').forEach(el=>el.classList.toggle('on',LA.kind==='tx'&&!!(el.dataset&&el.dataset.laTx===LA.key)));
+}
 function laFmtAmt(v,sym){
   if(typeof v!=='number'||!isFinite(v)) return '—';
   const d=v>=100?2:v>=1?4:6;
@@ -6270,7 +6329,7 @@ function laReadout(){
     }
   }
   if(LA.kind==='tx'&&Array.isArray(d.trades)){
-    const tr=d.trades[LA.key];
+    const tr=d.trades.slice(0,15).find(x=>laTxKey(x)===LA.key);
     if(tr){
       const hasUrl=typeof tr.explorerUrl==='string'&&LA_EXPLORER_RE.test(tr.explorerUrl);
       const txText=tr.txId?(hasUrl?tr.txId+' (verified Taostats extrinsic)':tr.txId+' (verified explorer link unavailable)'):'—';
@@ -6299,23 +6358,25 @@ function laReadout(){
   ].map(mkCell).join('');
 }
 function laPickWin(win){
-  LA={kind:'win',key:win};
-  document.querySelectorAll('.la-win-tile').forEach(el=>el.classList.toggle('on',el.dataset.laWin===win));
-  document.querySelectorAll('.la-tx-row').forEach(el=>el.classList.remove('on'));
+  const k=win==null?'':String(win);
+  LA=k?{kind:'win',key:k}:{kind:null,key:null};
+  laSyncActive();
   laReadout();
 }
-function laPickTx(i){
-  LA={kind:'tx',key:i};
-  document.querySelectorAll('.la-win-tile').forEach(el=>el.classList.remove('on'));
-  document.querySelectorAll('.la-tx-row').forEach(el=>el.classList.toggle('on',Number(el.dataset.laTx)===i));
+function laPickTx(key){
+  const k=key==null?'':String(key);
+  LA=k?{kind:'tx',key:k}:{kind:null,key:null};
+  laSyncActive();
   laReadout();
 }
 function laLeave(){
   const a=document.activeElement;
-  if(a&&a.classList&&a.classList.contains('la-win-tile')){ laPickWin(a.dataset.laWin); return; }
-  if(a&&a.classList&&a.classList.contains('la-tx-row')){ laPickTx(Number(a.dataset.laTx)); return; }
+  const winKey=laFocusedWin(a);
+  if(winKey){ laPickWin(winKey); return; }
+  const txFocus=laFocusedRow(a);
+  if(txFocus&&txFocus.key){ laPickTx(txFocus.key); return; }
   LA={kind:null,key:null};
-  document.querySelectorAll('.la-win-tile,.la-tx-row').forEach(el=>el.classList.remove('on'));
+  laSyncActive();
   laReadout();
 }
 function renderLiveActivity(){
@@ -6323,10 +6384,15 @@ function renderLiveActivity(){
   if(!winBox&&!txWrap) return;
   const d=typeof TF!=='undefined'?TF.data:null;
   if(!d){
+    const focusedWin=laFocusedWin(document.activeElement);
+    const focusedTx=laFocusedRow(document.activeElement);
     mkSet('la-source',(typeof TF!=='undefined'&&TF.err)||'Loading live trading activity…');
     mkSet('la-asof','');
-    if(winBox) winBox.innerHTML='';
-    if(txWrap) txWrap.innerHTML='';
+    if(winBox&&LA_SIG.win!==''){ winBox.innerHTML=''; LA_SIG.win=''; }
+    if(txWrap&&LA_SIG.tx!==''){ txWrap.innerHTML=''; LA_SIG.tx=''; }
+    LA={kind:null,key:null};
+    if(focusedWin) laFocusEl(winBox);
+    else if(focusedTx) laFocusEl(txWrap);
     laReadout();
     return;
   }
@@ -6334,66 +6400,102 @@ function renderLiveActivity(){
   const pool=d.pool||'SN25 / TAO (0-25)';
   const L=d.latest;
   mkSet('la-source-badge','Source: '+src);
+  const wins=(L&&L.windows)||[];
+  let winHtml='';
   if(L){
     const asOf=L.fetchedAt||L.t;
     mkSet('la-asof','As of '+tfWhen(asOf)+' ('+mkIso(asOf)+')');
     mkSet('la-source','Live rolling activity for '+pool+' · Source: '+src+' · Snapshot '+tfWhen(L.t)+' ('+mkIso(L.t)+').');
-    if(winBox){
-      winBox.innerHTML=(L.windows||[]).map(w=>{
-        const lbl=tfLabel(w.window)+': '+tfCount(w.buys)+' buys, '+tfCount(w.sells)+' sells, '+tfCount(w.uniqueTraders)+' unique traders, '+tfVol(w.volumeUsd)+' reported volume. Source: '+src;
-        return '<div class="la-win-tile" role="listitem" tabindex="0" data-la-win="'+esc(w.window)+'" aria-label="'+esc(lbl)+'"'+
-          ' onfocus="laPickWin(\''+esc(w.window)+'\')" onpointerenter="laPickWin(\''+esc(w.window)+'\')">'+
-          '<div class="la-win-name"><span>'+esc(tfLabel(w.window))+'</span><span>'+esc(w.window)+'</span></div>'+
-          '<div class="la-win-counts"><span class="tf-nb">▲ '+esc(tfCount(w.buys))+' buys</span> · <span class="tf-ns">▼ '+esc(tfCount(w.sells))+' sells</span></div>'+
-          '<div class="la-win-meta">'+esc(tfCount(w.uniqueTraders))+' traders · '+esc(tfVol(w.volumeUsd))+' vol</div>'+
-          '<div class="la-win-meta">Source: '+esc(src)+'</div></div>';
-      }).join('');
-    }
+    winHtml=wins.map(w=>{
+      const lbl=tfLabel(w.window)+': '+tfCount(w.buys)+' buys, '+tfCount(w.sells)+' sells, '+tfCount(w.uniqueTraders)+' unique traders, '+tfVol(w.volumeUsd)+' reported volume. Source: '+src;
+      return '<div class="la-win-tile" role="listitem" tabindex="0" data-la-win="'+esc(w.window)+'" aria-label="'+esc(lbl)+'"'+
+        ' onfocus="laPickWin(this.dataset.laWin)" onpointerenter="laPickWin(this.dataset.laWin)">'+
+        '<div class="la-win-name"><span>'+esc(tfLabel(w.window))+'</span><span>'+esc(w.window)+'</span></div>'+
+        '<div class="la-win-counts"><span class="tf-nb">▲ '+esc(tfCount(w.buys))+' buys</span> · <span class="tf-ns">▼ '+esc(tfCount(w.sells))+' sells</span></div>'+
+        '<div class="la-win-meta">'+esc(tfCount(w.uniqueTraders))+' traders · '+esc(tfVol(w.volumeUsd))+' vol</div>'+
+        '<div class="la-win-meta">Source: '+esc(src)+'</div></div>';
+    }).join('');
   }else{
     mkSet('la-asof','No snapshot stored yet');
     mkSet('la-source','No live rolling activity snapshot stored yet from '+src+'.');
-    if(winBox) winBox.innerHTML='';
+  }
+  if(winBox){
+    if(LA.kind==='win'&&!wins.some(w=>w.window===LA.key)) LA={kind:null,key:null};
+    if(winHtml!==LA_SIG.win||(winHtml&&!winBox.innerHTML)){
+      const focusedWin=laFocusedWin(document.activeElement);
+      winBox.innerHTML=winHtml;
+      LA_SIG.win=winHtml;
+      if(focusedWin){
+        const nextTile=laFindByData(winBox,'.la-win-tile','laWin',focusedWin);
+        if(nextTile){
+          LA={kind:'win',key:focusedWin};
+          laFocusEl(nextTile);
+        }else{
+          LA={kind:null,key:null};
+          laFocusEl(winBox);
+        }
+      }
+    }
   }
   const trades=Array.isArray(d.trades)?d.trades:[];
+  const shown=trades.slice(0,15);
   const tsrc=d.tradesSource||'geckoterminal pool 0-25/trades';
   mkSet('la-tx-meta','Source: '+tsrc+(d.tradesAsOf?' · As of '+tfWhen(d.tradesAsOf)+' ('+mkIso(d.tradesAsOf)+')':''));
   if(txWrap){
-    if(trades.length){
-      txWrap.innerHTML='<div class="la-tx-list" role="list" aria-label="Recent pool swap transactions" onpointerleave="laLeave()">'+
-        trades.slice(0,15).map((tr,i)=>{
+    const txHtml=shown.length
+      ?'<div class="la-tx-list" tabindex="-1" role="list" aria-label="Recent pool swap transactions" onpointerleave="laLeave()">'+
+        shown.map(tr=>{
+          const key=laTxKey(tr);
           const isBuy=tr.direction==='buy';
           const dirCls=isBuy?'la-dir-buy':'la-dir-sell';
           const dirTxt=isBuy?'▲ BUY':'▼ SELL';
           const hasUrl=typeof tr.explorerUrl==='string'&&LA_EXPLORER_RE.test(tr.explorerUrl);
           const linkHtml=hasUrl
-            ?'<a class="la-tx-link" title="'+esc(tr.txId)+'" href="'+esc(tr.explorerUrl)+'" target="_blank" rel="noopener noreferrer">'+esc(tr.txId)+' &nearr;</a>'
+            ?'<a class="la-tx-link" title="'+esc(tr.txId)+'" href="'+esc(tr.explorerUrl)+'" target="_blank" rel="noopener noreferrer" onfocus="laPickTx(this.closest(\'.la-tx-row\').dataset.laTx)">'+esc(tr.txId)+' &nearr;</a>'
             :tr.txId
               ?'<code class="la-tx-hash" title="Copyable transaction hash">'+esc(tr.txId)+'</code> <span class="la-win-meta">verified explorer link unavailable</span>'
               :'<span>—</span>';
           const amt=laFmtAmt(tr.alphaAmount,'α')+' / '+laFmtAmt(tr.taoAmount,'TAO');
           const usd=tr.volumeUsd!=null?mkUsd(tr.volumeUsd):'—';
           const aria=dirTxt+' '+amt+' ('+usd+') at '+(tr.timeIso||mkIso(tr.t))+', trader '+(tr.trader||'unknown')+', source '+(tr.source||tsrc);
-          return '<div class="la-tx-row '+(isBuy?'la-row-buy':'la-row-sell')+'" role="listitem" tabindex="0" data-la-tx="'+i+'" aria-label="'+esc(aria)+'"'+
-            ' onfocus="laPickTx('+i+')" onpointerenter="laPickTx('+i+')">'+
+          return '<div class="la-tx-row '+(isBuy?'la-row-buy':'la-row-sell')+'" role="listitem" tabindex="0" data-la-tx="'+esc(key)+'" aria-label="'+esc(aria)+'"'+
+            ' onfocus="laPickTx(this.dataset.laTx)" onpointerenter="laPickTx(this.dataset.laTx)">'+
             '<div class="la-c-time">'+esc(tfWhen(tr.t))+'</div>'+
             '<div class="la-c-dir"><span class="la-dir '+dirCls+'">'+dirTxt+'</span></div>'+
             '<div class="la-c-amt">'+esc(amt)+'</div>'+
             '<div class="la-c-usd">'+esc(usd)+'</div>'+
             '<div class="la-c-trader" title="'+esc(tr.trader||'')+'">'+esc(laShortAddr(tr.trader))+'</div>'+
             '<div class="la-c-tx">'+linkHtml+'</div></div>';
-        }).join('')+'</div>';
-    }else{
-      txWrap.innerHTML='<div class="la-unavail">Individual transactions unavailable from this source'+(d.tradesError?' (last fetch failed)':'')+
+        }).join('')+'</div>'
+      :'<div class="la-unavail">Individual transactions unavailable from this source'+(d.tradesError?' (last fetch failed)':'')+
         '. Rolling window counts above remain active; windows overlap and must not be summed.</div>';
+    if(LA.kind==='tx'&&!shown.some(tr=>laTxKey(tr)===LA.key)) LA={kind:null,key:null};
+    if(txHtml!==LA_SIG.tx||(txHtml&&!txWrap.innerHTML)){
+      const focusedTx=laFocusedRow(document.activeElement);
+      txWrap.innerHTML=txHtml;
+      LA_SIG.tx=txHtml;
+      if(focusedTx){
+        const nextRow=laFindByData(txWrap,'.la-tx-row','laTx',focusedTx.key);
+        if(nextRow){
+          LA={kind:'tx',key:focusedTx.key};
+          const target=focusedTx.link&&typeof nextRow.querySelector==='function'?(nextRow.querySelector('.la-tx-link')||nextRow):nextRow;
+          laFocusEl(target);
+        }else{
+          LA={kind:null,key:null};
+          const listEl=(typeof txWrap.querySelector==='function'&&txWrap.querySelector('.la-tx-list'))||txWrap;
+          laFocusEl(listEl);
+        }
+      }
     }
   }
+  laSyncActive();
   laReadout();
 }
 /* ---- end live activity ---- */
 
 /* ---- tao markets ---- */
 /* First-class TAO/USD tracked series beside SN25 alpha. Uses verified TAO/USD
-   archive history (/api/tao-archive?timeframe=...) for 1H/24H/7D/30D/ALL and
+   archive history (/api/tao-archive?timeframe=...) for 1H/24H/7D/30D/90D/ALL and
    reserves the live-tail / held-quote overlay strictly for Live Quotes (1H).
    Wider ranges never silently reuse the live tail; missing history shows an
    explicit empty state naming attempted sources and reasons. */
@@ -6402,6 +6504,7 @@ const TAO_RANGES={
   '24h':{tf:'30m',step:1800,span:86400},
   '7d': {tf:'4h',step:14400,span:7*86400},
   '30d':{tf:'4h',step:14400,span:30*86400},
+  '90d':{tf:'4d',step:345600,span:90*86400},
   'ALL':{tf:'4d',step:345600,span:0}
 };
 const TAO_MODE_KEY='urwebdash.markets.tao.view';
@@ -6410,7 +6513,7 @@ const TAO_FIELDS=['asset','source','timeframe','time_utc','open_usd','high_usd',
 let TAO_RANGE='24h', TAO_MODE='close';
 try{ const saved=localStorage.getItem(TAO_MODE_KEY); if(Object.hasOwn(MK_MODES,saved)) TAO_MODE=saved; }catch(_){}
 if(TAO_MODE==='live') TAO_RANGE='1h';
-let TAO={arch:{},raw:null,view:null,scale:null,idx:-1,gap:-1,hover:false,heldHover:false,seq:0,liveSeq:0,err:'',loadedAt:0,now:0,live:[],current:null,liveLoaded:false,liveLoading:false,liveErr:false,interval:30,cgLatency:null,cgChecked:0,lastLiveTs:0,lastCheckedTs:0,lastChangedTs:0,liveNew:null,tapeView:null,tapePage:0,chartKey:''};
+let TAO={arch:{},archAt:{},raw:null,view:null,scale:null,idx:-1,gap:-1,hover:false,heldHover:false,seq:0,liveSeq:0,err:'',loadedAt:0,now:0,live:[],current:null,liveLoaded:false,liveLoading:false,liveErr:false,interval:30,cgLatency:null,cgChecked:0,lastLiveTs:0,lastCheckedTs:0,lastChangedTs:0,liveNew:null,tapeView:null,tapePage:0,chartKey:''};
 function taoNow(){ return TAO.now||Math.floor(Date.now()/1000); }
 function taoTfName(tf){ return tf==='30m'?'30-minute':tf==='4d'?'4-day':tfName(tf); }
 function taoRowMeta(c){
@@ -6924,11 +7027,26 @@ function taoDownload(){
 }
 function taoLoad(){
   const R=TAO_RANGES[TAO_RANGE], seq=++TAO.seq;
+  if(!R) return Promise.resolve();
   return fetch('/api/tao-archive?timeframe='+R.tf,{cache:'no-store'})
     .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
-    .then(d=>{ if(d&&Array.isArray(d.candles)) TAO.arch[R.tf]=d; TAO.err=''; })
-    .catch(()=>{ TAO.err='Could not load TAO archive.'; })
-    .then(()=>{ TAO.loadedAt=Date.now(); if(seq===TAO.seq) taoRender(); });
+    .then(d=>{
+      if(seq!==TAO.seq) return;
+      if(!d||!Array.isArray(d.candles)||(d.timeframe&&d.timeframe!==R.tf)) throw new Error('bad tao archive');
+      TAO.arch[R.tf]=d;
+      if(!TAO.archAt) TAO.archAt={};
+      TAO.archAt[R.tf]=Date.now();
+      TAO.err='';
+    })
+    .catch(()=>{
+      if(seq!==TAO.seq) return;
+      TAO.err='Could not load TAO archive.';
+    })
+    .then(()=>{
+      if(seq!==TAO.seq) return;
+      TAO.loadedAt=Date.now();
+      if(seq===TAO.seq) taoRender();
+    });
 }
 function taoLoadLive(){
   if(document.hidden) return Promise.resolve();
@@ -7313,11 +7431,17 @@ function msPulseHeartbeat(v){
 /* The TAO panel follows the shared range (MK_RANGE). TAO.raw follows the TAO
    card's own range, which can differ (a saved Live Quotes view forces 1H), so
    Compare builds its own TAO view from the archive timeframe of the shared range. */
-var MS_TAO_ASKED={};
+var MS_TAO_ASKED={}, MS_TAO_SEQ={};
+function msTaoStale(tf,nowMs){
+  const arch=TAO.arch&&TAO.arch[tf];
+  if(!arch||!Array.isArray(arch.candles)||!arch.candles.length) return true;
+  const at=(TAO.archAt&&TAO.archAt[tf])||0;
+  return !at||(nowMs-at)>300000;
+}
 function msCompareTao(){
   if(typeof TAO==='undefined'||!Object.hasOwn(TAO_RANGES,MK_RANGE)) return null;
   const tf=TAO_RANGES[MK_RANGE].tf;
-  if(!TAO.arch[tf]) msLoadTao(tf);
+  if(msTaoStale(tf,Date.now())) msLoadTao(tf);
   return taoPresent(taoView(MK_RANGE,taoNow()),'close');
 }
 /* one archive request per timeframe per minute, so a failing fetch cannot loop with msRender */
@@ -7325,9 +7449,18 @@ function msLoadTao(tf){
   const at=Date.now();
   if(at-(MS_TAO_ASKED[tf]||0)<60000) return;
   MS_TAO_ASKED[tf]=at;
-  fetch('/api/tao-archive?timeframe='+tf,{cache:'no-store'})
+  const reqSeq=(MS_TAO_SEQ[tf]=(MS_TAO_SEQ[tf]||0)+1);
+  return fetch('/api/tao-archive?timeframe='+tf,{cache:'no-store'})
     .then(r=>r.ok?r.json():null)
-    .then(d=>{ if(d&&Array.isArray(d.candles)&&!TAO.arch[tf]){ TAO.arch[tf]=d; if(MS_STYLE==='compare') msRender(); } })
+    .then(d=>{
+      if(reqSeq!==MS_TAO_SEQ[tf]) return;
+      if(d&&Array.isArray(d.candles)&&(!d.timeframe||d.timeframe===tf)){
+        TAO.arch[tf]=d;
+        if(!TAO.archAt) TAO.archAt={};
+        TAO.archAt[tf]=Date.now();
+        if(MS_STYLE==='compare') msRender();
+      }
+    })
     .catch(()=>{});
 }
 function msCompareViews(){
