@@ -60,14 +60,18 @@ type sourceFetchError struct {
 
 func (e *sourceFetchError) Error() string { return e.Source + ": " + e.Detail }
 
-/*
-classifySourceResponse turns a non-200 response into a sourceFetchError. Only
+/* how much of a failed answer is read to classify it */
+const sourceErrorBodyMax = 16 << 10
 
-	the status and a short body prefix are read. The body is never logged as a
-	whole, and the request (with its auth header) is never part of the error.
+/*
+classifySourceResponse turns a non-200 response into a sourceFetchError. The
+body is read up to sourceErrorBodyMax for classification: a provider can wrap
+a rate-limit code in a long JSON error, and a 512 byte prefix would not parse.
+The body is never logged as a whole, and the request (with its auth header) is
+never part of the error.
 */
 func classifySourceResponse(source string, resp *http.Response, now time.Time) *sourceFetchError {
-	head, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, sourceErrorBodyMax))
 	e := &sourceFetchError{Source: source, Status: resp.StatusCode}
 	limited, cool := restRateLimit(resp.StatusCode, resp.Header, head, now)
 	switch {

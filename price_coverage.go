@@ -179,10 +179,12 @@ type gapRun struct {
 /*
 findGaps reads the stored interval starts of one timeframe and returns the
 
-	missing ones in the expected window, oldest first. Any stored row counts as
-	coverage, a carried one too: the source said that interval had no trade,
-	which is an answer, so it is not asked again. Carried rows are still never
-	drawn or served as a traded interval.
+	missing ones in the expected window, oldest first. A stored row with a
+	usable close (finite and above zero) counts as coverage, a carried one too:
+	the source said that interval had no trade, which is an answer, so it is
+	not asked again. Carried rows are still never drawn or served as a traded
+	interval. A start whose only rows hold no usable price (zero, negative or
+	non-finite) stays missing, so the filler can replace them.
 */
 func findGaps(db *sql.DB, tf string, now time.Time) ([]gapRun, error) {
 	first, last, ok := coverageWindow(tf, now)
@@ -191,17 +193,20 @@ func findGaps(db *sql.DB, tf string, now time.Time) ([]gapRun, error) {
 	}
 	step := candleSteps[tf]
 	have := map[int64]bool{}
-	rows, err := db.Query(`SELECT DISTINCT ts FROM price_candles WHERE timeframe = ? AND ts >= ? AND ts <= ?`, tf, first, last)
+	rows, err := db.Query(`SELECT ts, close FROM price_candles WHERE timeframe = ? AND ts >= ? AND ts <= ?`, tf, first, last)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var ts int64
-		if err := rows.Scan(&ts); err != nil {
+		var close sql.NullFloat64
+		if err := rows.Scan(&ts, &close); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		have[ts] = true
+		if close.Valid && close.Float64 > 0 && finite(close.Float64) {
+			have[ts] = true
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

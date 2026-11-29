@@ -78,6 +78,14 @@ func priceHistTTL(r string) time.Duration {
 var ohlcvBaseURL = "https://api.geckoterminal.com/api/v2/networks/bittensor/pools/0-25/ohlcv/"
 
 /*
+geckoCloseGrace keeps a candle that closed this recently out of the archive.
+GeckoTerminal indexes late trades, so the last minutes of a candle can still
+change after the boundary; a fetch that starts just before it must not freeze
+a partial close with INSERT OR IGNORE.
+*/
+const geckoCloseGrace = 60 * time.Second
+
+/*
 fetchOHLCV reads one range. Every closed candle is also kept in the price
 
 	archive when db is set, so the long-term history needs no extra request.
@@ -157,8 +165,11 @@ func fetchOHLCV(db *sql.DB, spec ohlcvSpec) ([]pricePoint, error) {
 		}
 		pts = append(pts, pricePoint{T: int64(row[0]), Close: row[4]})
 	}
-	/* a failed write costs archive rows, not the chart, so it is logged only */
-	if _, err := storeCandles(db, tf, step, candles, time.Now()); err != nil {
+	/* a failed write costs archive rows, not the chart, so it is logged only.
+	   The cutoff is when the request started, not when the answer landed: a
+	   fetch that began before a boundary can return a candle that was still
+	   open at that point, and the INSERT would keep its partial close for good */
+	if _, err := storeCandlesAt(db, tf, step, candles, start.Add(-geckoCloseGrace), time.Now()); err != nil {
 		fmt.Printf("[price] archive %s: %v\n", tf, err)
 	}
 	return pts, nil
@@ -321,12 +332,15 @@ func fetchGeckoWindow(client *http.Client, w fillWindow, ask func() error, now t
 	}
 	sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, nil, now)
 	var res fillResult
+	/* the same grace as the warmer: a candle that closed within the last
+	   minute can still take a late trade, so it stays pending */
+	closed := now.Add(-geckoCloseGrace).Unix()
 	for _, row := range out.Data.Attributes.List {
 		if len(row) < 6 || row[4] <= 0 {
 			continue
 		}
 		t := int64(row[0])
-		if t+w.Step > now.Unix() {
+		if t+w.Step > closed {
 			/* still open: a later request gets the final row */
 			res.Pending = append(res.Pending, t)
 			continue

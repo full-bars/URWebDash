@@ -40,11 +40,30 @@ func (f *flexNum) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	v, err := strconv.ParseFloat(s, 64)
+	if !finite(v) {
+		/* "Inf", "NaN" and an out-of-range "1e999" parse without a plain
+		   error; none of them is a price, so the field reads as unset and only
+		   its own row is skipped */
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	f.v, f.ok = v, true
 	return nil
+}
+
+/* flexPriceOK reports whether a parsed field holds a usable price */
+func flexPriceOK(f flexNum) bool { return f.ok && f.v > 0 && finite(f.v) }
+
+/*
+bittensorCandleOK reports whether a row carries a usable OHLC price: every
+value finite and above zero, and the high not below the low. A non-finite
+volume is not checked here: it is stored as unset.
+*/
+func bittensorCandleOK(r bittensorAICandle) bool {
+	return flexPriceOK(r.OpenUSD) && flexPriceOK(r.HighUSD) && flexPriceOK(r.LowUSD) &&
+		flexPriceOK(r.CloseUSD) && r.HighUSD.v >= r.LowUSD.v
 }
 
 type bittensorAICandle struct {
@@ -73,11 +92,13 @@ type bittensorAIParse struct {
 }
 
 /*
-parseBittensorAICandles keeps final, closed rows with a full USD price. A
+parseBittensorAICandles keeps final, closed rows with a usable USD price. A
 
 	partial or non-final row can still change, and INSERT OR IGNORE would never
 	correct it, so it is dropped. A carried row is kept with its flag set: it
-	holds the previous price, not a trade, and the charts do not draw it.
+	holds the previous price, not a trade, and the charts do not draw it. A row
+	with a non-finite, zero or negative OHLC value, or a high below its low, is
+	dropped: it is not a candle.
 */
 func parseBittensorAICandles(raw []byte, step int64, now time.Time) (bittensorAIParse, error) {
 	/* the API wraps the rows in {"data": [...]}; a saved copy may be the bare list */
@@ -99,7 +120,7 @@ func parseBittensorAICandles(raw []byte, step int64, now time.Time) (bittensorAI
 		t, err := time.Parse(time.RFC3339, r.OpenAt)
 		if err != nil || r.Partial || r.Final == nil || !*r.Final || (r.Closed != nil && !*r.Closed) ||
 			t.Unix()+step > now.Unix() ||
-			!r.OpenUSD.ok || !r.HighUSD.ok || !r.LowUSD.ok || !r.CloseUSD.ok || r.CloseUSD.v <= 0 {
+			!bittensorCandleOK(r) {
 			out.Skipped++
 			if err == nil && (r.Partial || r.Final == nil || !*r.Final || (r.Closed != nil && !*r.Closed) || t.Unix()+step > now.Unix()) {
 				out.Pending = append(out.Pending, t.Unix())
