@@ -99,16 +99,17 @@ func (s *liveTailStore) reset() {
 	s.points = nil
 }
 
-/* handlePriceLive serves the tail and the pool state. It never starts a fetch */
+/* handlePriceLive serves the retained in-memory tail and the pool state. It never starts a fetch */
 func handlePriceLive(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	now := time.Now()
 	if r.Method == http.MethodGet && r.URL.Query().Get("watch") == "1" {
-		liveWatch.heartbeat(time.Now())
+		liveWatch.heartbeat(now)
 	}
-	since := time.Now().Add(-6 * time.Hour).Unix()
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"points":          liveTail.since(since),
-		"intervalSeconds": int(liveWatch.interval(time.Now()) / time.Second),
+		"points":          liveTail.since(0),
+		"maxPoints":       liveTailMax,
+		"intervalSeconds": int(liveWatch.interval(now) / time.Second),
 		"pool":            rpcLivePool.status(),
 	})
 }

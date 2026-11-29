@@ -4654,11 +4654,30 @@ const MK_MODES={
   live:{title:'Live Quotes',meaning:'Recorded quotes connected only across contiguous real observations (gaps break the line). Never written into closed intervals.'}
 };
 const MK_MODE_KEY='urwebdash.markets.view';
-const MK_W=1000, MK_H=300, MK_VH=80, MK_VTOP=10, MK_TAPE_PAGE=12, MK_LIVE_GAP=60, MK_HIT_PX=10;
+const MK_W=1000, MK_H=300, MK_VH=80, MK_VTOP=10, MK_TAPE_PAGE=12, MK_LIVE_GAP=60, MK_HIT_PX=10, MK_LIVE_MAX=2880;
 const MK_FIELDS=['source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','volume_usd','price_source','interval_state','source_choice','also_stored','trades','endpoint','validation_status','sources_agreed'];
 let MK_RANGE='24h', MK_MODE='close';
 try{ const saved=localStorage.getItem(MK_MODE_KEY); if(Object.hasOwn(MK_MODES,saved)) MK_MODE=saved; }catch(_){}
-let MK={arch:{},hist:{},raw:null,view:null,scale:null,idx:-1,gap:-1,hover:false,seq:0,err:'',loadedAt:0,now:0,live:[],liveAt:0,liveLoaded:false,liveLoading:false,liveErr:false,pool:null,lastLiveTs:0,liveNew:null,watched:false};
+let MK={arch:{},hist:{},raw:null,view:null,scale:null,idx:-1,gap:-1,hover:false,seq:0,liveSeq:0,err:'',loadedAt:0,now:0,live:[],liveAt:0,liveLoaded:false,liveLoading:false,liveErr:false,pool:null,lastLiveTs:0,liveNew:null,watched:false,chartKey:''};
+function mkValidLive(list){
+  return (list||[]).filter(p=>p&&Number.isSafeInteger(p.t)&&p.t>0&&mkPx(p.close)!=null);
+}
+function mkMergeLive(prevPts,incoming){
+  const next=mkValidLive(incoming);
+  if(!next.length) return [];
+  const byT=new Map();
+  for(const p of mkValidLive(prevPts)) byT.set(p.t,p);
+  for(const p of next) byT.set(p.t,p);
+  const merged=[...byT.values()].sort((a,b)=>a.t-b.t);
+  return merged.length>MK_LIVE_MAX?merged.slice(merged.length-MK_LIVE_MAX):merged;
+}
+function mkLiveDataSig(pts){
+  const n=pts.length, first=n?pts[0]:null, last=n?pts[n-1]:null;
+  return n+':'+(first?first.t:0)+':'+(last?last.t+':'+last.close+':'+(last.endpoint||'')+':'+(last.block||0):'0');
+}
+function mkPoolSig(p){
+  return p?(p.active||'')+'|'+(p.standby||'')+'|'+(p.degraded?'1':'0'):'';
+}
 function mkReducedMotion(){
   try{ return typeof window!=='undefined'&&typeof window.matchMedia==='function'&&window.matchMedia('(prefers-reduced-motion: reduce)').matches; }catch(_){ return false; }
 }
@@ -4688,7 +4707,7 @@ function mkLiveSegments(v,s){
   const head=v.rows[v.rows.length-1], hx=r(mkMarkX(v,head)), hy=r(s.y(head.close));
   out+=mkStroke('mk-live-ref','M0 '+hy+' H'+MK_W);
   const reduced=mkReducedMotion();
-  const isNew=MK.liveNew&&MK.liveNew.t===head.t;
+  const isNew=!!(MK.liveNew&&MK.liveNew.t===head.t&&!MK.liveNew.drawn);
   if(isNew&&!reduced&&v.rows.length>1){
     const prev=v.rows[v.rows.length-2];
     if(head.t-prev.t<=MK_LIVE_GAP){
@@ -4701,6 +4720,7 @@ function mkLiveSegments(v,s){
     if(isNew) out+=mkStroke('mk-live-head-burst','M'+hx+' '+hy+' h0');
   }
   out+=mkStroke('mk-live-head-ring','M'+hx+' '+hy+' h0')+mkStroke('mk-live-head-core','M'+hx+' '+hy+' h0');
+  if(isNew) MK.liveNew.drawn=true;
   return out;
 }
 /* The newest real segment draws in from the previous quote to the new one.
@@ -4754,6 +4774,11 @@ function mkAge(sec){
   if(d>=1) return d+'d'+(h?' '+h+'h':'');
   if(h>=1) return h+'h'+(m?' '+m+'m':'');
   return Math.max(1,m)+'m';
+}
+function mkSpanText(sec){
+  if(!(sec>0)) return '0s';
+  if(sec<60) return Math.round(sec)+'s';
+  return mkAge(sec);
 }
 function mkTick(sec,range,spanSec){
   if(range==='1h'||range==='24h') return mkFmt(sec,{hour:'numeric',minute:'2-digit'});
@@ -4813,13 +4838,19 @@ function mkView(range,nowSec){
     }
     source=history.length?'cache':'none';
   }
-  const allQuotes=(MK.live||[]).filter(p=>p&&Number.isSafeInteger(p.t)&&p.t<=nowSec&&mkPx(p.close)!=null)
+  const allQuotes=mkValidLive(MK.live)
     .map(p=>({...p,timeframe:'live',open:null,high:null,low:null,volume:null,live:true})).sort((a,b)=>a.t-b.t);
-  let quotes=allQuotes.filter(p=>p.t>=liveFrom);
-  let liveStale=false, liveStaleEnd=0, liveStaleAge=0, liveFromOut=liveFrom, liveToOut=nowSec;
-  if(!quotes.length&&R.span&&allQuotes.length){
-    const latestT=allQuotes[allQuotes.length-1].t;
-    liveStale=true; liveStaleEnd=latestT; liveStaleAge=Math.max(0,nowSec-latestT);
+  const liveTotal=allQuotes.length;
+  const liveStart=liveTotal?allQuotes[0].t:null;
+  const liveEnd=liveTotal?allQuotes[liveTotal-1].t:null;
+  const liveSpan=liveTotal>1?Math.max(0,liveEnd-liveStart):0;
+  const liveAnchor=liveEnd!=null?Math.max(nowSec,liveEnd):nowSec;
+  const liveWinFrom=R.span?liveAnchor-R.span:-Infinity;
+  let quotes=allQuotes.filter(p=>p.t>=liveWinFrom);
+  let liveStale=false, liveStaleEnd=0, liveStaleAge=0, liveFromOut=liveWinFrom, liveToOut=liveAnchor;
+  if(!quotes.length&&R.span&&liveTotal){
+    const latestT=liveEnd;
+    liveStale=true; liveStaleEnd=latestT; liveStaleAge=Math.max(0,liveAnchor-latestT);
     liveToOut=latestT; liveFromOut=latestT-R.span;
     quotes=allQuotes.filter(p=>p.t>=liveFromOut&&p.t<=liveToOut);
   }
@@ -4829,6 +4860,7 @@ function mkView(range,nowSec){
   if(source==='none'&&tail.length) source='live';
   return {range,source,tf,fallbackTf,step,from:windowFrom,windowTo,now:nowSec,archStart,
     stale,staleEnd,staleAge,liveStale,liveStaleEnd,liveStaleAge,liveFrom:liveFromOut,liveTo:liveToOut,
+    liveTotal,liveStart,liveEnd,liveSpan,
     history,quotes,carried,rows:history.concat(tail),live:tail.length};
 }
 /* The archive uses complete buckets only. The other feeds don't promise an
@@ -4840,9 +4872,10 @@ function mkPresent(raw,mode){
   const winFrom=live?raw.liveFrom:raw.from, winTo=live?raw.liveTo:raw.windowTo;
   const first=rows[0], last=rows[rows.length-1], gaps=[];
   let x0=Number.isFinite(winFrom)?winFrom:(first?first.t:winTo), x1=winTo, partialCoverage=false;
+  const liveShort=!!(live&&!stale&&R.span>0&&raw.liveTotal>0&&raw.liveStart!=null&&raw.liveStart>winFrom+MK_LIVE_GAP);
   if(live&&first){
     x0=first.t;
-    x1=stale?last.t:Math.max(winTo,last.t);
+    x1=stale||(winTo-last.t<=MK_LIVE_GAP)?last.t:Math.max(winTo,last.t);
     rows.forEach((c,i)=>{ const next=rows[i+1]?.t??x1; if(next-c.t>MK_LIVE_GAP) gaps.push([c.t,next]); });
   }else if(!live&&source!=='cache'){
     const gridFrom=R.span?Math.min(Math.ceil(winFrom/step)*step,first?.t??Infinity):x0;
@@ -4863,7 +4896,8 @@ function mkPresent(raw,mode){
   const stops=rows.map((c,row)=>({row,t:c.t})).concat(gaps.map((g,gap)=>({gap,t:g[0]}))).sort((a,b)=>a.t-b.t);
   const maxVol=rows.reduce((m,c)=>c.volume==null?m:Math.max(m??0,c.volume),null);
   return {mode,range:raw.range,source,tf,fallbackTf:raw.fallbackTf||'',step,rows,gaps,stops,
-    x0:Math.min(x0,x1),x1,maxVol,carried:raw.carried,stale,staleEnd,staleAge,partialCoverage,archStart:raw.archStart};
+    x0:Math.min(x0,x1),x1,maxVol,carried:raw.carried,stale,staleEnd,staleAge,partialCoverage,archStart:raw.archStart,
+    liveShort,liveTotal:raw.liveTotal||0,liveStart:raw.liveStart??null,liveEnd:raw.liveEnd??null,liveSpan:raw.liveSpan||0};
 }
 function mkX(v,t){ return v.x1===v.x0?MK_W/2:(t-v.x0)/(v.x1-v.x0)*MK_W; }
 function mkMarkX(v,c){ return mkX(v,c.t+(v.source==='archive'?v.step/2:0)); }
@@ -4970,7 +5004,7 @@ function mkSession(nowSec){
   const hs=cs.map(c=>mkPx(c.high)).filter(x=>x!=null), ls=cs.map(c=>mkPx(c.low)).filter(x=>x!=null);
   return {n:cs.length,hi:hs.length?Math.max(...hs):null,lo:ls.length?Math.min(...ls):null,sources:cs.length?srcCounts(cs):''};
 }
-function mkSet(id,txt){ const el=document.getElementById(id); if(el) el.textContent=txt; return el; }
+function mkSet(id,txt){ const el=document.getElementById(id); if(el&&el.textContent!==txt) el.textContent=txt; return el; }
 function mkStrip(){
   const p=(typeof D!=='undefined'&&D&&D.price)||{};
   const have=!!p.fetchedAt;
@@ -5012,7 +5046,7 @@ function mkHTML(id,html){
   const el=document.getElementById(id);
   if(el&&el.innerHTML!==html) el.innerHTML=html;
 }
-function mkHide(id,hidden){ const el=document.getElementById(id); if(el) el.hidden=hidden; }
+function mkHide(id,hidden){ const el=document.getElementById(id); if(el&&el.hidden!==hidden) el.hidden=hidden; }
 function mkSourceText(v){
   if(v.mode==='live') return 'Source: /api/price-live.'+(v.rows.length?' '+srcCounts(v.rows)+'. Hover or focus any dot for its source and RPC endpoint.':'');
   if(v.source==='archive') return 'Source: stored '+tfName(v.tf)+' intervals ('+v.tf+') from /api/price-archive · '+srcCounts(v.rows)+'.';
@@ -5043,6 +5077,63 @@ function mkEmptyDetail(v){
   if(MK.arch[v.tf]===undefined) return MK.err?'Check the dashboard server and refresh. Stored intervals appear once /api/price-archive responds.':'Reading stored intervals from /api/price-archive.';
   return 'The local archive and cache have no completed intervals for this range yet. Intervals are stored as they close.';
 }
+function mkLiveSpanLabel(v){
+  return v.liveTotal<=1?'1 quote':mkSpanText(v.liveSpan);
+}
+function mkLiveGrain(v){
+  const label=v.range.toUpperCase();
+  if(!v.rows.length) return 'Observation time · '+label;
+  if(v.stale) return 'Observation time · '+label+' · stale window';
+  if(v.liveShort) return 'Observation time · '+mkLiveSpanLabel(v)+' retained (< '+label+')';
+  if(v.range==='ALL') return 'Observation time · ALL retained ('+mkLiveSpanLabel(v)+')';
+  return 'Observation time · '+label;
+}
+function mkLiveRangeSummary(v){
+  const label=v.range.toUpperCase();
+  if(v.liveShort){
+    return v.liveTotal<=1?label+' (only 1 quote retained in memory)':label+' (only '+mkSpanText(v.liveSpan)+' retained in memory)';
+  }
+  if(v.range==='ALL') return 'ALL retained ('+mkLiveSpanLabel(v)+' in memory)';
+  if(v.liveTotal>v.rows.length) return label+' ('+v.rows.length+' of '+v.liveTotal+' retained)';
+  return label+' ('+mkLiveSpanLabel(v)+' retained)';
+}
+function mkLiveInfoText(v){
+  const n=v.rows.length, g=v.gaps.length, label=v.range.toUpperCase();
+  const parts=[];
+  if(n){
+    if(v.liveShort){
+      const cov=v.liveTotal<=1?'only 1 quote':'only '+mkSpanText(v.liveSpan);
+      parts.push(n+' recorded quote'+(n===1?'':'s')+' in '+label+' range (retained live tail covers '+cov+', shorter than '+label+').');
+    }else if(v.range==='ALL'){
+      parts.push(n+' recorded quote'+(n===1?'':'s')+' in ALL retained range'+(v.liveTotal>1?' (tail covers '+mkSpanText(v.liveSpan)+')':'')+'.');
+    }else if(v.liveTotal>n){
+      parts.push(n+' of '+v.liveTotal+' retained live quotes in '+label+' range (tail covers '+mkSpanText(v.liveSpan)+').');
+    }else{
+      parts.push(n+' recorded quote'+(n===1?'':'s')+' in '+label+' range.');
+    }
+    if(g) parts.push(g+' gap'+(g===1?'':'s')+'.');
+  }
+  if(MK.liveLoaded) parts.push(mkLiveStatus());
+  else if(MK.liveErr) parts.push('Could not refresh live quotes.');
+  return parts.join(' ');
+}
+function mkUpdateLiveBar(v){
+  const bar=document.getElementById('mk-live-bar'); if(!bar) return;
+  const lb=mkLiveBarText(v);
+  const pillCls='mk-watch-pill '+(lb.watched?'is-watched':'is-idle');
+  const updTxt='Last update: '+lb.upd+lb.rmNote;
+  const pillEl=bar.querySelector?bar.querySelector('.mk-watch-pill'):null;
+  const cadEl=bar.querySelector?bar.querySelector('.mk-watch-cad'):null;
+  const updEl=bar.querySelector?bar.querySelector('.mk-live-upd'):null;
+  if(pillEl&&cadEl&&updEl){
+    if(pillEl.className!==pillCls) pillEl.className=pillCls;
+    if(cadEl.textContent!==lb.cad) cadEl.textContent=lb.cad;
+    if(updEl.textContent!==updTxt) updEl.textContent=updTxt;
+    return;
+  }
+  mkHTML('mk-live-bar','<span class="'+pillCls+'"><i class="mk-watch-dot" aria-hidden="true"></i><span class="mk-watch-cad">'+esc(lb.cad)+'</span></span>'+
+    '<span class="mk-live-upd">'+esc(updTxt)+'</span>');
+}
 function mkWindowNote(v){
   const notes=[];
   if(v.fallbackTf) notes.push('No stored '+v.fallbackTf+' intervals are available yet; showing stored '+tfName(v.tf)+' interval ('+v.tf+') for '+v.range.toUpperCase()+'.');
@@ -5051,6 +5142,11 @@ function mkWindowNote(v){
     const when=ended===iso?iso+' ('+mkAge(v.staleAge)+' ago)':ended+' ('+iso+', '+mkAge(v.staleAge)+' ago)';
     const kind=v.mode==='live'?'live quote':v.source==='cache'?'cached close':'stored interval';
     notes.push('Stale data: latest '+kind+' ended '+when+'. Showing the most recent stored '+v.range.toUpperCase()+' window; no newer data is stored.');
+  }else if(v.mode==='live'&&v.liveShort&&v.liveStart!=null){
+    const iso=mkIso(v.liveStart), since=typeof fmtTime==='function'?fmtTime(v.liveStart*1000):iso;
+    const when=since===iso?iso:since+' ('+iso+')';
+    const cov=v.liveTotal<=1?'only 1 quote (at '+when+')':'only '+mkSpanText(v.liveSpan)+' (since '+when+')';
+    notes.push(v.range.toUpperCase()+' selected, but the retained in-memory live tail covers '+cov+'. Showing all '+v.rows.length+' retained live quote'+(v.rows.length===1?'':'s')+'.');
   }else if(v.partialCoverage&&v.archStart!=null){
     const iso=mkIso(v.archStart), since=typeof fmtTime==='function'?fmtTime(v.archStart*1000):iso;
     const when=since===iso?iso:since+' ('+iso+')';
@@ -5076,9 +5172,21 @@ function mkLegend(v){
   if(v.gaps.length&&v.mode!=='live') parts.push(['···','gap','No stored interval']);
   return parts.map(([glyph,cls,label])=>'<span><b class="mk-legend-glyph '+cls+'" aria-hidden="true">'+esc(glyph)+'</b>'+esc(label)+'</span>').join('');
 }
+function mkChartKey(v){
+  const live=v.mode==='live';
+  const rowsKey=v.rows.map(c=>c.t+','+c.close+(live?'':','+(c.open??'')+','+(c.high??'')+','+(c.low??'')+','+(c.volume??'')+','+(c.source||''))).join(';');
+  const gapsKey=v.gaps.map(g=>g[0]+'-'+g[1]).join(';');
+  const emptyKey=v.rows.length?'':'|'+mkEmpty(v)+'|'+mkEmptyDetail(v);
+  return v.mode+(live?'':'|'+v.range)+'|'+v.source+'|'+v.tf+'|'+v.x0+'|'+v.x1+'|'+v.maxVol+'|'+
+    (mkReducedMotion()?1:0)+'|'+(typeof TZ==='string'?TZ:'')+'|'+(typeof clockChoice==='string'?clockChoice:'')+
+    '|'+rowsKey+'|'+gapsKey+emptyKey;
+}
 function mkDrawTime(v){
   const s=v.rows.length?mkYScale(v):null, r=mkRound, live=v.mode==='live';
   MK.scale=s;
+  const key=mkChartKey(v), chartEl=document.getElementById('mk-chart');
+  if(MK.chartKey===key&&(!v.rows.length||!!(chartEl&&chartEl.innerHTML))) return;
+  MK.chartKey=key;
   const delta=s?(s.hi-s.lo)/4:0, dp=Math.min(6,Math.max(2,Math.ceil(-Math.log10(delta))+1));
   const axis=t=>t>=1000?mkCompact(t):'$'+(t<.001?t.toExponential(2):t.toFixed(dp));
   const seen=new Set(), ticks=s?[0,1,2,3].map(k=>s.lo+delta*(k+.5))
@@ -5093,9 +5201,11 @@ function mkDrawTime(v){
   if(badge){
     if(live&&s&&v.rows.length){
       const head=v.rows[v.rows.length-1], hy=r(s.y(head.close)/MK_H*100);
-      badge.hidden=false; badge.textContent=mkUsd(head.close);
-      if(badge.style) badge.style.top=Math.max(8,Math.min(92,hy))+'%';
-    }else badge.hidden=true;
+      const txt=mkUsd(head.close), topPct=Math.max(8,Math.min(92,hy))+'%';
+      if(badge.hidden) badge.hidden=false;
+      if(badge.textContent!==txt) badge.textContent=txt;
+      if(badge.style&&badge.style.top!==topPct) badge.style.top=topPct;
+    }else if(!badge.hidden) badge.hidden=true;
   }
   const showLane=live?v.rows.length>0:v.maxVol!=null;
   mkHide('mk-lane',!showLane);
@@ -5103,8 +5213,8 @@ function mkDrawTime(v){
   mkHTML('mk-vl',live&&showLane?'<span style="top:50%">Quotes</span>':!live&&showLane?(v.maxVol?'<span style="top:'+(MK_VTOP/MK_VH*100)+'%">'+mkCompact(v.maxVol)+'</span>':'')+
     '<span style="top:100%">'+mkCompact(0)+'</span>':'');
   mkHTML('mk-xl',v.x1>v.x0&&(v.rows.length||v.gaps.length)?[0,1,2,3,4].map(k=>{
-    const t=v.x0+(v.x1-v.x0)*k/4;
-    const label=live?mkFmt(t,{hour:'numeric',minute:'2-digit',second:v.x1-v.x0<300?'2-digit':undefined}):mkTick(t,v.range,v.x1-v.x0);
+    const t=v.x0+(v.x1-v.x0)*k/4, span=v.x1-v.x0;
+    const label=live?(span>=86400?mkFmt(t,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):mkFmt(t,{hour:'numeric',minute:'2-digit',second:span<300?'2-digit':undefined})):mkTick(t,v.range,span);
     const day=!live&&v.range==='24h'&&(k===0||k===4)?mkFmt(t,{weekday:'short'})+' ':'';
     return '<span style="left:'+(k*25)+'%">'+esc(day+label)+'</span>';
   }).join(''):v.rows.length===1?'<span style="left:50%;transform:translateX(-50%)">'+esc(live?mkFmt(v.rows[0].t,{hour:'numeric',minute:'2-digit',second:'2-digit'}):mkTick(v.rows[0].t,v.range,v.step))+'</span>':'');
@@ -5137,8 +5247,8 @@ function mkRender(){
   if(!toTape) mkDrawTime(v);
   else MK.scale=null;
   mkSet('mk-view-title',meta.title);
-  const grain=live?'Observation time':v.source==='cache'?'Cached timestamps':tfName(v.tf)+' buckets · '+v.tf;
-  mkSet('mk-grain',v.stale?grain+' · stale window':grain);
+  const grain=live?mkLiveGrain(v):v.source==='cache'?'Cached timestamps':tfName(v.tf)+' buckets · '+v.tf;
+  mkSet('mk-grain',!live&&v.stale?grain+' · stale window':grain);
   const cachedMeaning=v.mode==='tape'?'The tape shows cached closes only; there is no open for a move.':'Dots are cached close fields, not full intervals.';
   mkSet('mk-meaning',v.source==='cache'?cachedMeaning+' Interval length and finality are not reported.':meta.meaning);
   mkHTML('mk-legend',mkLegend(v));
@@ -5146,11 +5256,7 @@ function mkRender(){
   mkHide('mk-window-note',!note);
   mkSet('mk-window-note',note);
   mkHide('mk-live-bar',!live);
-  if(live){
-    const lb=mkLiveBarText(v);
-    mkHTML('mk-live-bar','<span class="mk-watch-pill '+(lb.watched?'is-watched':'is-idle')+'"><i class="mk-watch-dot" aria-hidden="true"></i>'+esc(lb.cad)+'</span>'+
-      '<span>Last update: '+esc(lb.upd)+esc(lb.rmNote)+'</span>');
-  }
+  if(live) mkUpdateLiveBar(v);
   mkSet('mk-source',mkSourceText(v)+(!live&&MK.err&&v.rows.length?' '+MK.err:''));
   mkSet('mk-xcap',v.stops.length?(toTape?'Tile time: ': 'Time axis: ')+
     (live?'quote timestamp':v.source==='cache'?'cache timestamp':'interval start')+', '+zone+'.'+(toTape?'':' Right axis: USD.'):'');
@@ -5158,10 +5264,9 @@ function mkRender(){
   mkSet('mk-range-last',mkUsd(last?.close));
   mkSet('mk-range-kind',!last?'':last.live?'latest recorded quote':last.cache?'latest cached close':last.source==='taostats'?'latest pool sample':'latest stored close');
   const n=v.rows.length, g=v.gaps.length;
-  const liveInfo=(n?n+' recorded quote'+(n===1?'':'s')+' in range. ':'')+(MK.liveLoaded?mkLiveStatus():MK.liveErr?'Could not refresh live quotes.':'');
   const histInfo=(n?n+(v.source==='archive'?' stored interval':' cached close')+(n===1?'':'s')+'. ':'')+
     (g?g+' gap'+(g===1?'':'s')+'. ':'')+(v.carried?v.carried+' carried interval'+(v.carried===1?'':'s')+' (no trade) not drawn.':'');
-  mkSet('mk-info',live?liveInfo:histInfo);
+  mkSet('mk-info',live?mkLiveInfoText(v):histInfo);
   const a=MK.arch[v.tf];
   mkHide('mk-provenance',!a||live);
   mkSet('mk-source-detail',!a||live?'':[
@@ -5245,6 +5350,7 @@ function mkReadFields(v,c,i){
     fields.push(['Open to close',m?m.label+' · '+m.text:'Move unavailable']);
   }
   fields.push(['Kind',d.candle],['Source',d.src]);
+  if(v.mode==='live') fields.push(['Range',mkLiveRangeSummary(v)]);
   if(c.taoUsdSource) fields.push(['TAO/USD conversion source',c.taoUsdSource]);
   if(c.endpoint) fields.push(['RPC endpoint',d.endpoint]);
   if(sample) fields.push(['State',d.state]);
@@ -5289,8 +5395,9 @@ function mkTipContent(v,c){
 function mkTipRender(v,c,active,x){
   const tip=document.getElementById('mk-tip'); if(!tip) return;
   const html=active?mkTipContent(v,c):null;
-  if(!html){ tip.hidden=true; if(tip.innerHTML) tip.innerHTML=''; return; }
-  tip.innerHTML=html; tip.hidden=false;
+  if(!html){ if(!tip.hidden) tip.hidden=true; if(tip.innerHTML) tip.innerHTML=''; return; }
+  if(tip.innerHTML!==html) tip.innerHTML=html;
+  if(tip.hidden) tip.hidden=false;
   const isTape=v.mode==='tape';
   if(tip.classList&&tip.classList.toggle) tip.classList.toggle('mk-tip-tape',isTape);
   if(!tip.style) return;
@@ -5466,48 +5573,91 @@ function mkLoad(){
 /* the live tail and the pool state. It never starts a price fetch: the
    server polls on its own and this reads what it stored */
 function mkLoadLive(){
-  if(document.hidden){ MK.watched=false; if(MK_MODE==='live'&&MK.view) mkRender(); return Promise.resolve(); }
+  if(document.hidden){
+    const wasWatched=MK.watched;
+    MK.watched=false;
+    if(MK_MODE==='live'&&MK.view&&wasWatched) mkUpdateLiveBar(MK.view);
+    return Promise.resolve();
+  }
+  const seq=(MK.liveSeq=(MK.liveSeq||0)+1);
+  const wasWatched=MK.watched;
   MK.liveAt=Date.now(); MK.liveLoading=true; MK.watched=true;
   return fetch('/api/price-live?watch=1',{cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
     .then(d=>{
+      if(seq!==MK.liveSeq) return;
       if(!d||!Array.isArray(d.points)) throw new Error('bad live data');
-      const prevPts=MK.live||[], prevLast=prevPts.length?prevPts[prevPts.length-1]:null;
-      const nextPts=d.points, nextLast=nextPts.length?nextPts[nextPts.length-1]:null;
-      const isNew=!!(nextLast&&MK.liveLoaded&&nextLast.t>MK.lastLiveTs);
-      if(nextLast&&nextLast.t>MK.lastLiveTs){
+      const prevPts=mkValidLive(MK.live), prevLast=prevPts.length?prevPts[prevPts.length-1]:null;
+      const prevSig=mkLiveDataSig(prevPts), prevPoolSig=mkPoolSig(MK.pool), prevInterval=MK.interval;
+      const wasLoaded=!!MK.liveLoaded, hadErr=!!MK.liveErr;
+      const merged=mkMergeLive(prevPts,d.points);
+      const nextLast=merged.length?merged[merged.length-1]:null;
+      const nextSig=mkLiveDataSig(merged), nextPool=d.pool||null, nextPoolSig=mkPoolSig(nextPool);
+      const nextInterval=d.intervalSeconds;
+      const prevTs=Math.max(MK.lastLiveTs||0,prevLast?prevLast.t:0);
+      const isNew=!!(nextLast&&wasLoaded&&nextLast.t>prevTs);
+      if(nextLast){
         if(isNew){
           const prevClose=prevLast?prevLast.close:null;
           const dir=prevClose==null?'flat':nextLast.close>prevClose?'up':nextLast.close<prevClose?'down':'flat';
-          MK.liveNew={t:nextLast.t,prevT:prevLast?prevLast.t:0,prevClose,close:nextLast.close,dir,at:Date.now()};
+          MK.liveNew={t:nextLast.t,prevT:prevLast?prevLast.t:0,prevClose,close:nextLast.close,dir,at:Date.now(),drawn:false};
+        }else if(!wasLoaded){
+          MK.liveNew=null;
         }
-        MK.lastLiveTs=nextLast.t;
+        if(nextLast.t>(MK.lastLiveTs||0)) MK.lastLiveTs=nextLast.t;
+      }else{
+        MK.liveNew=null;
+        MK.lastLiveTs=0;
       }
-      MK.live=nextPts; MK.pool=d.pool||null; MK.interval=d.intervalSeconds; MK.liveLoaded=true; MK.liveLoading=false; MK.liveErr=false;
-      mkRender();
-      if(isNew){ mkFlash('mk-range-last',MK.liveNew.dir); mkFlash('mk-last',MK.liveNew.dir); mkFlash('mk-live-badge',MK.liveNew.dir); }
-    }).catch(()=>{ MK.liveLoading=false; MK.liveErr=true; if(MK_MODE==='live') mkRender(); });
+      const dataChanged=nextSig!==prevSig;
+      const metaChanged=nextPoolSig!==prevPoolSig||nextInterval!==prevInterval||!wasLoaded||hadErr||wasWatched!==MK.watched;
+      MK.live=merged; MK.pool=nextPool; MK.interval=nextInterval;
+      MK.liveLoaded=true; MK.liveLoading=false; MK.liveErr=false;
+      if(dataChanged||!wasLoaded||hadErr){
+        mkRender();
+        if(isNew){
+          if(MK_MODE==='live'){
+            mkFlash('mk-range-last',MK.liveNew.dir);
+            mkFlash('mk-live-badge',MK.liveNew.dir);
+          }
+          mkFlash('mk-last',MK.liveNew.dir);
+        }
+      }else if(metaChanged){
+        if(MK_MODE==='live'&&MK.view){
+          mkUpdateLiveBar(MK.view);
+          mkSet('mk-info',mkLiveInfoText(MK.view));
+        }
+      }else if(MK_MODE==='live'&&MK.view){
+        mkUpdateLiveBar(MK.view);
+      }
+    }).catch(()=>{
+      if(seq!==MK.liveSeq) return;
+      const hadErr=!!MK.liveErr;
+      MK.liveLoading=false; MK.liveErr=true;
+      if(MK_MODE==='live'&&(!hadErr||!MK.view)) mkRender();
+    });
 }
 function mkLiveTick(){
   const el=document.getElementById('section-markets');
   const on=!document.hidden&&el&&el.classList&&el.classList.contains('active');
+  const wasWatched=MK.watched;
   MK.watched=!!on;
   if(on){
     mkLoadLive();
     if(typeof taoLoadLive==='function') taoLoadLive();
   }else{
-    if(MK_MODE==='live'&&MK.view) mkRender();
-    if(typeof taoRender==='function'&&typeof TAO!=='undefined'&&TAO.view&&TAO.view.effectiveLive) taoRender();
+    if(MK_MODE==='live'&&MK.view&&(wasWatched||document.hidden)) mkUpdateLiveBar(MK.view);
+    if(typeof taoUpdateLiveBar==='function'&&typeof TAO!=='undefined'&&TAO.view&&TAO.view.effectiveLive&&(wasWatched||document.hidden)) taoUpdateLiveBar(TAO.view);
   }
 }
 function mkSelectView(mode){
   if(!Object.hasOwn(MK_MODES,mode)||mode===MK_MODE) return;
-  MK_MODE=mode; MK.idx=-1; MK.gap=-1; MK.hover=false;
+  MK_MODE=mode; MK.idx=-1; MK.gap=-1; MK.hover=false; MK.liveNew=null;
   try{ localStorage.setItem(MK_MODE_KEY,mode); }catch(_){}
   mkRender();
 }
 function mkSelect(range){
   if(!Object.hasOwn(MK_RANGES,range)) return;
-  MK_RANGE=range; MK.idx=-1; MK.gap=-1; MK.hover=false; MK.err='';
+  MK_RANGE=range; MK.idx=-1; MK.gap=-1; MK.hover=false; MK.err=''; MK.liveNew=null;
   mkRender();
   return mkLoad();
 }
@@ -5965,7 +6115,7 @@ const TAO_MODE_KEY='urwebdash.markets.tao.view';
 const TAO_FIELDS=['asset','source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','price_source','interval_state'];
 let TAO_RANGE='24h', TAO_MODE='close';
 try{ const saved=localStorage.getItem(TAO_MODE_KEY); if(Object.hasOwn(MK_MODES,saved)) TAO_MODE=saved; }catch(_){}
-let TAO={arch:{},raw:null,view:null,scale:null,idx:-1,gap:-1,hover:false,seq:0,err:'',loadedAt:0,now:0,live:[],current:null,liveLoaded:false,liveLoading:false,liveErr:false,interval:30,cgLatency:null,cgChecked:0,lastLiveTs:0,liveNew:null,tapeView:null,tapePage:0};
+let TAO={arch:{},raw:null,view:null,scale:null,idx:-1,gap:-1,hover:false,seq:0,liveSeq:0,err:'',loadedAt:0,now:0,live:[],current:null,liveLoaded:false,liveLoading:false,liveErr:false,interval:30,cgLatency:null,cgChecked:0,lastLiveTs:0,liveNew:null,tapeView:null,tapePage:0,chartKey:''};
 function taoNow(){ return TAO.now||Math.floor(Date.now()/1000); }
 function taoTfName(tf){ return tf==='30m'?'30-minute':tfName(tf); }
 function taoCurrentQuote(){
@@ -5997,16 +6147,19 @@ function taoView(range,nowSec){
   }
   const hasStoredHistory=all.length>0;
   let source=history.length?'archive':'none';
-  const rawLive=(TAO.live||[]).filter(p=>p&&Number.isSafeInteger(p.t)&&p.t<=nowSec&&mkPx(p.close)!=null)
+  const rawLive=mkValidLive(TAO.live)
     .map(p=>({...p,timeframe:'live',open:null,high:null,low:null,volume:null,live:true,source:p.source||'coingecko'})).sort((a,b)=>a.t-b.t);
   const cur=taoCurrentQuote();
   if(cur&&!rawLive.some(p=>p.t===cur.t)) rawLive.push({...cur,timeframe:'live',open:null,high:null,low:null,volume:null,live:true});
   rawLive.sort((a,b)=>a.t-b.t);
-  let quotes=rawLive.filter(p=>p.t>=liveFrom);
-  let liveStale=false, liveStaleEnd=0, liveStaleAge=0, liveFromOut=liveFrom, liveToOut=nowSec;
+  const liveEnd=rawLive.length?rawLive[rawLive.length-1].t:null;
+  const liveAnchor=liveEnd!=null?Math.max(nowSec,liveEnd):nowSec;
+  const liveWinFrom=R.span?liveAnchor-R.span:-Infinity;
+  let quotes=rawLive.filter(p=>p.t>=liveWinFrom);
+  let liveStale=false, liveStaleEnd=0, liveStaleAge=0, liveFromOut=liveWinFrom, liveToOut=liveAnchor;
   if(!quotes.length&&R.span&&rawLive.length){
-    const latestT=rawLive[rawLive.length-1].t;
-    liveStale=true; liveStaleEnd=latestT; liveStaleAge=Math.max(0,nowSec-latestT);
+    const latestT=liveEnd;
+    liveStale=true; liveStaleEnd=latestT; liveStaleAge=Math.max(0,liveAnchor-latestT);
     liveToOut=latestT; liveFromOut=latestT-R.span;
     quotes=rawLive.filter(p=>p.t>=liveFromOut&&p.t<=liveToOut);
   }
@@ -6026,7 +6179,7 @@ function taoPresent(raw,mode){
   const first=rows[0], last=rows[rows.length-1], gaps=[];
   let x0=Number.isFinite(winFrom)?winFrom:(first?first.t:winTo), x1=winTo;
   if(effectiveLive&&first){
-    x0=first.t; x1=stale?last.t:Math.max(winTo,last.t);
+    x0=first.t; x1=stale||(winTo-last.t<=MK_LIVE_GAP)?last.t:Math.max(winTo,last.t);
     rows.forEach((c,i)=>{ const next=rows[i+1]?.t??x1; if(next-c.t>MK_LIVE_GAP) gaps.push([c.t,next]); });
   }else if(!effectiveLive&&source==='archive'){
     const gridFrom=R.span?Math.min(Math.ceil(winFrom/raw.step)*raw.step,first?.t??Infinity):x0;
@@ -6062,7 +6215,7 @@ function taoLiveSegments(v,s){
   const head=v.rows[v.rows.length-1], hx=r(mkMarkX(v,head)), hy=r(s.y(head.close));
   out+=mkStroke('mk-live-ref','M0 '+hy+' H'+MK_W);
   const reduced=mkReducedMotion();
-  const isNew=TAO.liveNew&&TAO.liveNew.t===head.t;
+  const isNew=!!(TAO.liveNew&&TAO.liveNew.t===head.t&&!TAO.liveNew.drawn);
   if(isNew&&!reduced&&v.rows.length>1){
     const prev=v.rows[v.rows.length-2];
     if(head.t-prev.t<=MK_LIVE_GAP){ const seg='M'+r(mkMarkX(v,prev))+' '+r(s.y(prev.close))+' L'+hx+' '+hy; out+=mkStroke('mk-live-trail',seg)+mkLiveExtend(seg); }
@@ -6072,11 +6225,39 @@ function taoLiveSegments(v,s){
     if(isNew) out+=mkStroke('mk-live-head-burst','M'+hx+' '+hy+' h0');
   }
   out+=mkStroke('mk-live-head-ring','M'+hx+' '+hy+' h0')+mkStroke('mk-live-head-core','M'+hx+' '+hy+' h0');
+  if(isNew) TAO.liveNew.drawn=true;
   return out;
+}
+function taoUpdateLiveBar(v){
+  const bar=document.getElementById('tao-live-bar'); if(!bar) return;
+  const lb=mkLiveBarText(v);
+  const pillCls='mk-watch-pill '+(lb.watched?'is-watched':'is-idle');
+  const updTxt='Last update: '+lb.upd+lb.rmNote;
+  const pillEl=bar.querySelector?bar.querySelector('.mk-watch-pill'):null;
+  const cadEl=bar.querySelector?bar.querySelector('.mk-watch-cad'):null;
+  const updEl=bar.querySelector?bar.querySelector('.mk-live-upd'):null;
+  if(pillEl&&cadEl&&updEl){
+    if(pillEl.className!==pillCls) pillEl.className=pillCls;
+    if(cadEl.textContent!==lb.cad) cadEl.textContent=lb.cad;
+    if(updEl.textContent!==updTxt) updEl.textContent=updTxt;
+    return;
+  }
+  mkHTML('tao-live-bar','<span class="'+pillCls+'"><i class="mk-watch-dot" aria-hidden="true"></i><span class="mk-watch-cad">'+esc(lb.cad)+'</span></span>'+
+    '<span class="mk-live-upd">'+esc(updTxt)+'</span>');
+}
+function taoChartKey(v){
+  const live=v.effectiveLive;
+  const rowsKey=v.rows.map(c=>c.t+','+c.close+(live?'':','+(c.open??'')+','+(c.high??'')+','+(c.low??''))).join(';');
+  const gapsKey=v.gaps.map(g=>g[0]+'-'+g[1]).join(';');
+  return (live?'live':v.mode)+(live?'':'|'+v.range)+'|'+v.source+'|'+v.tf+'|'+v.x0+'|'+v.x1+'|'+
+    (mkReducedMotion()?1:0)+'|'+(typeof TZ==='string'?TZ:'')+'|'+(typeof clockChoice==='string'?clockChoice:'')+'|'+rowsKey+'|'+gapsKey;
 }
 function taoDrawTime(v){
   const s=v.rows.length?mkYScale(v):null, r=mkRound, live=v.effectiveLive;
   TAO.scale=s;
+  const key=taoChartKey(v), chartEl=document.getElementById('tao-chart');
+  if(TAO.chartKey===key&&(!v.rows.length||!!(chartEl&&chartEl.innerHTML))) return;
+  TAO.chartKey=key;
   const delta=s?(s.hi-s.lo)/4:0, dp=Math.min(4,Math.max(2,Math.ceil(-Math.log10(delta||1))+1));
   const axis=t=>'$'+t.toFixed(dp);
   const seen=new Set(), ticks=s?[0,1,2,3].map(k=>s.lo+delta*(k+.5)).map(t=>[r(s.y(t)),axis(t)]).filter(([,l])=>!seen.has(l)&&seen.add(l)):[];
@@ -6225,11 +6406,7 @@ function taoRender(){
     (v.stale&&v.staleEnd?'Stale TAO data: latest stored interval ended '+mkIso(v.staleEnd)+' ('+mkAge(v.staleAge)+' ago).':'');
   mkHide('tao-window-note',!note); mkSet('tao-window-note',note);
   mkHide('tao-live-bar',!v.effectiveLive);
-  if(v.effectiveLive){
-    const lb=mkLiveBarText(v);
-    mkHTML('tao-live-bar','<span class="mk-watch-pill '+(lb.watched?'is-watched':'is-idle')+'"><i class="mk-watch-dot" aria-hidden="true"></i>'+esc(lb.cad)+'</span>'+
-      '<span>Last update: '+esc(lb.upd)+esc(lb.rmNote)+'</span>');
-  }
+  if(v.effectiveLive) taoUpdateLiveBar(v);
   mkSet('tao-xcap',v.stops.length?'Time axis: '+(v.effectiveLive?'quote timestamp':'interval start')+', '+zone+'. Right axis: USD.':'');
   const last=v.rows[v.rows.length-1];
   mkSet('tao-range-last',mkUsd(last?.close));
@@ -6298,38 +6475,71 @@ function taoLoad(){
 }
 function taoLoadLive(){
   if(document.hidden) return Promise.resolve();
+  const seq=(TAO.liveSeq=(TAO.liveSeq||0)+1);
   TAO.liveLoading=true;
   return fetch('/api/tao-live?watch=1',{cache:'no-store'})
     .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
     .then(d=>{
+      if(seq!==TAO.liveSeq) return;
       if(!d||!Array.isArray(d.points)) throw new Error('bad tao live');
-      const prevPts=TAO.live||[], prevLast=prevPts.length?prevPts[prevPts.length-1]:null;
-      const nextPts=d.points, nextLast=nextPts.length?nextPts[nextPts.length-1]:null;
-      const isNew=!!(nextLast&&TAO.liveLoaded&&nextLast.t>TAO.lastLiveTs);
-      if(nextLast&&nextLast.t>TAO.lastLiveTs){
+      const prevPts=mkValidLive(TAO.live), prevLast=prevPts.length?prevPts[prevPts.length-1]:null;
+      const prevSig=mkLiveDataSig(prevPts);
+      const prevCur=TAO.current?TAO.current.t+':'+TAO.current.close:'';
+      const prevMeta=(TAO.interval||30)+'|'+(TAO.cgLatency??'')+'|'+(TAO.cgChecked||0);
+      const wasLoaded=!!TAO.liveLoaded, hadErr=!!TAO.liveErr;
+      const merged=mkMergeLive(prevPts,d.points);
+      const nextLast=merged.length?merged[merged.length-1]:null;
+      const nextSig=mkLiveDataSig(merged);
+      const nextCur=d.current?d.current.t+':'+d.current.close:'';
+      const nextInterval=d.intervalSeconds||30, nextLat=d.coingeckoLatency??null, nextChk=d.coingeckoChecked||0;
+      const nextMeta=nextInterval+'|'+(nextLat??'')+'|'+nextChk;
+      const prevTs=Math.max(TAO.lastLiveTs||0,prevLast?prevLast.t:0);
+      const isNew=!!(nextLast&&wasLoaded&&nextLast.t>prevTs);
+      if(nextLast){
         if(isNew){
           const prevClose=prevLast?prevLast.close:null;
           const dir=prevClose==null?'flat':nextLast.close>prevClose?'up':nextLast.close<prevClose?'down':'flat';
-          TAO.liveNew={t:nextLast.t,prevClose,close:nextLast.close,dir};
+          TAO.liveNew={t:nextLast.t,prevClose,close:nextLast.close,dir,drawn:false};
+        }else if(!wasLoaded){
+          TAO.liveNew=null;
         }
-        TAO.lastLiveTs=nextLast.t;
+        if(nextLast.t>(TAO.lastLiveTs||0)) TAO.lastLiveTs=nextLast.t;
+      }else{
+        TAO.liveNew=null;
+        TAO.lastLiveTs=0;
       }
-      TAO.live=nextPts; TAO.current=d.current||null; TAO.interval=d.intervalSeconds||30;
-      TAO.cgLatency=d.coingeckoLatency??null; TAO.cgChecked=d.coingeckoChecked||0;
+      const dataChanged=nextSig!==prevSig||nextCur!==prevCur;
+      const metaChanged=nextMeta!==prevMeta;
+      TAO.live=merged; TAO.current=d.current||null; TAO.interval=nextInterval;
+      TAO.cgLatency=nextLat; TAO.cgChecked=nextChk;
       TAO.liveLoaded=true; TAO.liveLoading=false; TAO.liveErr=false;
-      taoRender();
-      if(isNew){ mkFlash('tao-range-last',TAO.liveNew.dir); mkFlash('tao-live-badge',TAO.liveNew.dir); }
-    }).catch(()=>{ TAO.liveLoading=false; TAO.liveErr=true; taoRender(); });
+      if(dataChanged||!wasLoaded||hadErr){
+        taoRender();
+        if(isNew){ mkFlash('tao-range-last',TAO.liveNew.dir); mkFlash('tao-live-badge',TAO.liveNew.dir); }
+      }else if(metaChanged){
+        const latTxt=TAO.cgLatency!=null?TAO.cgLatency+' ms':'never measured';
+        const chkTxt=TAO.cgChecked?tfWhen(TAO.cgChecked)+' ('+mkIso(TAO.cgChecked)+')':'never checked';
+        mkSet('tao-status','CoinGecko TAO/USD latency: '+latTxt+' · Last checked: '+chkTxt+' · Poll interval: '+(TAO.interval||30)+' s.');
+        if(TAO.view&&TAO.view.effectiveLive) taoUpdateLiveBar(TAO.view);
+      }else if(TAO.view&&TAO.view.effectiveLive){
+        taoUpdateLiveBar(TAO.view);
+      }
+    }).catch(()=>{
+      if(seq!==TAO.liveSeq) return;
+      const hadErr=!!TAO.liveErr;
+      TAO.liveLoading=false; TAO.liveErr=true;
+      if(!hadErr||!TAO.view) taoRender();
+    });
 }
 function taoSelectView(mode){
   if(!Object.hasOwn(MK_MODES,mode)||mode===TAO_MODE) return;
-  TAO_MODE=mode; TAO.idx=-1; TAO.gap=-1; TAO.hover=false;
+  TAO_MODE=mode; TAO.idx=-1; TAO.gap=-1; TAO.hover=false; TAO.liveNew=null;
   try{ localStorage.setItem(TAO_MODE_KEY,mode); }catch(_){}
   taoRender();
 }
 function taoSelect(range){
   if(!Object.hasOwn(TAO_RANGES,range)) return;
-  TAO_RANGE=range; TAO.idx=-1; TAO.gap=-1; TAO.hover=false;
+  TAO_RANGE=range; TAO.idx=-1; TAO.gap=-1; TAO.hover=false; TAO.liveNew=null;
   taoRender(); return taoLoad();
 }
 function taoOpen(){ taoRender(); taoLoadLive(); return taoLoad(); }

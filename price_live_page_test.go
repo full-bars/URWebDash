@@ -139,14 +139,304 @@ func TestHandlePriceLive(t *testing.T) {
 	rec := httptest.NewRecorder()
 	handlePriceLive(rec, httptest.NewRequest("GET", "/api/price-live", nil))
 	var got struct {
-		Points   []liveTailPoint `json:"points"`
-		Interval int             `json:"intervalSeconds"`
-		Pool     rpcPoolStatus   `json:"pool"`
+		Points    []liveTailPoint `json:"points"`
+		MaxPoints int             `json:"maxPoints"`
+		Interval  int             `json:"intervalSeconds"`
+		Pool      rpcPoolStatus   `json:"pool"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Points) != 1 || got.Points[0].Endpoint != "A" || got.Interval != 30 {
+	if len(got.Points) != 1 || got.Points[0].Endpoint != "A" || got.Interval != 30 || got.MaxPoints != liveTailMax {
 		t.Fatalf("payload = %s", strings.TrimSpace(rec.Body.String()))
 	}
+}
+
+/* /api/price-live serves all retained points in the in-memory ring (even >6h old) so 24H/7D/ALL work honestly */
+func TestHandlePriceLiveReturnsFullRetainedTail(t *testing.T) {
+	liveTail.reset()
+	t.Cleanup(liveTail.reset)
+	now := time.Now().UTC().Truncate(time.Second)
+	doc := priceDoc{AlphaUSD: 0.88, Source: "bittensor-rpc (OnFinality)", SourceEndpoint: "OnFinality", Block: 42}
+	liveTail.add(doc, now.Add(-10*time.Hour))
+	liveTail.add(priceDoc{AlphaUSD: 0.90, Source: doc.Source, SourceEndpoint: doc.SourceEndpoint, Block: 43}, now.Add(-2*time.Hour))
+	liveTail.add(priceDoc{AlphaUSD: 0.92, Source: doc.Source, SourceEndpoint: doc.SourceEndpoint, Block: 44}, now.Add(-10*time.Minute))
+
+	rec := httptest.NewRecorder()
+	handlePriceLive(rec, httptest.NewRequest("GET", "/api/price-live", nil))
+	var got struct {
+		Points    []liveTailPoint `json:"points"`
+		MaxPoints int             `json:"maxPoints"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Points) != 3 || got.Points[0].T != now.Add(-10*time.Hour).Unix() || got.MaxPoints != liveTailMax {
+		t.Fatalf("got %d points (max=%d), want 3 starting 10h ago: %+v", len(got.Points), got.MaxPoints, got.Points)
+	}
+}
+
+// Verify Live Quotes range filtering (1H/24H/7D/30D/90D/ALL), honest short-retention
+// labelling, zero redraw/animation on identical payloads (and during dashboard refresh),
+// visible append + redraw for genuinely new points (including slight clock skew and
+// incremental/out-of-order responses), and inert hover on gaps.
+func TestMarketsLiveQuotesRangesAndUpdates(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	code := priceSourcesJS(t) + sliceBetween(t, indexHTML, "/* ---- markets ---- */", "/* ---- end markets ---- */")
+	csvField := sliceBetween(t, indexHTML, "function prCsvField(v){", "function prCsv(rows){")
+	escFn := sliceBetween(t, indexHTML, "const esc=s=>", "\n")
+
+	runNode(t, node, escFn+`
+const assert = require('node:assert/strict');
+const TZ = 'UTC';
+let chartWrites = 0;
+const els = {};
+const mkEl = id => {
+  let _html = '';
+  const el = {
+    id, textContent: '', className: '', hidden: false, disabled: false, style: {},
+    attrs: {}, dataset: {}, offsetWidth: 100,
+    get innerHTML(){ return _html; },
+    set innerHTML(v){
+      if (id === 'mk-chart') chartWrites++;
+      _html = v;
+    },
+    setAttribute(k, v){ this.attrs[k] = v; },
+    querySelector(){ return null; },
+    getBoundingClientRect(){
+      if (id === 'mk-chart') return {left: 0, top: 10, width: 1000, height: 240, bottom: 250};
+      if (id === 'mk-vol') return {left: 0, top: 260, width: 1000, height: 58, bottom: 318};
+      return {left: 0, top: 0, width: 1000, height: 300, bottom: 300};
+    },
+    classList: {
+      set: new Set(),
+      add(...cs){ cs.forEach(c => this.set.add(c)); },
+      remove(...cs){ cs.forEach(c => this.set.delete(c)); },
+      contains(c){ return this.set.has(c); },
+      toggle(c, on){ on ? this.set.add(c) : this.set.delete(c); }
+    }
+  };
+  return el;
+};
+const rangeButtons = ['1h','24h','7d','30d','90d','ALL'].map(r => {
+  const b = mkEl('btn-' + r); b.dataset.r = r; return b;
+});
+const document = {
+  activeElement: null, hidden: false,
+  getElementById(id){ return els[id] || (els[id] = mkEl(id)); },
+  querySelectorAll(sel){ return sel === '#mk-ranges button' ? rangeButtons : []; }
+};
+const localStorage = {getItem(){ return null; }, setItem(){}};
+const window = {matchMedia(){ return {matches: false}; }};
+let D = {price: {}};
+let liveResponder = null;
+const fetch = url => {
+  if (url === '/api/price-live?watch=1') return liveResponder();
+  /* Archive/history background calls from mkSelect return empty without touching Live Quotes */
+  if (url.startsWith('/api/price-archive')) {
+    const tf = url.split('timeframe=')[1];
+    return Promise.resolve({ok: true, status: 200, json: async () => ({timeframe: tf, stepSeconds: 3600, candles: []})});
+  }
+  if (url.startsWith('/api/price-history')) {
+    return Promise.resolve({ok: true, status: 200, json: async () => []});
+  }
+  return Promise.reject(new Error('unexpected fetch: ' + url));
+};
+`+csvField+code+`
+
+const count = (id, cls) => (els[id].innerHTML.match(new RegExp('class="' + cls + '"', 'g')) || []).length;
+const q = (t, c, b = 100) => ({t, close: c, source: 'bittensor-rpc (OnFinality)', endpoint: 'OnFinality', block: b, taoUsdSource: 'coingecko'});
+
+(async () => {
+  const now = Date.UTC(2030, 6, 10, 12, 0, 0) / 1000;
+  MK.now = now;
+  MK_MODE = 'live';
+  document.getElementById('section-markets').classList.add('active');
+
+  /* 1. Range selection filters retained live-tail points (36h retained tail across 1H/24H/7D/30D/90D/ALL). */
+  const tail36h = [
+    q(now - 36 * 3600, 0.700, 1),
+    q(now - 30 * 3600, 0.705, 2),
+    q(now - 18 * 3600, 0.710, 3),
+    q(now - 6 * 3600,  0.715, 4),
+    q(now - 2400,      0.720, 5),
+    q(now - 1200,      0.724, 6),
+    q(now - 30,        0.728, 7),
+    q(now - 15,        0.729, 8),
+    q(now,             0.730, 9),
+  ];
+  liveResponder = () => Promise.resolve({ok: true, status: 200, json: async () => ({
+    points: JSON.parse(JSON.stringify(tail36h)),
+    intervalSeconds: 5,
+    pool: {active: 'OnFinality', standby: 'openTensor archive'}
+  })});
+  await mkLoadLive();
+
+  /* 1H filters to only the 5 points inside the last hour; full 1H covered so no short-retention warning. */
+  await mkSelect('1h');
+  assert.equal(MK.view.rows.length, 5, '1H keeps only quotes in last hour');
+  assert.equal(count('mk-chart', 'mk-quote'), 5, '1H renders 5 quote marks');
+  assert.equal(els['mk-window-note'].hidden, true, '1H covered by 36h tail needs no short-retention note');
+  assert.equal(rangeButtons.find(b => b.dataset.r === '1h').attrs['aria-pressed'], 'true');
+  assert.ok(els['mk-readout'].innerHTML.includes('1H (5 of 9 retained)'), '1H readout names filtered count: ' + els['mk-readout'].innerHTML);
+  assert.ok(els['mk-info'].textContent.includes('5 of 9 retained live quotes in 1H range'), '1H footer: ' + els['mk-info'].textContent);
+
+  /* 24H filters to the 7 points inside the last 24h; full 24H covered. */
+  await mkSelect('24h');
+  assert.equal(MK.view.rows.length, 7, '24H keeps 7 quotes in last 24 hours');
+  assert.equal(count('mk-chart', 'mk-quote'), 7, '24H renders 7 quote marks');
+  assert.equal(els['mk-window-note'].hidden, true, '24H covered by 36h tail needs no short-retention note');
+  assert.ok(els['mk-readout'].innerHTML.includes('24H (7 of 9 retained)'), '24H readout: ' + els['mk-readout'].innerHTML);
+  assert.ok(els['mk-info'].textContent.includes('7 of 9 retained live quotes in 24H range'), '24H footer: ' + els['mk-info'].textContent);
+
+  /* 7D, 30D, 90D exceed 36h retention: show all 9 retained points AND label honestly in banner, grain, readout, footer. */
+  for (const r of ['7d', '30d', '90d']) {
+    await mkSelect(r);
+    const R = r.toUpperCase();
+    assert.equal(MK.view.rows.length, 9, R + ' shows all 9 retained quotes');
+    assert.equal(count('mk-chart', 'mk-quote'), 9, R + ' renders 9 quote marks');
+    assert.equal(MK.view.liveShort, true, R + ' flags shorter retention');
+    assert.equal(els['mk-window-note'].hidden, false, R + ' shows honest short-retention banner');
+    assert.ok(els['mk-window-note'].textContent.includes(R + ' selected') && els['mk-window-note'].textContent.includes('1d 12h'),
+      R + ' banner text: ' + els['mk-window-note'].textContent);
+    assert.ok(els['mk-grain'].textContent.includes('1d 12h retained (< ' + R + ')'), R + ' grain: ' + els['mk-grain'].textContent);
+    assert.ok(els['mk-readout'].innerHTML.includes(R + ' (only 1d 12h retained in memory)'), R + ' readout: ' + els['mk-readout'].innerHTML);
+    assert.ok(els['mk-info'].textContent.includes('shorter than ' + R), R + ' footer: ' + els['mk-info'].textContent);
+  }
+
+  /* ALL shows all 9 retained quotes without a short-retention warning, labelled ALL retained. */
+  await mkSelect('ALL');
+  assert.equal(MK.view.rows.length, 9);
+  assert.equal(MK.view.liveShort, false);
+  assert.equal(els['mk-window-note'].hidden, true, 'ALL has no short-retention warning');
+  assert.ok(els['mk-grain'].textContent.includes('ALL retained (1d 12h)'), 'ALL grain: ' + els['mk-grain'].textContent);
+  assert.ok(els['mk-readout'].innerHTML.includes('ALL retained (1d 12h in memory)'), 'ALL readout: ' + els['mk-readout'].innerHTML);
+  assert.ok(els['mk-info'].textContent.includes('ALL retained range'), 'ALL footer: ' + els['mk-info'].textContent);
+
+  /* 2. Short 15-minute tail: even 1H and 24H honestly report shorter retention instead of silently showing identical UI. */
+  const shortTail = [q(now - 900, 0.720, 20), q(now - 450, 0.722, 21), q(now - 10, 0.725, 22), q(now, 0.726, 23)];
+  liveResponder = () => Promise.resolve({ok: true, status: 200, json: async () => ({
+    points: [], intervalSeconds: 5, pool: {active: 'OnFinality', standby: 'openTensor archive'}
+  })});
+  await mkLoadLive(); /* simulate server restart reset */
+  liveResponder = () => Promise.resolve({ok: true, status: 200, json: async () => ({
+    points: JSON.parse(JSON.stringify(shortTail)), intervalSeconds: 5, pool: {active: 'OnFinality', standby: 'openTensor archive'}
+  })});
+  await mkLoadLive();
+  await mkSelect('1h');
+  const note1h = els['mk-window-note'].textContent, info1h = els['mk-info'].textContent, ro1h = els['mk-readout'].innerHTML;
+  assert.equal(els['mk-window-note'].hidden, false);
+  assert.ok(note1h.includes('1H selected') && note1h.includes('15m'));
+  await mkSelect('24h');
+  assert.ok(els['mk-window-note'].textContent.includes('24H selected') && els['mk-window-note'].textContent !== note1h);
+  assert.notEqual(els['mk-info'].textContent, info1h, '24H footer visibly updates from 1H');
+  assert.notEqual(els['mk-readout'].innerHTML, ro1h, '24H readout visibly updates from 1H');
+
+  /* 3. Identical payload causes ZERO chart redraw, ZERO animation, and keeps hover state completely stable. */
+  await mkSelect('1h');
+  mkFocus(1); /* user inspecting quote #2 */
+  assert.equal(MK.idx, 1);
+  assert.equal(MK.hover, true);
+  assert.equal(els['mk-tip'].hidden, false);
+  for (const id of ['mk-range-last', 'mk-last', 'mk-live-badge']) {
+    els[id].classList.remove('mk-flash-up', 'mk-flash-down', 'mk-flash-flat');
+  }
+  const writesBeforeIdentical = chartWrites;
+  MK.now = now + 5; /* wall clock advances 5s while payload is identical */
+  await mkLoadLive();
+  MK.now = now + 10;
+  await mkLoadLive();
+  assert.equal(chartWrites, writesBeforeIdentical, 'identical /api/price-live payloads must not redraw #mk-chart');
+  for (const id of ['mk-range-last', 'mk-last', 'mk-live-badge']) {
+    assert.equal(els[id].classList.contains('mk-flash-up') || els[id].classList.contains('mk-flash-down') || els[id].classList.contains('mk-flash-flat'),
+      false, id + ' must not flash on identical payload');
+  }
+  assert.equal(MK.idx, 1, 'identical poll preserves selected quote index');
+  assert.equal(MK.hover, true, 'identical poll preserves hover state');
+  assert.equal(els['mk-tip'].hidden, false, 'identical poll keeps tooltip open');
+
+  /* 4. Genuinely new point appends to in-memory tail, recomputes view, and visibly updates the plot
+        (even when server timestamp is slightly ahead of client clock, or only the new point arrives). */
+  const newPoint = q(MK.now + 3, 0.734, 24); /* 3s ahead of browser clock */
+  liveResponder = () => Promise.resolve({ok: true, status: 200, json: async () => ({
+    points: [newPoint], /* incremental payload: must append to in-memory tail, not drop prior 4 points */
+    intervalSeconds: 5,
+    pool: {active: 'OnFinality', standby: 'openTensor archive'}
+  })});
+  const writesBeforeNew = chartWrites;
+  await mkLoadLive();
+  assert.equal(MK.live.length, 5, 'new point appended to existing 4-point in-memory tail');
+  assert.equal(MK.view.rows.length, 5, 'new point is NOT dropped by client clock skew and appears in view');
+  assert.equal(MK.view.rows[4].close, 0.734);
+  assert.equal(chartWrites, writesBeforeNew + 1, 'genuinely new point triggers exactly one chart redraw');
+  assert.equal(count('mk-chart', 'mk-quote'), 5, 'plot visibly renders 5th quote mark');
+  assert.equal(count('mk-chart', 'mk-live-extend'), 1, 'new real point animates segment extension');
+  assert.equal(count('mk-chart', 'mk-live-trail'), 1, 'new real point animates fading trail');
+  assert.equal(count('mk-chart', 'mk-live-head-burst'), 1, 'new real point animates head burst');
+  assert.equal(els['mk-live-badge'].textContent, mkUsd(0.734), 'live badge updates to new price');
+  assert.equal(els['mk-range-last'].textContent, mkUsd(0.734), 'header price updates to new price');
+  assert.ok(els['mk-live-badge'].classList.contains('mk-flash-up'), 'live badge flashes up');
+  /* Hovering quote #2 stayed stable across the append */
+  assert.equal(MK.idx, 1, 'appending new point keeps hovered earlier quote stable');
+  assert.equal(MK.hover, true);
+
+  /* Background dashboard refresh (renderMarkets) during in-flight animation must NOT rebuild #mk-chart */
+  const writesAfterNew = chartWrites;
+  renderMarkets();
+  assert.equal(chartWrites, writesAfterNew, 'renderMarkets must not rebuild #mk-chart while data is unchanged');
+
+  /* Another poll with the same new point causes ZERO redraw and ZERO flash */
+  els['mk-live-badge'].classList.remove('mk-flash-up');
+  await mkLoadLive();
+  assert.equal(chartWrites, writesAfterNew, 'repeated payload after new point causes zero redraw');
+  assert.equal(els['mk-live-badge'].classList.contains('mk-flash-up'), false, 'no repeat flash on identical payload');
+
+  /* Out-of-order (stale) async response must never clobber a newer live point */
+  let resolveStale;
+  liveResponder = () => new Promise(res => { resolveStale = res; });
+  const staleReq = mkLoadLive();
+  const newerPoint = q(newPoint.t + 5, 0.739, 25);
+  liveResponder = () => Promise.resolve({ok: true, status: 200, json: async () => ({
+    points: [...shortTail, newPoint, newerPoint], intervalSeconds: 5, pool: {active: 'OnFinality', standby: 'openTensor archive'}
+  })});
+  await mkLoadLive();
+  assert.equal(MK.view.rows.length, 6);
+  assert.equal(MK.view.rows[5].close, 0.739);
+  resolveStale({ok: true, status: 200, json: async () => ({
+    points: shortTail, intervalSeconds: 5, pool: {active: 'OnFinality'}
+  })});
+  await staleReq;
+  assert.equal(MK.view.rows.length, 6, 'stale response must not overwrite newer points');
+  assert.equal(MK.view.rows[5].close, 0.739);
+
+  /* 5. Hover on interior and trailing gaps stays inert in Live Quotes */
+  MK.now = newerPoint.t + 120; /* opens trailing gap (> 60s) */
+  MK.idx = -1; MK.hover = false;
+  mkRender();
+  assert.ok(MK.view.gaps.length >= 2, 'interior gap(s) + trailing gap present');
+  const xOf = t => (t - MK.view.x0) / (MK.view.x1 - MK.view.x0) * 1000;
+  const initRo = els['mk-readout'].innerHTML;
+  /* Hover interior gap between shortTail[0] (now-900) and shortTail[1] (now-450) */
+  mkPointer({clientX: xOf(now - 675), clientY: 120, pointerType: 'mouse'});
+  assert.equal(MK.idx, -1, 'interior live gap hover does not select a point');
+  assert.equal(els['mk-tip'].hidden, true, 'interior live gap produces no tooltip');
+  assert.equal(els['mk-over'].innerHTML, '', 'interior live gap produces no crosshair');
+  assert.equal(els['mk-plot'].classList.contains('is-hit'), false, 'interior live gap has no hit cursor');
+  assert.equal(els['mk-readout'].innerHTML, initRo, 'interior live gap leaves readout unchanged');
+  /* Hover trailing blank space after newerPoint */
+  mkPointer({clientX: xOf(newerPoint.t + 80), clientY: 120, pointerType: 'mouse'});
+  assert.equal(MK.idx, -1, 'trailing live gap hover does not select a point');
+  assert.equal(els['mk-tip'].hidden, true, 'trailing live gap produces no tooltip');
+  assert.equal(els['mk-over'].innerHTML, '', 'trailing live gap produces no crosshair');
+  assert.equal(els['mk-readout'].innerHTML, initRo, 'trailing live gap leaves readout unchanged');
+  /* Hover real contiguous live segment hits and shows tooltip/readout */
+  mkPointer({clientX: xOf(newerPoint.t), clientY: 120, pointerType: 'mouse'});
+  assert.equal(MK.idx, 5, 'hovering real live quote selects it');
+  assert.equal(els['mk-tip'].hidden, false);
+  assert.ok(els['mk-readout'].innerHTML.includes('$0.739'));
+})().catch(e => { console.error(e); process.exitCode = 1; });
+`)
 }
