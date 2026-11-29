@@ -28,9 +28,21 @@ type fakeConn struct {
 	pings   int
 	closed  bool
 	pingErr error
+	/* when set, every call waits for it or returns the context error */
+	stall chan struct{}
 }
 
-func (c *fakeConn) call(method string, params []any, out any) error {
+func (c *fakeConn) call(ctx context.Context, method string, params []any, out any) error {
+	c.mu.Lock()
+	stall := c.stall
+	c.mu.Unlock()
+	if stall != nil {
+		select {
+		case <-stall:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -50,6 +62,13 @@ func (c *fakeConn) call(method string, params []any, out any) error {
 	}
 	b, _ := json.Marshal(r.result)
 	return json.Unmarshal(b, out)
+}
+
+/* stallCalls makes every call on this connection wait until ch is closed */
+func (c *fakeConn) stallCalls(ch chan struct{}) {
+	c.mu.Lock()
+	c.stall = ch
+	c.mu.Unlock()
 }
 
 func (c *fakeConn) ping() error {
@@ -433,6 +452,199 @@ func TestPoolNonRateLimitErrorUsesNormalCooldown(t *testing.T) {
 	h.sel.mu.Unlock()
 	if ha.RateLimited || !ha.Down.Equal(h.clk.now().Add(rpcCooldown)) {
 		t.Fatalf("A health = %+v, want a plain failure", ha)
+	}
+}
+
+/* ---------- block rule, refill gate, caller deadline ---------- */
+
+/* setFakeBlock makes this connection report one head */
+func setFakeBlock(c *fakeConn, block int64, hash string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.replies["chain_getBlockHash"] = rpcReply{result: hash}
+	c.replies["chain_getHeader"] = rpcReply{result: map[string]any{"number": fmt.Sprintf("0x%x", block)}}
+}
+
+func testHash(n int64) string { return fmt.Sprintf("0x%064x", n) }
+
+// An endpoint a block behind must not move the live quote back: the other warm
+// slot is asked, and when neither slot reaches the last served block the
+// previous quote is held with its own block and hash. The same block with a
+// new hash is a reorg, accepted once and logged.
+func TestPoolRejectsOlderBlockAndAcceptsReorgOnce(t *testing.T) {
+	const warmBlock = 0x929e7d
+	h := newPoolHarness(t, "A", "B")
+	h.warm(t)
+	if st := h.pool.status(); st.Active != "A" || st.Standby != "B" {
+		t.Fatalf("pool = %+v, want A active and B standby", st)
+	}
+	a, b := h.net.last(h.eps[0].URL), h.net.last(h.eps[1].URL)
+
+	/* A is one block behind: the quote must come from B */
+	setFakeBlock(a, warmBlock-1, testHash(9001))
+	setFakeBlock(b, warmBlock, fxBlockHash)
+	q, err := h.pool.quote(context.Background())
+	if err != nil || q.Endpoint.Label != "B" || q.Block != warmBlock || q.Hash != fxBlockHash {
+		t.Fatalf("quote = %+v, %v; want B at block %d", q, err, warmBlock)
+	}
+	if len(h.pool.slots) != 2 {
+		t.Fatalf("a lagging answer dropped a slot: %+v", h.pool.status())
+	}
+
+	/* same block, new hash: a reorg, accepted once and logged */
+	setFakeBlock(a, warmBlock, testHash(9002))
+	setFakeBlock(b, warmBlock-1, testHash(9003))
+	q, err = h.pool.quote(context.Background())
+	if err != nil || q.Endpoint.Label != "A" || q.Block != warmBlock || q.Hash != testHash(9002) {
+		t.Fatalf("reorg quote = %+v, %v; want A with the new hash", q, err)
+	}
+	logs := strings.Join(h.logs, "\n")
+	if !strings.Contains(logs, "reorg at block 9608829") || !strings.Contains(logs, testHash(9002)) {
+		t.Fatalf("reorg not logged:\n%s", logs)
+	}
+	if !strings.Contains(logs, "behind block 9608829") {
+		t.Fatalf("the refused older block was not logged:\n%s", logs)
+	}
+
+	/* neither slot reaches the last served block: hold the previous quote */
+	setFakeBlock(a, warmBlock-1, testHash(9004))
+	setFakeBlock(b, warmBlock-1, testHash(9005))
+	dials := h.net.dialCount()
+	q, err = h.pool.quote(context.Background())
+	if err != nil {
+		t.Fatalf("a held quote must not be an error: %v", err)
+	}
+	if q.Endpoint.Label != "A" || q.Block != warmBlock || q.Hash != testHash(9002) {
+		t.Fatalf("held quote = %+v; want the previous A quote at block %d", q, warmBlock)
+	}
+	if h.net.dialCount() != dials {
+		t.Fatal("holding the previous quote must not open a connection")
+	}
+	if len(h.pool.slots) != 2 {
+		t.Fatalf("holding must keep both slots: %+v", h.pool.status())
+	}
+	if !strings.Contains(strings.Join(h.logs, "\n"), "holding the previous quote from block 9608829") {
+		t.Fatalf("hold not logged:\n%s", strings.Join(h.logs, "\n"))
+	}
+
+	/* the chain moves on again: the next quote is served normally */
+	setFakeBlock(b, warmBlock+1, testHash(9006))
+	q, err = h.pool.quote(context.Background())
+	if err != nil || q.Block != warmBlock+1 || q.Hash != testHash(9006) {
+		t.Fatalf("quote after the hold = %+v, %v", q, err)
+	}
+}
+
+// A quote that arrives while the pool is empty must use the first published
+// slot without waiting for the standby connection the refill is opening.
+func TestPoolQuoteUsesFirstPublishedSlotDuringRefill(t *testing.T) {
+	h := newPoolHarness(t, "A", "B")
+	standbyDial := make(chan struct{})
+	release := make(chan struct{})
+	var dials int32
+	h.pool.dial = func(ctx context.Context, e rpcEndpoint) (rpcConn, error) {
+		if atomic.AddInt32(&dials, 1) == 2 {
+			close(standbyDial)
+			<-release
+		}
+		return h.net.dial(ctx, e)
+	}
+	refilled := make(chan struct{})
+	go func() { defer close(refilled); h.pool.refill(context.Background()) }()
+	<-standbyDial
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	quoted := make(chan error, 1)
+	go func() { _, err := h.pool.quote(ctx); quoted <- err }()
+	select {
+	case err := <-quoted:
+		if err != nil {
+			t.Fatalf("quote while the standby connects: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the quote waited behind the standby connect")
+	}
+	close(release)
+	<-refilled
+	if st := h.pool.status(); st.Active == "" || st.Standby == "" || st.Degraded {
+		t.Fatalf("refill did not finish warm: %+v", st)
+	}
+}
+
+// With the pool still empty and a refill holding the gate, a quote must give
+// up at its own deadline instead of blocking, and must not cool the endpoint
+// down for the caller's deadline.
+func TestPoolQuoteHonoursDeadlineWhilePoolIsEmpty(t *testing.T) {
+	h := newPoolHarness(t, "A", "B")
+	firstDial := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	h.pool.dial = func(ctx context.Context, e rpcEndpoint) (rpcConn, error) {
+		once.Do(func() { close(firstDial) })
+		<-release
+		return h.net.dial(ctx, e)
+	}
+	refilled := make(chan struct{})
+	go func() { defer close(refilled); h.pool.refill(context.Background()) }()
+	<-firstDial
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := h.pool.quote(ctx)
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("quote = %v, want the caller deadline", err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("quote waited %s for the connection gate", took)
+	}
+	h.sel.mu.Lock()
+	for url, hs := range h.sel.health {
+		if !hs.Down.IsZero() {
+			t.Errorf("%s cooled down for the caller's deadline: %+v", url, hs)
+		}
+	}
+	h.sel.mu.Unlock()
+	close(release)
+	<-refilled
+}
+
+// A call ended by the caller's deadline closes that connection but does not
+// put the endpoint in cooldown, and the standby is not tried after the caller
+// has gone.
+func TestPoolCallerDeadlineDropsWithoutCooldown(t *testing.T) {
+	h := newPoolHarness(t, "A", "B")
+	h.warm(t)
+	a, b := h.net.last(h.eps[0].URL), h.net.last(h.eps[1].URL)
+	stall := make(chan struct{})
+	defer close(stall)
+	a.stallCalls(stall)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := h.pool.quote(ctx)
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("quote = %v, want the caller deadline", err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("quote took %s, want the caller's deadline", took)
+	}
+	if !a.closed {
+		t.Fatal("the stalled connection must be closed")
+	}
+	if b.closed || b.count("state_call") != 0 {
+		t.Fatal("the standby must not be tried after the caller's deadline")
+	}
+	h.sel.mu.Lock()
+	ha := h.sel.health[h.eps[0].URL]
+	h.sel.mu.Unlock()
+	if ha != nil && !ha.Down.IsZero() {
+		t.Fatalf("A cooled down for the caller's deadline: %+v", *ha)
+	}
+	if len(h.pool.slots) != 1 {
+		t.Fatalf("slots after the caller's deadline = %d, want the standby only", len(h.pool.slots))
 	}
 }
 

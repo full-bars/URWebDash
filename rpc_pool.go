@@ -37,13 +37,20 @@ type poolSlot struct {
 
 type rpcPool struct {
 	/* opMu serialises use of the open connections: a wsConn serves one call at a time */
-	opMu      sync.Mutex
-	connectMu sync.Mutex
-	mu        sync.Mutex
+	opMu sync.Mutex
+	/* connectGate is held only around one connectOne, so a quote can use a slot the moment it is published */
+	connectOnce sync.Once
+	connectGate chan struct{}
+	mu          sync.Mutex
 	/* slots[0] is the next endpoint, slots[1] the warm alternative */
 	slots     []*poolSlot
 	refilling bool
 	lastURL   string
+	/* the last quote served, so a lagging endpoint cannot move the live price back */
+	haveQuote bool
+	lastBlock int64
+	lastHash  string
+	lastQuote rpcQuote
 
 	sel  func() *rpcSelector
 	eps  func() []rpcEndpoint
@@ -139,6 +146,7 @@ connectOne opens one healthy connection to the best endpoint that is not
 
 	excluded and not in cooldown. A failed endpoint goes into cooldown and the
 	next one is tried at once. At most rpcMaxAttempts endpoints are tried.
+	A caller deadline that ends a try does not put the endpoint in cooldown.
 */
 func (p *rpcPool) connectOne(ctx context.Context, exclude map[string]bool) (*poolSlot, error) {
 	sel := p.sel()
@@ -151,10 +159,13 @@ func (p *rpcPool) connectOne(ctx context.Context, exclude map[string]bool) (*poo
 		if tries >= rpcMaxAttempts {
 			break
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		tries++
 		c, err := p.dial(ctx, ep)
 		if err == nil {
-			rtt, herr := checkHealth(c)
+			rtt, herr := checkHealth(ctx, c)
 			if rtt > 0 {
 				sel.noteProbe(ep.URL, rtt, p.now())
 			}
@@ -163,6 +174,9 @@ func (p *rpcPool) connectOne(ctx context.Context, exclude map[string]bool) (*poo
 			}
 			c.close()
 			err = herr
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, cerr
 		}
 		until, limited := sel.noteFailure(ep, err, p.now())
 		p.logf("[price] rpc pool: %s %s on connect, cooldown until %s", ep.Label, failWord(limited), until.UTC().Format(time.RFC3339))
@@ -173,6 +187,25 @@ func (p *rpcPool) connectOne(ctx context.Context, exclude map[string]bool) (*poo
 	}
 	return nil, errors.New(strings.Join(errs, "; "))
 }
+
+/* gate returns the one-token gate that serialises connection setup */
+func (p *rpcPool) gate() chan struct{} {
+	p.connectOnce.Do(func() { p.connectGate = make(chan struct{}, 1) })
+	return p.connectGate
+}
+
+/* lockConnect waits for the connection gate, or gives up when ctx ends */
+func (p *rpcPool) lockConnect(ctx context.Context) error {
+	g := p.gate()
+	select {
+	case g <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (p *rpcPool) unlockConnect() { <-p.gate() }
 
 func failWord(limited bool) string {
 	if limited {
@@ -195,8 +228,6 @@ func (p *rpcPool) refill(ctx context.Context) {
 	}
 	p.refilling = true
 	p.mu.Unlock()
-	p.connectMu.Lock()
-	defer p.connectMu.Unlock()
 	defer func() {
 		p.mu.Lock()
 		p.refilling = false
@@ -213,7 +244,13 @@ func (p *rpcPool) refill(ctx context.Context) {
 			exclude[s.ep.URL] = true
 		}
 		p.mu.Unlock()
+		/* the gate covers one connect only: a published slot is usable while the next connects */
+		if err := p.lockConnect(ctx); err != nil {
+			p.logf("[price] rpc pool: refill stopped, %s", p.status().text())
+			return
+		}
 		slot, err := p.connectOne(ctx, exclude)
+		p.unlockConnect()
 		if err != nil {
 			st := p.status()
 			p.logf("[price] rpc pool: refill stopped, %s", st.text())
@@ -285,10 +322,10 @@ func (p *rpcPool) drop(slot *poolSlot, err error) {
 }
 
 /* lookup makes one real price lookup on a pooled connection */
-func (p *rpcPool) lookup(slot *poolSlot) (rpcQuote, error) {
+func (p *rpcPool) lookup(ctx context.Context, slot *poolSlot) (rpcQuote, error) {
 	sel := p.sel()
 	start := time.Now()
-	q, err := quoteFromConn(slot.conn, sel.needsProbe(slot.ep.URL, p.now()))
+	q, err := quoteFromConn(ctx, slot.conn, sel.needsProbe(slot.ep.URL, p.now()))
 	dur := time.Since(start)
 	if q.RTT > 0 {
 		sel.noteProbe(slot.ep.URL, q.RTT, p.now())
@@ -308,10 +345,20 @@ quote reads the live price from the active endpoint. A failure drops that
 	connection and asks the warm standby on the same call, with no new
 	connection and no wait. When both fail the error lets the caller fall
 	through to the REST source. Only an empty pool connects inline, once.
+
+	A quote from a block older than the last one served is refused and the
+	other slot is asked. When neither slot reaches the last served block, the
+	previous quote is held with its own block and hash: the live series never
+	moves back. The same block with a new hash is a reorg, accepted once and
+	logged. A caller deadline ends the call without putting the endpoint in
+	cooldown.
 */
 func (p *rpcPool) quote(ctx context.Context) (rpcQuote, error) {
 	if len(p.eps()) == 0 {
 		return rpcQuote{}, errors.New("bittensor-rpc: no endpoint configured")
+	}
+	if err := ctx.Err(); err != nil {
+		return rpcQuote{}, fmt.Errorf("bittensor-rpc: %w", err)
 	}
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
@@ -319,14 +366,16 @@ func (p *rpcPool) quote(ctx context.Context) (rpcQuote, error) {
 	empty := len(p.slots) == 0
 	p.mu.Unlock()
 	if empty {
-		p.connectMu.Lock()
+		if err := p.lockConnect(ctx); err != nil {
+			return rpcQuote{}, fmt.Errorf("bittensor-rpc: %w", err)
+		}
 		p.mu.Lock()
 		empty = len(p.slots) == 0
 		p.mu.Unlock()
 		if empty {
 			slot, err := p.connectOne(ctx, nil)
 			if err != nil {
-				p.connectMu.Unlock()
+				p.unlockConnect()
 				p.kickRefill()
 				return rpcQuote{}, fmt.Errorf("bittensor-rpc: %s", err)
 			}
@@ -334,7 +383,7 @@ func (p *rpcPool) quote(ctx context.Context) (rpcQuote, error) {
 			p.slots = append(p.slots, slot)
 			p.mu.Unlock()
 		}
-		p.connectMu.Unlock()
+		p.unlockConnect()
 	}
 	p.kickRefill()
 	p.mu.Lock()
@@ -344,20 +393,96 @@ func (p *rpcPool) quote(ctx context.Context) (rpcQuote, error) {
 	choices := append([]*poolSlot(nil), p.slots...)
 	p.mu.Unlock()
 	var errs []string
+	stale := false
 	for _, slot := range choices {
-		q, err := p.lookup(slot)
+		q, err := p.lookup(ctx, slot)
 		if err == nil {
+			ok, reorg, behind := p.acceptQuote(q)
+			if !ok {
+				/* the endpoint is behind the last accepted block: ask the other slot */
+				stale = true
+				errs = append(errs, fmt.Sprintf("%s: block %d is behind the accepted block %d", slot.ep.Label, q.Block, behind))
+				p.logf("[price] rpc pool: %s served block %d, behind block %d; trying the other slot", slot.ep.Label, q.Block, behind)
+				continue
+			}
+			if reorg {
+				p.logf("[price] rpc pool: reorg at block %d, hash %s accepted", q.Block, q.Hash)
+			}
 			p.mu.Lock()
 			p.lastURL = slot.ep.URL
 			p.mu.Unlock()
 			p.sel().noteSuccess(slot.ep, p.now())
 			return q, nil
 		}
+		if ctx.Err() != nil {
+			/* the caller's deadline ended the call: close the connection but do not blame the endpoint */
+			p.dropQuiet(slot, err)
+			return rpcQuote{}, fmt.Errorf("bittensor-rpc: %s: %w", slot.ep.Label, err)
+		}
 		p.drop(slot, err)
 		errs = append(errs, slot.ep.Label+": "+err.Error())
 	}
+	if stale {
+		if held, ok := p.heldQuote(); ok {
+			p.logf("[price] rpc pool: no endpoint reached block %d, holding the previous quote from block %d", p.lastAcceptedBlock(), held.Block)
+			return held, nil
+		}
+	}
 	p.kickRefill()
 	return rpcQuote{}, fmt.Errorf("bittensor-rpc: %s", strings.Join(errs, "; "))
+}
+
+/*
+acceptQuote records a served quote under the block rule: a block older than
+
+	the last served one is refused, and the same block with a different hash is
+	a reorg that is accepted once. It returns the last accepted block when the
+	quote is behind.
+*/
+func (p *rpcPool) acceptQuote(q rpcQuote) (ok, reorg bool, behind int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.haveQuote {
+		if q.Block < p.lastBlock {
+			return false, false, p.lastBlock
+		}
+		reorg = q.Block == p.lastBlock && q.Hash != p.lastHash
+	}
+	p.haveQuote, p.lastBlock, p.lastHash, p.lastQuote = true, q.Block, q.Hash, q
+	return true, reorg, 0
+}
+
+/* heldQuote returns the last served quote, for a poll no endpoint could match */
+func (p *rpcPool) heldQuote() (rpcQuote, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.lastQuote, p.haveQuote
+}
+
+func (p *rpcPool) lastAcceptedBlock() int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.lastBlock
+}
+
+/* dropQuiet closes a slot whose call the caller's context ended, without a cooldown */
+func (p *rpcPool) dropQuiet(slot *poolSlot, why error) {
+	slot.conn.close()
+	p.mu.Lock()
+	wasActive := len(p.slots) > 0 && p.slots[0] == slot
+	for i, s := range p.slots {
+		if s == slot {
+			p.slots = append(p.slots[:i], p.slots[i+1:]...)
+			break
+		}
+	}
+	p.mu.Unlock()
+	role := "standby"
+	if wasActive {
+		role = "active"
+	}
+	p.logf("[price] rpc pool: %s %s closed after the caller's deadline (%v); no cooldown", role, slot.ep.Label, why)
+	p.kickRefill()
 }
 
 /*
@@ -381,7 +506,7 @@ func (p *rpcPool) tendStandby() {
 	}
 	var err error
 	if p.now().Sub(slot.exercisedAt) >= rpcStandbyEvery {
-		_, err = p.lookup(slot)
+		_, err = p.lookup(context.Background(), slot)
 	} else {
 		err = slot.conn.ping()
 	}

@@ -398,6 +398,31 @@ func TestRPCTimeoutFallsThrough(t *testing.T) {
 	}
 }
 
+// The per-call timeout is a ceiling, not the budget: a caller deadline that
+// comes first ends the call, and the error names the caller's deadline.
+func TestWSCallStopsAtContextDeadline(t *testing.T) {
+	old := rpcTimeout
+	rpcTimeout = 10 * time.Second
+	t.Cleanup(func() { rpcTimeout = old })
+	m := newMockRPC(t, func(m *mockRPC) { m.replies["chain_getBlockHash"] = rpcReply{silent: true} })
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	c, err := wsDial(ctx, m.url, rpcTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.close()
+	start := time.Now()
+	var out string
+	err = c.call(ctx, "chain_getBlockHash", nil, &out)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want the caller deadline", err)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("call took %s with a 150ms context and a %s per-call timeout", took, rpcTimeout)
+	}
+}
+
 func TestRateLimitAnd1010CoolDown(t *testing.T) {
 	limited := newMockRPC(t, func(m *mockRPC) { m.refuseStatus = http.StatusTooManyRequests })
 	blocked := newMockRPC(t, func(m *mockRPC) {
