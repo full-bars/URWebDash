@@ -158,6 +158,20 @@ assert(MS.hits[MS.idx].panel === 'tao' && MS.hits[MS.idx].v.rows[MS.hits[MS.idx]
 msKey({key: 'ArrowUp', preventDefault(){}});
 assert(MS.hits[MS.idx].panel === 'sn', 'up arrow to the other panel');
 
+/* regression: the TAO card on its own 1H range (a saved Live Quotes view) must
+   not shrink Compare to the one or two 30m candles of that hour */
+TAO_RANGE = '1h'; TAO.raw = taoView('1h', now);
+assert(TAO.raw.history.length <= 2, 'fixture: TAO card holds at most two 30m candles in 1H: ' + TAO.raw.history.length);
+MS.key = ''; msRender();
+assert(MS.hits.filter(h => h.panel === 'tao').length === 48, 'compare TAO panel follows the shared 24H range: ' + MS.hits.filter(h => h.panel === 'tao').length);
+assert(svg().includes('TAO / USD · 24H') && !svg().includes('TAO / USD · 1H'), 'TAO panel names the shared range');
+/* a shared range whose TAO timeframe is not loaded asks /api/tao-archive for it once, and shows no other range's rows */
+const asked = [];
+globalThis.fetch = url => { asked.push(url); return Promise.resolve({ok: true, json: () => Promise.resolve({})}); };
+MK_RANGE = '7d'; MK.raw = mkView('7d', now); MS.key = ''; msRender(); msRender();
+assert(asked.filter(u => u === '/api/tao-archive?timeframe=4h').length === 1, 'one 4h archive request: ' + JSON.stringify(asked));
+assert(MS.hits.every(h => h.panel !== 'tao') && svg().includes('TAO / USD · 7D'), 'no 30m rows reused for 7D');
+
 /* unknown styles are ignored */
 msSelectStyle('candles3d');
 assert(MS_STYLE === 'compare', 'unknown style ignored');

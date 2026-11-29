@@ -7278,10 +7278,29 @@ function msPulseHeartbeat(v){
     (ex-hx>150?'<text class="ms-held-txt" x="'+msR(ex-6)+'" y="'+msR(y-10)+'" text-anchor="end">held · checked '+esc(mkAgo(lb.checkedTs,Math.max(mkNow(),lb.checkedTs)))+'</text>':'');
 }
 /* ---- Compare ---- */
+/* The TAO panel follows the shared range (MK_RANGE). TAO.raw follows the TAO
+   card's own range, which can differ (a saved Live Quotes view forces 1H), so
+   Compare builds its own TAO view from the archive timeframe of the shared range. */
+var MS_TAO_ASKED={};
+function msCompareTao(){
+  if(typeof TAO==='undefined'||!Object.hasOwn(TAO_RANGES,MK_RANGE)) return null;
+  const tf=TAO_RANGES[MK_RANGE].tf;
+  if(!TAO.arch[tf]) msLoadTao(tf);
+  return taoPresent(taoView(MK_RANGE,taoNow()),'close');
+}
+/* one archive request per timeframe per minute, so a failing fetch cannot loop with msRender */
+function msLoadTao(tf){
+  const at=Date.now();
+  if(at-(MS_TAO_ASKED[tf]||0)<60000) return;
+  MS_TAO_ASKED[tf]=at;
+  fetch('/api/tao-archive?timeframe='+tf,{cache:'no-store'})
+    .then(r=>r.ok?r.json():null)
+    .then(d=>{ if(d&&Array.isArray(d.candles)&&!TAO.arch[tf]){ TAO.arch[tf]=d; if(MS_STYLE==='compare') msRender(); } })
+    .catch(()=>{});
+}
 function msCompareViews(){
   const sn=MK.raw?mkPresent(MK.raw,'close'):null;
-  const tao=typeof TAO!=='undefined'&&TAO.raw?taoPresent(TAO.raw,'close'):null;
-  return {sn,tao};
+  return {sn,tao:msCompareTao()};
 }
 function msLinePanel(v,asset,X,L,R,top,bot,hits,name){
   let out='';
