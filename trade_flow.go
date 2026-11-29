@@ -12,6 +12,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -192,6 +193,52 @@ func storeTradeFlow(db *sql.DB, snap tradeFlowSnapshot) (bool, error) {
 		}
 	}
 	return true, tx.Commit()
+}
+
+/*
+tradeFlowStoreRetryDelays spaces the retries of a busy trade-flow write. A cold
+start has several writers opening the same SQLite file at once, and SQLite
+refuses a write that upgrades a read transaction after another writer has
+committed, so the first snapshot of a boot can fail while nothing is wrong.
+The waits are short and the list is finite: a permanent failure is returned,
+never swallowed.
+*/
+var tradeFlowStoreRetryDelays = []time.Duration{100 * time.Millisecond, 250 * time.Millisecond, 500 * time.Millisecond}
+
+/* storeTradeFlowRetry stores one snapshot, waiting out a busy database */
+func storeTradeFlowRetry(db *sql.DB, snap tradeFlowSnapshot) (bool, error) {
+	return retryBusyWrite(tradeFlowStoreRetryDelays, func() (bool, error) {
+		return storeTradeFlow(db, snap)
+	})
+}
+
+/* retryBusyWrite runs store once, then again after each delay while SQLite reports busy */
+func retryBusyWrite(delays []time.Duration, store func() (bool, error)) (bool, error) {
+	stored, err := store()
+	for _, d := range delays {
+		if err == nil || !isBusyDB(err) {
+			return stored, err
+		}
+		time.Sleep(d)
+		stored, err = store()
+	}
+	return stored, err
+}
+
+/* isBusyDB tells whether SQLite refused a write because another connection held the file */
+func isBusyDB(err error) bool {
+	if err == nil {
+		return false
+	}
+	var coder interface{ Code() int }
+	if errors.As(err, &coder) {
+		switch coder.Code() {
+		case 5, 6: /* SQLITE_BUSY, SQLITE_LOCKED */
+			return true
+		}
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "database is locked") || strings.Contains(s, "database table is locked") || strings.Contains(s, "sqlite_busy")
 }
 
 type tradeFlowScanner interface{ Scan(...any) error }
@@ -573,7 +620,7 @@ func fetchTradeFlow(db *sql.DB, now time.Time) (bool, error) {
 			return false, err
 		}
 		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowURL), "api", dur, nil, now)
-		return storeTradeFlow(db, snap)
+		return storeTradeFlowRetry(db, snap)
 	}()
 	tradeFlowState.mu.Lock()
 	tradeFlowState.attempt = now

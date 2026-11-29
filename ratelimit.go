@@ -26,7 +26,22 @@ import (
 const (
 	wsRateLimitCooldown   = 60 * time.Second
 	restRateLimitCooldown = 5 * time.Minute
+	/*
+		the shortest cooldown a REST answer may start. A host that answers
+		"wait one second" has just spent its per-minute window, so a one
+		second park expires before the next poll and the app re-dials a host
+		that is still rate limiting. Short hints are raised to a real window.
+	*/
+	restRetryFloor = 30 * time.Second
 )
+
+/* restCooldown keeps a retry hint honest: never shorter than one rate window */
+func restCooldown(d time.Duration) time.Duration {
+	if d < restRetryFloor {
+		return restRetryFloor
+	}
+	return d
+}
 
 /* rateLimitWords are matched case-insensitively in codes and messages */
 var rateLimitWords = []string{"rate limit", "rate-limit", "ratelimit", "rate_limit", "too many requests", "429"}
@@ -125,7 +140,8 @@ restRateLimit classifies one REST answer. A 429 status always counts. Any
 
 	other status counts when the body carries a rate-limit marker. The cooldown
 	is the Retry-After header, else a retry hint in the body, else
-	restRateLimitCooldown.
+	restRateLimitCooldown. A header or body hint shorter than restRetryFloor is
+	raised to it, so the cooldown never ends before the host's window resets.
 */
 func restRateLimit(status int, header http.Header, head []byte, now time.Time) (bool, time.Duration) {
 	bodyLimited, bodyRetry, bodyHas := jsonRateLimit(head)
@@ -133,10 +149,10 @@ func restRateLimit(status int, header http.Header, head []byte, now time.Time) (
 		return false, 0
 	}
 	if d, ok := retryAfterValue(header.Get("Retry-After"), now); ok {
-		return true, d
+		return true, restCooldown(d)
 	}
 	if bodyHas {
-		return true, bodyRetry
+		return true, restCooldown(bodyRetry)
 	}
 	return true, restRateLimitCooldown
 }
