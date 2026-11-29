@@ -76,6 +76,100 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .mk-s{font-size:12px;color:var(--muted);margin-top:3px;line-height:1.4}
 .mk-v.up,.mk-hd.up{color:#4ade80}.mk-v.down,.mk-hd.down{color:#f87171}
 .mk-card{padding:16px}
+#ms-card{--ms-bg:#0a1322;--ms-panel:#0d182b;--ms-line:#1b2a45;--ms-grid:#16233b;--ms-text:#d5e0f1;--ms-head:#eef4ff;--ms-muted:#8193b2;--ms-up:#22c55e;--ms-down:#ef4444;--ms-vol:#3b82f6;--ms-font:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--ms-bg);border:1px solid var(--ms-line);border-radius:12px;color:var(--ms-text);margin-bottom:16px}
+#ms-card .chart-title{color:var(--ms-head)}
+.ms-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-bottom:8px}
+.ms-title{display:flex;align-items:baseline;gap:10px;flex:1 1 auto;min-width:220px}
+.ms-proto{font:700 11px/1 var(--ms-font);letter-spacing:.08em;text-transform:uppercase;color:var(--ms-bg);background:var(--ms-up);border-radius:4px;padding:3px 6px}
+.ms-styles{display:inline-flex;align-items:center;gap:3px;padding:3px;border:1px solid var(--ms-line);border-radius:8px;background:var(--ms-panel)}
+.ms-styles .ms-lab{font:600 12px/1 var(--ms-font);color:var(--ms-muted);padding:0 8px 0 6px}
+.ms-styles button,#ms-ranges button{background:transparent;border:0;color:var(--ms-text);font:600 13px/1 var(--ms-font);padding:8px 12px;border-radius:6px;cursor:pointer;min-height:34px}
+.ms-styles button[aria-pressed="true"],#ms-ranges button[aria-pressed="true"]{background:var(--ms-up);color:var(--ms-bg)}
+#ms-ranges{background:var(--ms-panel);border-color:var(--ms-line)}
+#ms-ranges button:disabled{opacity:.35;cursor:not-allowed}
+.ms-styles button:focus-visible,#ms-ranges button:focus-visible,.ms-stage:focus-visible{outline:2px solid var(--ms-up);outline-offset:2px}
+.ms-meaning{margin:4px 0 8px;font-size:13.5px;line-height:1.5;color:var(--ms-text);max-width:110ch}
+.ms-legend{display:flex;flex-wrap:wrap;gap:6px 8px;margin-bottom:8px}
+.ms-chip-leg,.ms-chip{display:inline-flex;align-items:center;gap:7px;font:12.5px/1.2 var(--ms-font);color:var(--ms-text);background:var(--ms-panel);border:1px solid var(--ms-line);border-radius:999px;padding:5px 10px}
+.ms-chip b{color:var(--ms-muted);font-weight:600}
+.ms-sw{display:inline-block;width:14px;height:10px;border-radius:2px}
+.ms-sw-up{background:var(--ms-up)}.ms-sw-down{background:var(--ms-down)}.ms-sw-flat{background:var(--ms-muted)}.ms-sw-vol{background:var(--ms-vol)}
+.ms-sw-sample,.ms-sw-dot{width:9px;height:9px;border-radius:50%;background:var(--ms-head)}
+.ms-sw-line{height:3px;background:var(--ms-up)}
+.ms-sw-held{height:0;border-top:2px dashed var(--ms-muted)}
+.ms-sw-gap{background:repeating-linear-gradient(45deg,#2a3a57 0 2px,transparent 2px 5px);border:1px solid #2a3a57}
+.ms-status{display:flex;flex-wrap:wrap;gap:6px 8px;margin-bottom:8px}
+.ms-status[hidden]{display:none}
+.ms-chip-on i,.ms-chip-idle i{width:8px;height:8px;border-radius:50%;background:var(--ms-up);box-shadow:0 0 0 3px rgba(34,197,94,.2)}
+.ms-chip-idle i{background:var(--ms-muted);box-shadow:none}
+.ms-chip-held{border-color:#3a4a68}
+.ms-stage{position:relative;background:var(--ms-panel);border:1px solid var(--ms-line);border-radius:8px;overflow:visible;touch-action:pan-y;min-height:220px}
+.ms-stage.is-hit{cursor:crosshair}
+.ms-svg{position:absolute;inset:0;width:100%;height:100%;display:block;font-family:var(--ms-font)}
+.ms-over{pointer-events:none}
+.ms-svg .ms-grid{stroke:var(--ms-grid);stroke-width:1}
+.ms-svg .ms-vgrid{stroke:var(--ms-grid);stroke-width:1;stroke-dasharray:2 4}
+.ms-svg .ms-sep{stroke:var(--ms-line);stroke-width:1}
+.ms-svg .ms-panel{fill:none;stroke:var(--ms-line);stroke-width:1}
+.ms-svg .ms-ax{fill:var(--ms-muted);font-size:12px;font-variant-numeric:tabular-nums}
+.ms-svg .ms-ax-y{fill:var(--ms-text);font-weight:600}
+.ms-svg .ms-pl{font-size:12.5px}
+.ms-svg .ms-pl-name{fill:var(--ms-head);font-weight:700;font-size:13.5px}
+.ms-svg .ms-pl-kind{fill:var(--ms-up);font-weight:600}
+.ms-svg .ms-pl-src{fill:var(--ms-muted)}
+.ms-svg .ms-lane-label{fill:var(--ms-muted);font-size:11.5px}
+.ms-svg .ms-empty{fill:var(--ms-muted);font-size:14px}
+.ms-svg .ms-gap rect{fill:url(#ms-hatch);stroke:#2a3a57;stroke-width:1;stroke-dasharray:3 3}
+.ms-svg .ms-hatch-line{stroke:#2a3a57;stroke-width:2}
+.ms-svg .ms-gap-label{fill:#7083a5;font-size:11px;font-weight:600;letter-spacing:.04em}
+.ms-svg .ms-wick{stroke-width:1.4}
+.ms-svg .ms-wick.ms-up,.ms-svg .ms-body.ms-up{stroke:var(--ms-up);fill:var(--ms-up)}
+.ms-svg .ms-wick.ms-down,.ms-svg .ms-body.ms-down{stroke:var(--ms-down);fill:var(--ms-down)}
+.ms-svg .ms-wick.ms-flat,.ms-svg .ms-body.ms-flat{stroke:var(--ms-muted);fill:var(--ms-muted)}
+.ms-svg .ms-body{stroke-width:.8}
+.ms-svg .ms-sample{fill:var(--ms-head);stroke:var(--ms-bg);stroke-width:1.5}
+.ms-svg .ms-vol{fill:var(--ms-vol);fill-opacity:.75}
+.ms-svg .ms-prof{fill:var(--ms-vol);fill-opacity:.55}
+.ms-svg .ms-last-line{stroke:var(--ms-up);stroke-width:1;stroke-dasharray:3 3;opacity:.7}
+.ms-svg .ms-last-tag{fill:var(--ms-up)}
+.ms-svg .ms-last-tag.ms-down{fill:var(--ms-down)}
+.ms-svg .ms-last-tag.ms-flat{fill:#4b5d7e}
+.ms-svg .ms-last-txt{fill:var(--ms-bg);font-size:12.5px;font-weight:800;font-variant-numeric:tabular-nums}
+.ms-svg .ms-last-tag.ms-flat+.ms-last-txt,.ms-svg .ms-last-tag.ms-down+.ms-last-txt{fill:#fff}
+.ms-svg .ms-cell.ms-up{fill:var(--ms-up)}.ms-svg .ms-cell.ms-down{fill:var(--ms-down)}.ms-svg .ms-cell.ms-flat{fill:var(--ms-muted)}
+.ms-svg .ms-cell-none{fill:#33425f}
+.ms-svg .ms-cell-vol{fill:var(--ms-vol)}
+.ms-svg .ms-cell-txt{fill:var(--ms-head);font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;pointer-events:none;paint-order:stroke;stroke:rgba(5,10,20,.55);stroke-width:2.5px}
+.ms-svg .ms-cell-txt-none{fill:var(--ms-muted);stroke:none}
+.ms-svg .ms-hold{fill:none;stroke:var(--ms-up);stroke-width:2.6;stroke-linecap:round}
+.ms-svg .ms-jump{fill:none;stroke-width:2.6;stroke-linecap:round}
+.ms-svg .ms-jump.ms-up{stroke:var(--ms-up)}.ms-svg .ms-jump.ms-down{stroke:var(--ms-down)}.ms-svg .ms-jump.ms-flat{stroke:var(--ms-muted)}
+.ms-svg .ms-q{fill:var(--ms-up)}
+.ms-svg .ms-head-ring{fill:none;stroke-width:3;stroke:var(--ms-up)}
+.ms-svg .ms-head-ring.ms-down{stroke:var(--ms-down)}.ms-svg .ms-head-ring.ms-flat{stroke:var(--ms-muted)}
+.ms-svg .ms-head-core{fill:var(--ms-head)}
+.ms-svg .ms-head-pulse{fill:var(--ms-up);fill-opacity:.35;transform-box:fill-box;transform-origin:center;animation:ms-pulse 2s ease-out infinite}
+@keyframes ms-pulse{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.6);opacity:0}}
+@media (prefers-reduced-motion: reduce){.ms-svg .ms-head-pulse{animation:none;display:none}}
+.ms-svg .ms-held{fill:none;stroke:var(--ms-muted);stroke-width:2;stroke-dasharray:5 5;opacity:.85}
+.ms-svg .ms-held-tick{stroke:var(--ms-muted);stroke-width:2}
+.ms-svg .ms-held-txt{fill:var(--ms-muted);font-size:11.5px}
+.ms-svg .ms-line{fill:none;stroke:var(--ms-up);stroke-width:2.6;stroke-linejoin:round}
+.ms-svg .ms-area{fill:url(#ms-fill)}
+.ms-svg .ms-fill-a{stop-color:var(--ms-up);stop-opacity:.2}.ms-svg .ms-fill-b{stop-color:var(--ms-up);stop-opacity:0}
+.ms-svg .ms-dot{fill:var(--ms-up)}
+.ms-svg .ms-cur{stroke:var(--ms-head);stroke-width:1;stroke-dasharray:4 3;opacity:.8}
+.ms-svg .ms-cur-h{opacity:.45}
+.ms-svg .ms-cur-dot{fill:var(--ms-bg);stroke:var(--ms-head);stroke-width:2.5}
+.ms-svg .ms-cur-box{fill:none;stroke:var(--ms-head);stroke-width:2}
+.ms-tip{position:absolute;z-index:2;min-width:180px;max-width:300px;padding:8px 10px;background:#0b1628;border:1px solid #2c3e60;border-radius:6px;font:12px/1.45 var(--ms-font);color:var(--ms-text);pointer-events:none;box-shadow:0 4px 16px rgba(0,0,0,.45)}
+.ms-tip-head{color:var(--ms-head);font-weight:700;margin-bottom:4px}
+.ms-tip-grid{display:grid;grid-template-columns:auto 1fr;gap:1px 10px;font-variant-numeric:tabular-nums}
+.ms-tip-grid span{color:var(--ms-muted)}
+.ms-tip-src{margin-top:5px;color:var(--ms-muted);font-size:11.5px}
+#ms-readout{background:var(--ms-line);border-color:var(--ms-line)}
+#ms-readout>div{background:var(--ms-panel)}
+.ms-src{margin-top:8px;color:var(--ms-muted)}
 .mk-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin-bottom:8px}
 .mk-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-right:auto;min-width:0}
 .mk-title .chart-title{margin:0}
@@ -881,6 +975,36 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <div class="mk-cell"><div class="mk-l">24h high / low</div><div class="mk-v mk-v-sm"><span id="mk-hi">&mdash;</span> <span class="mk-sep">/</span> <span id="mk-lo">&mdash;</span></div><div class="mk-s" id="mk-hilo-sub">Last 24h of stored hourly intervals</div><div class="mk-src-tag" id="mk-hilo-src">Source: &mdash;</div></div>
       <div class="mk-cell"><div class="mk-l">TAO / USD &middot; current quote</div><div class="mk-v" id="mk-tao">&mdash;</div><div class="mk-s" id="mk-tao-sub">Tracked as a series below</div><div class="mk-src-tag" id="mk-tao-src">Source: &mdash;</div></div>
       <div class="mk-cell"><div class="mk-l">Quote source</div><div class="mk-v mk-v-xs" id="mk-src" tabindex="0">&mdash;</div><div class="mk-s">Fetched <span id="mk-fetched">&mdash;</span></div><div class="mk-src-tag" id="mk-fx-src">TAO/USD conversion: &mdash;</div></div>
+    </div>
+    <div class="chart-container mk-card ms-card" id="ms-card" data-style="terminal">
+      <div class="ms-head">
+        <div class="ms-title"><span class="chart-title">Market graph styles</span><span class="ms-proto">Prototype</span><span class="mk-hd" id="ms-style-title">Terminal</span></div>
+        <div class="ms-styles" id="ms-styles" role="group" aria-labelledby="ms-style-label">
+          <span class="ms-lab" id="ms-style-label">Visual style</span>
+          <button type="button" data-style="terminal" aria-pressed="true" aria-controls="ms-stage" onclick="msSelectStyle('terminal')">Terminal</button>
+          <button type="button" data-style="heatmap" aria-pressed="false" aria-controls="ms-stage" onclick="msSelectStyle('heatmap')">Heatmap</button>
+          <button type="button" data-style="pulse" aria-pressed="false" aria-controls="ms-stage" onclick="msSelectStyle('pulse')">Pulse</button>
+          <button type="button" data-style="compare" aria-pressed="false" aria-controls="ms-stage" onclick="msSelectStyle('compare')">Compare</button>
+        </div>
+        <div class="mk-ranges" id="ms-ranges" role="group" aria-label="Range for both series">
+          <button type="button" data-r="1h" aria-pressed="false" onclick="msRange('1h')">1H</button>
+          <button type="button" data-r="24h" aria-pressed="true" onclick="msRange('24h')">24H</button>
+          <button type="button" data-r="7d" aria-pressed="false" onclick="msRange('7d')">7D</button>
+          <button type="button" data-r="30d" aria-pressed="false" onclick="msRange('30d')">30D</button>
+          <button type="button" data-r="90d" aria-pressed="false" onclick="msRange('90d')">90D</button>
+          <button type="button" data-r="ALL" aria-pressed="false" onclick="msRange('ALL')">ALL</button>
+        </div>
+      </div>
+      <p class="ms-meaning" id="ms-meaning"></p>
+      <div class="ms-legend" id="ms-legend" role="group" aria-label="Style legend"></div>
+      <div class="ms-status" id="ms-status" role="status" aria-live="polite" hidden></div>
+      <div class="ms-stage" id="ms-stage" tabindex="0" role="group" aria-roledescription="chart" aria-labelledby="ms-style-title" aria-describedby="ms-meaning" onkeydown="msKey(event)" onfocus="msFocusIn()" onpointerdown="msPointer(event)" onpointermove="msPointer(event)" onpointerleave="msLeave(false)" onblur="msLeave(true)">
+        <svg class="ms-svg" id="ms-svg" viewBox="0 0 1000 300" aria-hidden="true"></svg>
+        <svg class="ms-svg ms-over" id="ms-over" viewBox="0 0 1000 300" aria-hidden="true"></svg>
+        <div class="ms-tip" id="ms-tip" role="tooltip" hidden></div>
+      </div>
+      <div class="mk-readout" id="ms-readout" aria-live="polite">&mdash;</div>
+      <div class="sub ms-src" id="ms-src">&mdash;</div>
     </div>
     <div class="mk-main-grid" id="mk-main-grid">
     <div class="chart-container mk-card" id="mk-price-card">
@@ -5432,6 +5556,7 @@ function mkRender(){
     srcCoverage(a),srcValidation(a),srcStates(a.sourceStates)
   ].filter(Boolean).join(' '));
   mkCursor();
+  if(typeof msRender==='function') msRender();
 }
 function mkCell(kv){ return '<div><span class="mk-l">'+esc(kv[0])+'</span><span class="mk-rv">'+esc(kv[1])+'</span></div>'; }
 function mkMove(c){
@@ -6729,6 +6854,7 @@ function taoRender(){
   const chkTxt=TAO.cgChecked?tfWhen(TAO.cgChecked)+' ('+mkIso(TAO.cgChecked)+')':'never checked';
   mkSet('tao-status','CoinGecko TAO/USD latency: '+latTxt+' · Last checked: '+chkTxt+' · Poll interval: '+(TAO.interval||30)+' s.');
   taoCursor();
+  if(typeof msRender==='function'&&MS_STYLE==='compare') msRender();
 }
 function taoFocus(i){
   const v=TAO.view;
@@ -6902,6 +7028,525 @@ function renderTaoMarkets(){
   if(el&&el.classList&&el.classList.contains('active')&&Date.now()-TAO.loadedAt>300000) taoLoad();
 }
 /* ---- end tao markets ---- */
+
+/* ---- markets styles ---- */
+/* State uses var so a render that runs before this block has loaded sees
+   undefined instead of a temporal dead zone error.
+   Four renderers for one set of stored and live rows, under one design
+   language. They read the SN25 and TAO views the cards above already build
+   (mkView, mkPresent, taoView, taoPresent) and never add a value: no
+   interpolation, no synthetic candles, no alpha-to-TAO conversion. A gap is
+   drawn as a muted hatched band with no hit area, so hover and keyboard skip it. */
+var MS_STYLES={
+  terminal:{title:'Terminal',meaning:'SN25 alpha in USD. Each candle is one stored interval: the wick spans the reported low to high, the body spans open to close. The volume lane shows the reported pool volume of each interval. The profile on the right adds up the reported volume of the intervals whose close falls in each price band.'},
+  heatmap:{title:'Heatmap',meaning:'One cell per interval slot, read left to right and then down. The colour is the open-to-close move of that interval: green rose, red fell. The blue bar at the bottom of a cell is the reported volume, relative to the largest in the range. Hatched cells have no stored interval.'},
+  pulse:{title:'Pulse',meaning:'Recorded live SN25 quotes. A quote is stored only when the price changes, so the line holds each price flat until the next recorded change. The dashed line after the last quote shows the held price up to the last check. Breaks longer than '+MK_LIVE_GAP+' s are hatched.'},
+  compare:{title:'Compare',meaning:'SN25 alpha and TAO in USD on a shared time axis, each on its own price scale. Each panel names its own source and kind. Alpha is never converted into TAO.'}
+};
+var MS_KEY='urwebdash.markets.style';
+var MS_RA=86, MS_PROFILE=104, MS_TOP=30, MS_AXIS=26;
+var MS_STYLE='terminal';
+try{ const s=localStorage.getItem(MS_KEY); if(Object.hasOwn(MS_STYLES,s)) MS_STYLE=s; }catch(_){}
+var MS={hits:[],idx:-1,hover:false,w:0,h:0,key:'',hbKey:'',views:null,plot:null};
+function msWidth(){
+  const el=document.getElementById('ms-stage');
+  const w=el&&el.clientWidth>0?el.clientWidth:0;
+  return Math.max(360,Math.round(w||1000));
+}
+function msR(n){ return Math.round(n*10)/10; }
+/* the price label precision follows the tick step, so nearby ticks never print the same text */
+function msPriceFmt(lo,hi,n){
+  const step=(hi-lo)/Math.max(1,n), dp=Math.min(8,Math.max(2,Math.ceil(-Math.log10(step||1e-9))+1));
+  return p=>p>=1000?mkCompact(p):'$'+p.toFixed(dp);
+}
+function msScale(rows,useRange,top,bottom){
+  let lo=Infinity, hi=0;
+  for(const c of rows){
+    const ohlc=useRange&&mkOHLC(c);
+    lo=Math.min(lo,ohlc?c.low:c.close); hi=Math.max(hi,ohlc?c.high:c.close);
+  }
+  if(!(hi>0)) return null;
+  const pad=Math.max((hi-lo)*.08,hi*.0015);
+  lo=Math.max(0,lo-pad); hi+=pad;
+  return {lo,hi,top,bottom,y:p=>top+(hi-p)/(hi-lo)*(bottom-top)};
+}
+function msPriceAxis(s,x,n){
+  const fmt=msPriceFmt(s.lo,s.hi,n), seen=new Set();
+  let grid='', labels='';
+  for(let k=0;k<=n;k++){
+    const p=s.lo+(s.hi-s.lo)*k/n, y=msR(s.y(p)), txt=fmt(p);
+    if(seen.has(txt)) continue; seen.add(txt);
+    grid+='<line class="ms-grid" x1="0" x2="'+msR(x)+'" y1="'+y+'" y2="'+y+'"/>';
+    labels+='<text class="ms-ax ms-ax-y" x="'+msR(x+8)+'" y="'+msR(y+4)+'">'+esc(txt)+'</text>';
+  }
+  return grid+labels;
+}
+function msTimeAxis(x0,x1,range,live,L,R,y,bottomGrid,topGrid){
+  if(!(x1>x0)) return '';
+  const span=x1-x0, n=Math.max(2,Math.min(6,Math.floor((R-L)/150)+1)), seen=new Set();
+  const fmt=t=>live?(span>=86400?mkFmt(t,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):
+    mkFmt(t,{hour:'numeric',minute:'2-digit',second:span<600?'2-digit':undefined})):mkTick(t,range,span);
+  let out='';
+  for(let k=0;k<n;k++){
+    const t=x0+span*k/(n-1), x=msR(L+(R-L)*k/(n-1)), txt=fmt(t);
+    if(seen.has(txt)) continue; seen.add(txt);
+    const anchor=k===0?'start':k===n-1?'end':'middle';
+    if(k>0&&k<n-1) out+='<line class="ms-vgrid" x1="'+x+'" x2="'+x+'" y1="'+msR(topGrid)+'" y2="'+msR(bottomGrid)+'"/>';
+    out+='<text class="ms-ax ms-ax-x" x="'+x+'" y="'+msR(y)+'" text-anchor="'+anchor+'">'+esc(txt)+'</text>';
+  }
+  return out;
+}
+/* a gap band: hatched, muted, labelled when wide enough, and never a hit target */
+function msGap(x,y,w,h,label){
+  const W=Math.max(w,1.5);
+  return '<g class="ms-gap" pointer-events="none"><rect x="'+msR(x)+'" y="'+msR(y)+'" width="'+msR(W)+'" height="'+msR(h)+'"/>'+
+    (W>=46&&label?'<text class="ms-gap-label" x="'+msR(x+W/2)+'" y="'+msR(y+h/2+4)+'" text-anchor="middle">'+esc(label)+'</text>':'')+'</g>';
+}
+function msDefs(){
+  return '<defs><pattern id="ms-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'+
+    '<line x1="0" y1="0" x2="0" y2="6" class="ms-hatch-line"/></pattern>'+
+    '<linearGradient id="ms-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" class="ms-fill-a"/><stop offset="100%" class="ms-fill-b"/></linearGradient></defs>';
+}
+function msPanelLabel(x,y,name,kind,src){
+  return '<text class="ms-pl" x="'+msR(x)+'" y="'+msR(y)+'"><tspan class="ms-pl-name">'+esc(name)+'</tspan>'+
+    '<tspan class="ms-pl-kind" dx="10">'+esc(kind)+'</tspan><tspan class="ms-pl-src" dx="10">'+esc(src)+'</tspan></text>';
+}
+function msKindLabel(v,asset){
+  if(!v.rows.length) return 'no data in range';
+  if(v.mode==='live'||v.effectiveLive) return asset==='tao'&&v.noHist?'live quotes · no stored TAO history':'live quotes · change-only';
+  if(v.source==='cache') return 'cached closes · length not reported';
+  return 'stored '+(asset==='tao'?taoTfName(v.tf):tfName(v.tf))+' intervals ('+v.tf+')'+(v.stale?' · stale window':'');
+}
+function msSrcLabel(v){ return v.rows.length?'Source: '+srcCounts(v.rows):'Source: —'; }
+function msEmpty(W,H,msg){
+  return '<text class="ms-empty" x="'+msR(W/2)+'" y="'+msR(H/2)+'" text-anchor="middle">'+esc(msg)+'</text>';
+}
+/* ---- Terminal ---- */
+function msTerminal(v,W){
+  const H=430, L=8, R=W-MS_RA-MS_PROFILE, top=MS_TOP+8, pBot=300, vTop=316, vBot=370, axisY=392;
+  const hits=[];
+  let out=msPanelLabel(L,18,'SN25 α / USD',msKindLabel(v,'sn'),msSrcLabel(v));
+  if(!v.rows.length) return {svg:out+msEmpty(W,H/2,mkEmpty(v)),hits,H};
+  const s=msScale(v.rows,true,top,pBot), X=t=>L+(R-L)*(v.x1===v.x0?.5:(t-v.x0)/(v.x1-v.x0));
+  const slot=Math.max(1,X(v.x0+v.step)-X(v.x0)), bw=Math.max(1.6,Math.min(22,slot*.62));
+  out+=msPriceAxis(s,R,5);
+  out+=v.gaps.map(([a,b])=>msGap(X(a),top,X(b)-X(a),vBot-top,'no stored interval')).join('');
+  const maxVol=v.maxVol||0;
+  v.rows.forEach((c,i)=>{
+    const archive=v.source==='archive', cx=X(c.t+(archive?v.step/2:0));
+    if(mkOHLC(c)){
+      const dir=c.close>c.open?'up':c.close<c.open?'down':'flat';
+      const yo=s.y(c.open), yc=s.y(c.close), t0=Math.min(yo,yc), h=Math.max(1.2,Math.abs(yo-yc));
+      out+='<line class="ms-wick ms-'+dir+'" x1="'+msR(cx)+'" x2="'+msR(cx)+'" y1="'+msR(s.y(c.high))+'" y2="'+msR(s.y(c.low))+'"/>'+
+        '<rect class="ms-body ms-'+dir+'" x="'+msR(cx-bw/2)+'" y="'+msR(t0)+'" width="'+msR(bw)+'" height="'+msR(h)+'"/>';
+    }else{
+      out+='<circle class="ms-sample" cx="'+msR(cx)+'" cy="'+msR(s.y(c.close))+'" r="3.2"/>';
+    }
+    if(c.volume!=null&&maxVol>0){
+      const vh=Math.max(c.volume>0?1:0,c.volume/maxVol*(vBot-vTop));
+      out+='<rect class="ms-vol" x="'+msR(cx-bw/2)+'" y="'+msR(vBot-vh)+'" width="'+msR(bw)+'" height="'+msR(vh)+'"/>';
+    }
+    const x0=archive?X(c.t):cx-Math.max(4,slot/2), x1=archive?X(c.t+v.step):cx+Math.max(4,slot/2);
+    hits.push({x:x0,y:top,w:Math.max(x1-x0,2),h:vBot-top,cx,cy:s.y(c.close),panel:'sn',v,row:i});
+  });
+  /* the last close as a tag on the price axis */
+  const last=v.rows[v.rows.length-1], ly=msR(s.y(last.close));
+  out+='<line class="ms-last-line" x1="'+L+'" x2="'+msR(R)+'" y1="'+ly+'" y2="'+ly+'"/>'+
+    '<rect class="ms-last-tag" x="'+msR(R+2)+'" y="'+msR(ly-10)+'" width="'+(MS_RA-6)+'" height="20" rx="3"/>'+
+    '<text class="ms-last-txt" x="'+msR(R+8)+'" y="'+msR(ly+4.5)+'">'+esc(mkUsd(last.close))+'</text>';
+  out+='<text class="ms-lane-label" x="'+msR(L+4)+'" y="'+msR(vTop-3)+'">Reported pool volume (USD)'+(maxVol?' · max '+esc(mkCompact(maxVol)):' · not reported')+'</text>';
+  out+=msTimeAxis(v.x0,v.x1,v.range,false,L,R,axisY,vBot,top);
+  /* volume profile: the reported volume of each interval goes to the band that holds its close */
+  const PL=R+MS_RA, PW=MS_PROFILE-10, bands=Math.max(6,Math.min(24,Math.round((pBot-top)/14)));
+  const sums=new Array(bands).fill(0); let any=false;
+  for(const c of v.rows){
+    if(c.volume==null) continue;
+    const k=Math.max(0,Math.min(bands-1,Math.floor((s.hi-c.close)/(s.hi-s.lo)*bands)));
+    sums[k]+=c.volume; any=true;
+  }
+  const pmax=Math.max(...sums);
+  out+='<line class="ms-sep" x1="'+msR(PL)+'" x2="'+msR(PL)+'" y1="'+top+'" y2="'+pBot+'"/>'+
+    '<text class="ms-lane-label" x="'+msR(PL+6)+'" y="'+msR(top-6)+'">Vol @ close</text>';
+  if(any&&pmax>0){
+    const bh=(pBot-top)/bands;
+    sums.forEach((sum,k)=>{ if(!sum) return;
+      out+='<rect class="ms-prof" x="'+msR(PL+4)+'" y="'+msR(top+k*bh+1)+'" width="'+msR(Math.max(1,sum/pmax*PW))+'" height="'+msR(Math.max(1,bh-2))+'"/>'; });
+  }else out+='<text class="ms-ax" x="'+msR(PL+6)+'" y="'+msR((top+pBot)/2)+'">no volume</text>';
+  MS.plot={kind:'x',L,R,top,bottom:vBot};
+  return {svg:out,hits,H};
+}
+/* ---- Heatmap ---- */
+function msHeatCols(v){ return {'5m':12,'1h':24,'4h':42,'1d':14}[v.tf]||24; }
+function msHeatmap(v,W){
+  const hits=[], L=8, labelW=118, R=W-8, top=MS_TOP+10;
+  let out=msPanelLabel(L,18,'SN25 α / USD',msKindLabel(v,'sn'),msSrcLabel(v));
+  if(!v.rows.length) return {svg:out+msEmpty(W,140,mkEmpty(v)),hits,H:220};
+  /* slots: every step of the window for stored intervals, so a gap keeps its place */
+  const slots=[];
+  if(v.source==='archive'){
+    for(let t=v.x0;t<v.x1&&slots.length<2000;t+=v.step){
+      const row=v.rows.findIndex(c=>c.t>=t&&c.t<t+v.step);
+      slots.push(row>=0?{t:v.rows[row].t,row}:{t,row:null});
+    }
+  }else v.rows.forEach((c,i)=>slots.push({t:c.t,row:i}));
+  const cols=Math.min(msHeatCols(v),Math.max(1,slots.length)), rowsN=Math.ceil(slots.length/cols);
+  const cw=(R-L-labelW)/cols, ch=Math.max(20,Math.min(54,cw*.92)), pad=Math.min(3,cw*.12);
+  const moves=v.rows.map(c=>mkMove(c)?(c.close-c.open)/c.open*100:null).filter(x=>x!=null);
+  const maxAbs=Math.max(.05,...moves.map(Math.abs)), maxVol=v.maxVol||0;
+  for(let r=0;r<rowsN;r++){
+    const y=top+r*ch, first=slots[r*cols];
+    out+='<text class="ms-ax ms-heat-row" x="'+L+'" y="'+msR(y+ch/2+4)+'">'+esc(mkFmt(first.t,v.tf==='1d'?{month:'short',day:'numeric'}:{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))+'</text>';
+  }
+  slots.forEach((sl,k)=>{
+    const col=k%cols, r=Math.floor(k/cols), x=L+labelW+col*cw, y=top+r*ch;
+    if(sl.row==null){ out+=msGap(x+pad/2,y+pad/2,cw-pad,ch-pad,cw>=46?'gap':''); return; }
+    const c=v.rows[sl.row], m=mkMove(c);
+    const pct=m?(c.close-c.open)/c.open*100:null;
+    const cls=pct==null?'ms-cell ms-cell-none':pct>0?'ms-cell ms-up':pct<0?'ms-cell ms-down':'ms-cell ms-flat';
+    const op=pct==null?.35:pct===0?.45:msR(.38+.6*Math.min(1,Math.abs(pct)/maxAbs)*100)/100;
+    out+='<rect class="'+cls+'" x="'+msR(x+pad/2)+'" y="'+msR(y+pad/2)+'" width="'+msR(cw-pad)+'" height="'+msR(ch-pad)+'" rx="2" fill-opacity="'+op+'"/>';
+    if(c.volume!=null&&maxVol>0){
+      const vh=Math.max(c.volume>0?1.5:0,c.volume/maxVol*(ch-pad)*.34);
+      out+='<rect class="ms-cell-vol" x="'+msR(x+pad/2+1)+'" y="'+msR(y+ch-pad/2-vh)+'" width="'+msR(Math.max(1,cw-pad-2))+'" height="'+msR(vh)+'"/>';
+    }
+    if(cw>=52&&m) out+='<text class="ms-cell-txt" x="'+msR(x+cw/2)+'" y="'+msR(y+ch/2+2)+'" text-anchor="middle">'+esc(m.text)+'</text>';
+    else if(cw>=52&&!m) out+='<text class="ms-cell-txt ms-cell-txt-none" x="'+msR(x+cw/2)+'" y="'+msR(y+ch/2+2)+'" text-anchor="middle">close only</text>';
+    hits.push({x:x+pad/2,y:y+pad/2,w:cw-pad,h:ch-pad,cx:x+cw/2,cy:y+ch/2,panel:'sn',v,row:sl.row,slot:k});
+  });
+  const H=top+rowsN*ch+34;
+  out+='<text class="ms-ax" x="'+L+'" y="'+msR(H-12)+'">Colour scale: full colour = '+esc(maxAbs.toFixed(2))+'% move'+(maxVol?' · blue bar full = '+esc(mkCompact(maxVol))+' reported volume':' · no volume reported')+'</text>';
+  MS.plot={kind:'grid'};
+  return {svg:out,hits,H};
+}
+/* the hit span of one live quote: 7 px each side, cut at the quote itself where a gap follows or precedes it */
+function msLiveSpan(rows,i,x){
+  const prev=rows[i-1], next=rows[i+1];
+  const a=prev&&rows[i].t-prev.t>MK_LIVE_GAP?x-.5:x-7, b=next&&next.t-rows[i].t>MK_LIVE_GAP?x+.5:x+7;
+  return [a,b];
+}
+/* ---- Pulse ---- */
+function msPulseDomain(v,lb){
+  const last=v.rows[v.rows.length-1];
+  /* the window ends at the next whole minute after the last check, so the
+     axis moves once a minute instead of on every poll */
+  const end=Math.max(last.t,lb.checkedTs||0);
+  return {x0:v.x0,x1:Math.max(v.x1,Math.ceil((end+1)/60)*60)};
+}
+function msPulse(v,W){
+  const H=380, L=8, R=W-MS_RA, top=MS_TOP+16, bot=322, axisY=346, hits=[];
+  let out=msPanelLabel(L,18,'SN25 α / USD',msKindLabel(v,'sn'),v.rows.length?'Source: '+srcCounts(v.rows)+' via /api/price-live':'Source: /api/price-live');
+  if(!v.rows.length) return {svg:out+msEmpty(W,H/2,mkEmpty(v)),hits,H};
+  const lb=mkLiveBarText(v,MK), dom=msPulseDomain(v,lb), s=msScale(v.rows,false,top,bot);
+  const X=t=>L+(R-L)*(dom.x1===dom.x0?.5:(t-dom.x0)/(dom.x1-dom.x0));
+  out+=msPriceAxis(s,R,4);
+  out+=v.gaps.filter(g=>g[1]<=v.rows[v.rows.length-1].t).map(([a,b])=>msGap(X(a),top,X(b)-X(a),bot-top,'no quote recorded')).join('');
+  /* held steps between contiguous quotes; older segments fade */
+  const n=v.rows.length, fadeN=Math.min(n,40);
+  for(let i=0;i<n-1;i++){
+    const a=v.rows[i], b=v.rows[i+1];
+    if(b.t-a.t>MK_LIVE_GAP) continue;
+    const age=n-1-i, op=age>=fadeN?.22:msR(.22+.78*(1-age/fadeN)*100)/100;
+    const dir=b.close>a.close?'up':b.close<a.close?'down':'flat';
+    out+='<path class="ms-hold" stroke-opacity="'+op+'" d="M'+msR(X(a.t))+' '+msR(s.y(a.close))+' H'+msR(X(b.t))+'"/>'+
+      '<path class="ms-jump ms-'+dir+'" stroke-opacity="'+op+'" d="M'+msR(X(b.t))+' '+msR(s.y(a.close))+' V'+msR(s.y(b.close))+'"/>';
+  }
+  v.rows.forEach((c,i)=>{
+    const x=X(c.t), y=s.y(c.close), age=n-1-i;
+    if(i<n-1) out+='<circle class="ms-q" cx="'+msR(x)+'" cy="'+msR(y)+'" r="2.6" fill-opacity="'+(age>=fadeN?.3:msR(.3+.7*(1-age/fadeN)*100)/100)+'"/>';
+    const sp=msLiveSpan(v.rows,i,x);
+    hits.push({x:sp[0],y:top,w:sp[1]-sp[0],h:bot-top,cx:x,cy:y,panel:'sn',v,row:i});
+  });
+  const head=v.rows[n-1], hx=msR(X(head.t)), hy=msR(s.y(head.close));
+  const prev=n>1?v.rows[n-2]:null, dir=!prev?'flat':head.close>prev.close?'up':head.close<prev.close?'down':'flat';
+  const still=mkReducedMotion()?'':'<circle class="ms-head-pulse" cx="'+hx+'" cy="'+hy+'" r="9"/>';
+  out+=still+'<circle class="ms-head-ring ms-'+dir+'" cx="'+hx+'" cy="'+hy+'" r="11"/><circle class="ms-head-core" cx="'+hx+'" cy="'+hy+'" r="5.5"/>'+
+    '<rect class="ms-last-tag ms-'+dir+'" x="'+msR(R+2)+'" y="'+msR(hy-11)+'" width="'+(MS_RA-6)+'" height="22" rx="3"/>'+
+    '<text class="ms-last-txt" x="'+msR(R+8)+'" y="'+msR(hy+4.5)+'">'+esc(mkUsd(head.close))+'</text>';
+  out+='<g id="ms-hb"></g>';
+  out+=msTimeAxis(dom.x0,dom.x1,v.range,true,L,R,axisY,bot,top);
+  MS.plot={kind:'x',L,R,top,bottom:bot,X,s,dom,head};
+  return {svg:out,hits,H};
+}
+/* the held value after the last quote, up to the last check. Drawn apart from
+   the chart so the heartbeat moves without redrawing the quotes. */
+function msPulseHeartbeat(v){
+  const P=MS.plot; if(!P||!P.head||!v||!v.rows.length) return '';
+  const lb=mkLiveBarText(v,MK), end=Math.min(lb.checkedTs||0,P.dom.x1);
+  if(!(end>P.head.t)) return '';
+  const hx=msR(P.X(P.head.t)), ex=msR(P.X(end)), y=msR(P.s.y(P.head.close));
+  return '<path class="ms-held" d="M'+hx+' '+y+' H'+ex+'"/><path class="ms-held-tick" d="M'+ex+' '+msR(y-7)+' V'+msR(y+7)+'"/>'+
+    (ex-hx>150?'<text class="ms-held-txt" x="'+msR(ex-6)+'" y="'+msR(y-10)+'" text-anchor="end">held · checked '+esc(mkAgo(lb.checkedTs,Math.max(mkNow(),lb.checkedTs)))+'</text>':'');
+}
+/* ---- Compare ---- */
+function msCompareViews(){
+  const sn=MK.raw?mkPresent(MK.raw,'close'):null;
+  const tao=typeof TAO!=='undefined'&&TAO.raw?taoPresent(TAO.raw,'close'):null;
+  return {sn,tao};
+}
+function msLinePanel(v,asset,X,L,R,top,bot,hits,name){
+  let out='';
+  const live=v.mode==='live'||v.effectiveLive, src=live?(asset==='tao'?'/api/tao-live':'/api/price-live'):(asset==='tao'?'/api/tao-archive':v.source==='cache'?'/api/price-history':'/api/price-archive');
+  out+=msPanelLabel(L,top-10,name,msKindLabel(v,asset),(v.rows.length?'Source: '+srcCounts(v.rows):'Source: —')+' · '+src);
+  out+='<rect class="ms-panel" x="'+L+'" y="'+top+'" width="'+msR(R-L)+'" height="'+msR(bot-top)+'"/>';
+  if(!v.rows.length) return out+'<text class="ms-empty" x="'+msR((L+R)/2)+'" y="'+msR((top+bot)/2)+'" text-anchor="middle">'+esc(asset==='tao'?'No TAO/USD observation in this range.':mkEmpty(v))+'</text>';
+  const s=msScale(v.rows,false,top+10,bot-10);
+  out+=msPriceAxis(s,R,3);
+  const archive=v.source==='archive';
+  const mx=c=>X(c.t+(archive?v.step/2:0)), lim=archive?v.step:MK_LIVE_GAP;
+  out+=v.gaps.map(([a,b])=>msGap(X(a),top,X(b)-X(a),bot-top,live?'no quote recorded':'no stored interval')).join('');
+  let run=[];
+  const flush=()=>{
+    if(run.length>1){
+      const d='M'+run.map(c=>msR(mx(c))+' '+msR(s.y(c.close))).join(' L');
+      out+='<path class="ms-area" d="'+d+' L'+msR(mx(run[run.length-1]))+' '+bot+' L'+msR(mx(run[0]))+' '+bot+' Z"/><path class="ms-line ms-line-'+asset+'" d="'+d+'"/>';
+    }
+    run=[];
+  };
+  v.rows.forEach((c,i)=>{
+    if(run.length&&c.t-run[run.length-1].t>lim) flush();
+    run.push(c);
+    const x=mx(c), y=s.y(c.close);
+    out+='<circle class="ms-dot ms-dot-'+asset+'" cx="'+msR(x)+'" cy="'+msR(y)+'" r="'+(v.rows.length>120?1.6:2.6)+'"/>';
+    const sp=archive?[X(c.t),X(c.t+v.step)]:msLiveSpan(v.rows,i,x), x0=sp[0], x1=sp[1];
+    hits.push({x:x0,y:top,w:Math.max(1,x1-x0),h:bot-top,cx:x,cy:y,panel:asset,v,row:i,top,bot});
+  });
+  flush();
+  return out;
+}
+function msCompare(W){
+  const {sn,tao}=MS.views, L=8, R=W-MS_RA, hits=[];
+  const H=470, p1=[MS_TOP+12,206], p2=[262,432], axisY=456;
+  const vs=[sn,tao].filter(v=>v&&v.rows.length);
+  const x0=vs.length?Math.min(...vs.map(v=>v.x0)):0, x1=vs.length?Math.max(...vs.map(v=>v.x1)):1;
+  const X=t=>L+(R-L)*(x1===x0?.5:(t-x0)/(x1-x0));
+  let out='';
+  out+=sn?msLinePanel(sn,'sn',X,L,R,p1[0],p1[1],hits,'SN25 α / USD · '+sn.range.toUpperCase()):'';
+  out+=tao?msLinePanel(tao,'tao',X,L,R,p2[0],p2[1],hits,'TAO / USD · '+tao.range.toUpperCase()):msPanelLabel(L,p2[0]-10,'TAO / USD','not loaded','Source: —');
+  out+=vs.length?msTimeAxis(x0,x1,MK_RANGE,vs.every(v=>v.mode==='live'||v.effectiveLive),L,R,axisY,p2[1],p1[0]):'';
+  MS.plot={kind:'x',L,R,X,x0,x1,panels:{sn:p1,tao:p2}};
+  return {svg:out,hits,H};
+}
+/* ---- shared readout, tip and cursor ---- */
+function msAsset(h){ return h.panel==='tao'?'TAO / USD':'SN25 α / USD'; }
+function msFields(h){
+  const c=h.v.rows[h.row], d=mkDetail(h.v,c), m=mkMove(c), live=!!c.live;
+  const f=[['Series',msAsset(h)],['Time',d.time]];
+  if(live||c.cache) f.push(['Timestamp (UTC)',d.utc],[live?'Quote (USD)':'Cached close (USD)',d.close]);
+  else{
+    f.push(['Interval (UTC)',d.utc+' to '+mkIso(c.t+h.v.step)]);
+    if(mkOHLC(c)) f.push(['Open',d.open],['High',d.high],['Low',d.low],['Close',d.close]);
+    else f.push(['Close (USD)',d.close],['OHLC','not reported for this row']);
+    f.push(['Open to close',m?m.label+' · '+m.text:'not available']);
+    if(h.panel!=='tao') f.push(['Reported volume (USD)',d.volume]);
+  }
+  f.push(['Kind',d.candle],['Source',d.src]);
+  if(c.endpoint) f.push(['Endpoint',d.endpoint]);
+  if(d.check!=='no conflict') f.push(['Validation',d.check]);
+  return f;
+}
+/* in Compare the other panel shows its own row at the same time, if it has one */
+function msLinked(h){
+  if(MS_STYLE!=='compare') return null;
+  const c=h.v.rows[h.row];
+  return MS.hits.find(o=>o.panel!==h.panel&&(()=>{ const r=o.v.rows[o.row];
+    return o.v.source==='archive'?c.t>=r.t&&c.t<r.t+o.v.step:Math.abs(r.t-c.t)<=MK_LIVE_GAP; })())||null;
+}
+function msTipHtml(h){
+  const c=h.v.rows[h.row], d=mkDetail(h.v,c), m=mkMove(c);
+  const rows=mkOHLC(c)?[['O',d.open],['H',d.high],['L',d.low],['C',d.close]]:[[c.live?'Quote':'Close',d.close]];
+  if(m) rows.push(['Move',m.text]);
+  if(c.volume!=null&&h.panel!=='tao') rows.push(['Vol',d.volume]);
+  return '<div class="ms-tip-head">'+esc(msAsset(h))+' · '+esc(d.time)+'</div>'+
+    '<div class="ms-tip-grid">'+rows.map(([k,v])=>'<span>'+esc(k)+'</span><b>'+esc(v)+'</b>').join('')+'</div>'+
+    '<div class="ms-tip-src">'+esc(d.candle)+'<br>Source: '+esc(d.src)+'</div>';
+}
+function msCursor(){
+  const over=document.getElementById('ms-over'), ro=document.getElementById('ms-readout'), tip=document.getElementById('ms-tip');
+  const h=MS.idx>=0?MS.hits[MS.idx]:null;
+  const stage=document.getElementById('ms-stage');
+  if(stage&&stage.classList) stage.classList.toggle('is-hit',!!(h&&MS.hover));
+  if(!h){
+    mkHTML('ms-over','');
+    if(tip){ tip.hidden=true; tip.innerHTML=''; }
+    if(ro) mkHTML('ms-readout',mkCell(['Inspect',MS.hits.length?'Hover, tap or use the arrow keys on a data mark. Gaps have no readout.':'No data mark in this range.']));
+    return;
+  }
+  const P=MS.plot||{}, link=msLinked(h);
+  let o='';
+  if(P.kind==='grid') o+='<rect class="ms-cur-box" x="'+msR(h.x-1)+'" y="'+msR(h.y-1)+'" width="'+msR(h.w+2)+'" height="'+msR(h.h+2)+'"/>';
+  else{
+    const yTop=P.panels?P.panels.sn[0]:P.top, yBot=P.panels?P.panels.tao[1]:P.bottom;
+    o+='<line class="ms-cur" x1="'+msR(h.cx)+'" x2="'+msR(h.cx)+'" y1="'+msR(yTop)+'" y2="'+msR(yBot)+'"/>'+
+      '<line class="ms-cur ms-cur-h" x1="'+msR(P.L)+'" x2="'+msR(P.R)+'" y1="'+msR(h.cy)+'" y2="'+msR(h.cy)+'"/>'+
+      '<circle class="ms-cur-dot" cx="'+msR(h.cx)+'" cy="'+msR(h.cy)+'" r="5"/>';
+    if(link) o+='<circle class="ms-cur-dot" cx="'+msR(link.cx)+'" cy="'+msR(link.cy)+'" r="5"/>';
+  }
+  mkHTML('ms-over',o);
+  let fields=msFields(h);
+  if(link) fields=fields.concat([['Same time, other panel',msAsset(link)+' '+mkDetail(link.v,link.v.rows[link.row]).close+' · source '+srcText(link.v.rows[link.row])]]);
+  mkHTML('ms-readout',fields.map(mkCell).join(''));
+  if(tip){
+    const html=msTipHtml(h);
+    if(tip.innerHTML!==html) tip.innerHTML=html;
+    tip.hidden=false;
+    const left=h.cx/Math.max(1,MS.w)*100;
+    tip.style.left=left<55?'calc('+msR(left)+'% + 16px)':'auto';
+    tip.style.right=left<55?'auto':'calc('+msR(100-left)+'% + 16px)';
+    /* a heatmap tip sits under its cell so it never hides the row being read */
+    const grid=(MS.plot||{}).kind==='grid';
+    tip.style.top=msR(grid?h.y+h.h+8:Math.max(6,Math.min(h.cy-40,(MS.h||300)-150)))+'px';
+  }
+}
+/* svg x and y of a pointer; returns null outside the stage */
+function msPoint(e){
+  const svg=document.getElementById('ms-svg');
+  if(!svg||!svg.getBoundingClientRect) return null;
+  const b=svg.getBoundingClientRect(); if(!b.width||!b.height) return null;
+  const x=(e.clientX-b.left)/b.width*MS.w, y=(e.clientY-b.top)/b.height*MS.h;
+  return x>=0&&x<=MS.w&&y>=0&&y<=MS.h?{x,y}:null;
+}
+/* the hit under a point: only drawn data marks count, so gaps and empty space return -1 */
+function msHitAt(x,y){
+  let best=-1, bd=Infinity;
+  MS.hits.forEach((h,i)=>{
+    if(x<h.x||x>h.x+h.w||y<h.y||y>h.y+h.h) return;
+    const dx=Math.abs(h.cx-x);
+    if(dx<bd){ bd=dx; best=i; }
+  });
+  return best;
+}
+function msPointer(e){
+  if(e.pointerType==='touch'&&e.type==='pointermove') return;
+  const p=msPoint(e), i=p?msHitAt(p.x,p.y):-1;
+  if(i===MS.idx&&MS.hover===(i>=0)) return;
+  MS.idx=i; MS.hover=i>=0; msCursor();
+}
+function msLeave(blur){
+  const st=document.getElementById('ms-stage');
+  if(!blur&&st&&document.activeElement===st) return;
+  if(MS.idx<0) return;
+  MS.idx=-1; MS.hover=false; msCursor();
+}
+function msFocusIn(){
+  if(MS.idx>=0||!MS.hits.length) return;
+  const tao=MS.hits.findIndex(h=>h.panel==='tao');
+  MS.idx=tao>0?tao-1:MS.hits.length-1; MS.hover=true;
+  msCursor();
+}
+/* arrows walk the marks of one panel in time order; up and down switch panels in Compare */
+function msKey(e){
+  if(!MS.hits.length) return;
+  const cur=MS.idx>=0?MS.hits[MS.idx]:MS.hits[MS.hits.length-1];
+  const same=MS.hits.map((h,i)=>[h,i]).filter(([h])=>h.panel===cur.panel);
+  const pos=same.findIndex(([,i])=>i===(MS.idx>=0?MS.idx:MS.hits.length-1));
+  let next=null;
+  const go={ArrowLeft:pos-1,ArrowRight:pos+1,Home:0,End:same.length-1,PageUp:pos-10,PageDown:pos+10}[e.key];
+  if(typeof go==='number') next=same[Math.max(0,Math.min(same.length-1,go))][1];
+  else if((e.key==='ArrowUp'||e.key==='ArrowDown')&&MS_STYLE==='compare'){
+    const other=MS.hits.map((h,i)=>[h,i]).filter(([h])=>h.panel!==cur.panel);
+    if(other.length) next=other.reduce((a,b)=>Math.abs(b[0].cx-cur.cx)<Math.abs(a[0].cx-cur.cx)?b:a)[1];
+  }else if(e.key==='ArrowUp'||e.key==='ArrowDown'){
+    if(MS_STYLE==='heatmap'){
+      const cols=MS.views&&MS.views.sn?msHeatCols(MS.views.sn):24, dir=e.key==='ArrowUp'?-1:1;
+      const target=cur.slot+dir*cols, j=MS.hits.findIndex(h=>h.slot===target);
+      if(j>=0) next=j;
+      else{ e.preventDefault(); return; }
+    }
+  }
+  if(next==null) return;
+  e.preventDefault();
+  MS.idx=next; MS.hover=true; msCursor();
+}
+/* ---- render, style switch and linked range ---- */
+function msStatus(v){
+  if(MS_STYLE!=='pulse'||!v){ mkHide('ms-status',true); return; }
+  const lb=mkLiveBarText(v,MK);
+  mkHide('ms-status',false);
+  mkHTML('ms-status','<span class="ms-chip ms-chip-'+(lb.watched?'on':'idle')+'"><i></i>'+esc(lb.cad)+'</span>'+
+    '<span class="ms-chip"><b>Last checked</b> '+esc(lb.checked)+'</span>'+
+    '<span class="ms-chip'+(lb.isUnchanged?' ms-chip-held':'')+'"><b>Last price change</b> '+esc(lb.changed)+'</span>');
+}
+function msLegend(){
+  const L={
+    terminal:[['up','Rose (close above open)'],['down','Fell (close below open)'],['vol','Reported volume'],['sample','Close only (no OHLC)'],['gap','No stored interval']],
+    heatmap:[['up','Rose'],['down','Fell'],['flat','Unchanged'],['vol','Reported volume'],['gap','No stored interval']],
+    pulse:[['up','Rise'],['down','Fall'],['line','Held price between quotes'],['held','Held to last check'],['gap','No quote recorded']],
+    compare:[['line','Close or quote, USD · joins neighbours only'],['dot','One stored interval or quote'],['gap','No stored interval or no quote']]
+  }[MS_STYLE];
+  return L.map(([k,t])=>'<span class="ms-chip-leg"><i class="ms-sw ms-sw-'+k+'" aria-hidden="true"></i>'+esc(t)+'</span>').join('');
+}
+function msSourceLine(views){
+  const sn=views.sn, tao=views.tao;
+  if(MS_STYLE==='compare'){
+    const t=tao?(tao.effectiveLive?'TAO: /api/tao-live'+(tao.noHist?' (current quote only; no stored TAO history)':''):'TAO: stored '+taoTfName(tao.tf)+' intervals from /api/tao-archive'):'TAO: not loaded';
+    return 'SN25: '+(sn?mkSourceText(sn).replace(/^Source: /,''):'not loaded')+' · '+t+'. The two prices are never combined.';
+  }
+  return sn?mkSourceText(sn):'Loading…';
+}
+function msRender(){
+  if(!MS_STYLES) return;
+  const svg=document.getElementById('ms-svg'); if(!svg||!MK.raw) return;
+  const card=document.getElementById('ms-card'); if(card&&card.setAttribute) card.setAttribute('data-style',MS_STYLE);
+  document.querySelectorAll('#ms-styles button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.style===MS_STYLE)));
+  document.querySelectorAll('#ms-ranges button').forEach(b=>{
+    b.setAttribute('aria-pressed',String(b.dataset.r===MK_RANGE));
+    const off=MS_STYLE==='compare'&&!Object.hasOwn(TAO_RANGES,b.dataset.r);
+    b.disabled=off; if(off) b.title='TAO/USD has no stored series for this range'; else b.removeAttribute&&b.removeAttribute('title');
+  });
+  const prev=MS.idx>=0?MS.hits[MS.idx]:null, prevKey=prev?prev.panel+':'+prev.v.rows[prev.row].t:'';
+  const views=MS_STYLE==='compare'?msCompareViews():{sn:mkPresent(MK.raw,MS_STYLE==='pulse'?'live':'range')};
+  MS.views=views;
+  const W=msWidth();
+  const out=MS_STYLE==='terminal'?msTerminal(views.sn,W):MS_STYLE==='heatmap'?msHeatmap(views.sn,W):
+    MS_STYLE==='pulse'?msPulse(views.sn,W):msCompare(W);
+  MS.w=W; MS.h=out.H; MS.hits=out.hits;
+  const html=msDefs()+out.svg;
+  if(MS.key!==html){
+    MS.key=html;
+    svg.setAttribute('viewBox','0 0 '+W+' '+out.H);
+    const ov=document.getElementById('ms-over'); if(ov&&ov.setAttribute) ov.setAttribute('viewBox','0 0 '+W+' '+out.H);
+    svg.innerHTML=html; MS.hbKey='';
+    const st=document.getElementById('ms-stage'); if(st&&st.style) st.style.height=out.H+'px';
+  }
+  MS.idx=prevKey?MS.hits.findIndex(h=>h.panel+':'+h.v.rows[h.row].t===prevKey):-1;
+  if(MS.idx<0) MS.hover=false;
+  msHeartbeat();
+  mkSet('ms-style-title',MS_STYLES[MS_STYLE].title);
+  mkSet('ms-meaning',MS_STYLES[MS_STYLE].meaning);
+  mkHTML('ms-legend',msLegend());
+  mkSet('ms-src',msSourceLine(views));
+  msStatus(MS_STYLE==='pulse'?views.sn:null);
+  msCursor();
+}
+function msHeartbeat(){
+  if(MS_STYLE!=='pulse'||!MS.views) return;
+  const P=MS.plot, v=MS.views.sn;
+  /* past the end of the drawn window: redraw once, which moves the axis a minute on */
+  if(P&&P.dom&&v&&v.rows.length&&(MK.lastCheckedTs||0)>P.dom.x1) return msRender();
+  const g=document.getElementById('ms-hb'); if(!g) return;
+  const html=msPulseHeartbeat(MS.views.sn);
+  if(html!==MS.hbKey){ MS.hbKey=html; g.innerHTML=html; }
+  msStatus(MS.views.sn);
+}
+function msSelectStyle(style){
+  if(!Object.hasOwn(MS_STYLES,style)) return;
+  MS_STYLE=style; MS.idx=-1; MS.hover=false; MS.key='';
+  try{ localStorage.setItem(MS_KEY,style); }catch(_){}
+  if(style==='compare') return msRange(Object.hasOwn(TAO_RANGES,MK_RANGE)?MK_RANGE:'30d');
+  msRender();
+}
+/* one range control for both series, so Compare panels always cover the same window */
+function msRange(r){
+  if(!Object.hasOwn(MK_RANGES,r)) return;
+  const p=[mkSelect(r)];
+  if(Object.hasOwn(TAO_RANGES,r)&&typeof taoSelect==='function') p.push(taoSelect(r));
+  msRender();
+  return Promise.all(p);
+}
+/* ---- end markets styles ---- */
+setInterval(()=>{ const el=document.getElementById('section-markets');
+  if(el&&el.classList&&el.classList.contains('active')&&!document.hidden) msHeartbeat(); },5000);
+if(typeof window!=='undefined'&&window.addEventListener) window.addEventListener('resize',()=>{ if(MS.w&&Math.abs(msWidth()-MS.w)>4) msRender(); });
 
 /* ---- sources status ---- */
 /* Stored-state-only Sources page. Reads /api/sources-status without triggering
