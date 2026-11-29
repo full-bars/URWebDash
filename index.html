@@ -159,24 +159,50 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .mk-legend-glyph.down{color:var(--accent2)}
 .mk-window-note{margin:0 0 10px;padding:9px 12px;border:1px solid var(--accent2);border-left:3px solid var(--accent2);border-radius:calc(var(--radius) * .55);background:color-mix(in srgb,var(--accent2) 10%,var(--panel2));color:var(--head);font-size:13px;line-height:1.45;overflow-wrap:anywhere}
 #mk-price-card .mk-source{margin:8px 0 0;font-size:13px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
-#mk-price-card .mk-plot{--mk-yw:84px;margin-top:4px}
-#mk-price-card .mk-pane{height:clamp(240px,33vw,350px);background:linear-gradient(180deg,color-mix(in srgb,var(--bg) 50%,var(--panel2)),color-mix(in srgb,var(--panel2) 88%,var(--bg)));border:1px solid var(--line);border-radius:calc(var(--radius) * .55)}
-#mk-price-card .mk-vpane{height:68px;margin-top:8px;background:color-mix(in srgb,var(--bg) 45%,var(--panel2));border:1px solid var(--line);border-radius:calc(var(--radius) * .45)}
-#mk-price-card[data-view="live"] .mk-vpane{height:34px}
-#mk-price-card .mk-svg .mk-grid{stroke:color-mix(in srgb,var(--line) 65%,var(--muted));stroke-width:1;stroke-dasharray:3 4;opacity:.85}
-#mk-price-card .mk-svg .mk-vgrid{stroke:var(--line);stroke-width:1;opacity:.55;vector-effect:non-scaling-stroke}
-#mk-price-card .mk-svg .mk-cur{stroke:var(--head);stroke-width:1.5;stroke-dasharray:4 3;opacity:.92}
-#mk-price-card .mk-svg .mk-cur-h{stroke:var(--head);stroke-width:1;stroke-dasharray:2 4;opacity:.45}
-#mk-price-card .mk-svg .mk-cur-ring{fill:none;stroke:var(--head);stroke-width:14;stroke-linecap:round;opacity:.95}
-#mk-price-card .mk-svg .mk-cur-core{fill:none;stroke:var(--accent);stroke-width:7;stroke-linecap:round}
-#mk-price-card .mk-svg .mk-cur-gap{fill:none;stroke:var(--accent2);stroke-width:4;stroke-linecap:butt;opacity:.95}
-#mk-price-card .mk-yl span{left:10px;font:600 12.5px/1 var(--mono);color:var(--text)}
-#mk-price-card .mk-xl{height:24px;margin-top:6px}
-#mk-price-card .mk-xl span{font:500 12.5px/1.2 var(--mono);color:var(--text)}
-#mk-price-card .mk-xcap{font-size:12.5px;line-height:1.45;color:var(--muted);margin:4px 0 0}
-#mk-price-card .mk-svg path{vector-effect:non-scaling-stroke}
-.mk-wick,.mk-open,.mk-close,.mk-sample,.mk-quote,.mk-quote-halo,.mk-quote-stem,.mk-sample-halo,.mk-gap-mark,.mk-time-mark,.mk-close-dot{fill:none;stroke-linecap:round}
+#mk-price-card .mk-plot,#tao-price-card .mk-plot{--mk-yw:84px;margin-top:4px}
+#mk-price-card .mk-pane,#tao-price-card .mk-pane{height:clamp(240px,33vw,350px);background:linear-gradient(180deg,color-mix(in srgb,var(--bg) 50%,var(--panel2)),color-mix(in srgb,var(--panel2) 88%,var(--bg)));border:1px solid var(--line);border-radius:calc(var(--radius) * .55)}
+#mk-price-card .mk-vpane,#tao-price-card .mk-vpane{height:68px;margin-top:8px;background:color-mix(in srgb,var(--bg) 45%,var(--panel2));border:1px solid var(--line);border-radius:calc(var(--radius) * .45)}
+#mk-price-card[data-view="live"] .mk-vpane,#tao-price-card[data-view="live"] .mk-vpane{height:34px}
+#mk-price-card .mk-svg .mk-grid,#tao-price-card .mk-svg .mk-grid{stroke:color-mix(in srgb,var(--line) 65%,var(--muted));stroke-width:1;stroke-dasharray:3 4;opacity:.85}
+#mk-price-card .mk-svg .mk-vgrid,#tao-price-card .mk-svg .mk-vgrid{stroke:var(--line);stroke-width:1;opacity:.55;vector-effect:non-scaling-stroke}
+#mk-price-card .mk-svg .mk-cur,#tao-price-card .mk-svg .mk-cur{stroke:var(--head);stroke-width:1.5;stroke-dasharray:4 3;opacity:.92}
+#mk-price-card .mk-svg .mk-cur-h,#tao-price-card .mk-svg .mk-cur-h{stroke:var(--head);stroke-width:1;stroke-dasharray:2 4;opacity:.45}
+#mk-price-card .mk-svg .mk-cur-ring,#tao-price-card .mk-svg .mk-cur-ring{fill:none;stroke:var(--head);stroke-width:14;stroke-linecap:round;opacity:.95}
+#mk-price-card .mk-svg .mk-cur-core,#tao-price-card .mk-svg .mk-cur-core{fill:none;stroke:var(--accent);stroke-width:7;stroke-linecap:round}
+#mk-price-card .mk-svg .mk-cur-gap,#tao-price-card .mk-svg .mk-cur-gap{fill:none;stroke:var(--accent2);stroke-width:4;stroke-linecap:butt;opacity:.95}
+#mk-price-card .mk-yl span,#tao-price-card .mk-yl span{left:10px;font:600 12.5px/1 var(--mono);color:var(--text)}
+#mk-price-card .mk-xl,#tao-price-card .mk-xl{height:24px;margin-top:6px}
+#mk-price-card .mk-xl span,#tao-price-card .mk-xl span{font:500 12.5px/1.2 var(--mono);color:var(--text)}
+#mk-price-card .mk-xcap,#tao-price-card .mk-xcap{font-size:12.5px;line-height:1.45;color:var(--muted);margin:4px 0 0}
+#mk-price-card .mk-svg path,#tao-price-card .mk-svg path{vector-effect:non-scaling-stroke}
+.mk-wick,.mk-open,.mk-close,.mk-sample,.mk-quote,.mk-quote-halo,.mk-quote-stem,.mk-sample-halo,.mk-gap-mark,.mk-time-mark,.mk-close-dot,.mk-live-path,.mk-live-trail,.mk-live-ref,.mk-live-head-pulse,.mk-live-head-burst,.mk-live-head-ring,.mk-live-head-core{fill:none;stroke-linecap:round}
 .mk-col{fill:url(#mk-col-grad);stroke:none}
+.mk-live-area{fill:url(#mk-live-grad);stroke:none}
+.mk-live-path{stroke:var(--accent);stroke-width:3.25;stroke-linejoin:round;opacity:.96}
+.mk-live-trail{stroke:var(--head);stroke-width:4.5;stroke-linejoin:round;opacity:.95;animation:mkTrailFade 1.5s ease-out forwards}
+.mk-live-ref{stroke:var(--accent);stroke-width:1.25;stroke-dasharray:5 4;opacity:.58}
+.mk-live-head-pulse{stroke:var(--accent);stroke-width:26;opacity:.22;animation:mkHeadPulse 2.4s ease-in-out infinite}
+.mk-live-head-burst{stroke:var(--head);stroke-width:34;opacity:0;animation:mkHeadBurst 1.3s ease-out forwards}
+.mk-live-head-ring{stroke:var(--head);stroke-width:16;opacity:.96}
+.mk-live-head-core{stroke:var(--accent);stroke-width:9;opacity:1}
+@keyframes mkHeadPulse{0%,100%{opacity:.16;stroke-width:22}50%{opacity:.42;stroke-width:30}}
+@keyframes mkHeadBurst{0%{opacity:.85;stroke-width:14}100%{opacity:0;stroke-width:38}}
+@keyframes mkTrailFade{0%{opacity:1;stroke-width:5.5}100%{opacity:0;stroke-width:2}}
+.mk-flash-up{animation:mkFlashUp 1.1s ease-out}
+.mk-flash-down{animation:mkFlashDown 1.1s ease-out}
+.mk-flash-flat{animation:mkFlashFlat .8s ease-out}
+@keyframes mkFlashUp{0%{color:#4ade80;text-shadow:0 0 10px rgba(74,222,128,.55)}100%{text-shadow:none}}
+@keyframes mkFlashDown{0%{color:#ED8FFF;text-shadow:0 0 10px rgba(237,143,255,.55)}100%{text-shadow:none}}
+@keyframes mkFlashFlat{0%{filter:brightness(1.35)}100%{filter:none}}
+.mk-live-badge{position:absolute;right:4px;transform:translateY(-50%);z-index:3;padding:2px 7px;border-radius:4px;background:var(--accent);color:var(--bg);font:700 11.5px/1.25 var(--mono);font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+.mk-live-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:8px 0 6px;padding:7px 11px;border:1px solid var(--line);border-radius:calc(var(--radius) * .55);background:var(--panel2);font:12px/1.4 var(--mono);color:var(--text)}
+.mk-watch-pill{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:999px;font-weight:700;font-size:11.5px;border:1px solid var(--line);background:var(--bg);color:var(--head)}
+.mk-watch-pill.is-watched{border-color:var(--accent);color:var(--accent)}
+.mk-watch-pill.is-idle{border-color:var(--muted);color:var(--muted)}
+.mk-src-tag,.bt-src-tag{display:block;font:11px/1.35 var(--mono);color:var(--muted);margin-top:3px;overflow-wrap:anywhere}
+@media (prefers-reduced-motion: reduce){
+  .mk-live-head-pulse,.mk-live-head-burst,.mk-live-trail,.mk-flash-up,.mk-flash-down,.mk-flash-flat{animation:none!important;transition:none!important}
+}
 .mk-close{stroke:var(--accent);stroke-width:3.5}
 .mk-close-dot{stroke:var(--head);stroke-width:5.5;opacity:.9}
 .mk-wick{stroke:var(--text);stroke-width:2.25;opacity:.85}
@@ -187,13 +213,13 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .mk-open{stroke:var(--head);stroke-width:2.5}
 .mk-sample-halo{stroke:var(--head);stroke-width:11;opacity:.22}
 .mk-sample{stroke:var(--text);stroke-width:7.5}
-.mk-quote-stem{stroke:var(--accent);stroke-width:1.5;opacity:.3}
-.mk-quote-halo{stroke:var(--accent);stroke-width:17;opacity:.24}
-.mk-quote{stroke:var(--accent);stroke-width:8.5;opacity:1}
+.mk-quote-stem{stroke:var(--accent);stroke-width:1.75;opacity:.34}
+.mk-quote-halo{stroke:var(--accent);stroke-width:18;opacity:.26}
+.mk-quote{stroke:var(--accent);stroke-width:9.5;opacity:1}
 .mk-gap-mark{stroke:var(--muted);stroke-width:2;stroke-dasharray:2 5;opacity:.52}
 .mk-time-mark{stroke:var(--accent3);stroke-width:2.25;opacity:.9}
 .mk-zero-vol{fill:none;stroke:var(--accent3);stroke-width:2;opacity:.8}
-#mk-price-card .mk-svg .mk-bar{fill:var(--accent3);fill-opacity:.78}
+#mk-price-card .mk-svg .mk-bar,#tao-price-card .mk-svg .mk-bar{fill:var(--accent3);fill-opacity:.78}
 .mk-no-price{position:absolute;inset:0;display:grid;place-items:center;padding:20px;pointer-events:none}
 .mk-empty-box{max-width:460px;padding:14px 18px;border:1px solid var(--line);border-radius:calc(var(--radius) * .65);background:color-mix(in srgb,var(--panel) 92%,var(--bg));text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.28)}
 .mk-empty-box b{display:block;color:var(--head);font-size:15px;font-weight:700;margin-bottom:4px}
@@ -226,22 +252,72 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .mk-pager{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-top:10px}
 .mk-pager button{border-color:var(--line);color:var(--head);background:var(--panel2)}
 .mk-pager button:disabled{cursor:default;opacity:.5}
-#mk-price-card .mk-readout{grid-template-columns:repeat(auto-fit,minmax(min(100%,196px),1fr))}
-#mk-price-card .mk-readout .mk-l{display:block;font-size:12px;letter-spacing:0;white-space:normal;overflow:visible;text-transform:none;color:var(--muted)}
-#mk-price-card .mk-readout .mk-rv{font-size:14px;color:var(--head)}
-#mk-price-card .mk-info{font-size:13px;line-height:1.5;color:var(--text);overflow-wrap:anywhere}
+#mk-price-card .mk-readout,#tao-price-card .mk-readout,#la-card .mk-readout,#src-card .mk-readout{grid-template-columns:repeat(auto-fit,minmax(min(100%,196px),1fr))}
+#mk-price-card .mk-readout .mk-l,#tao-price-card .mk-readout .mk-l,#la-card .mk-readout .mk-l,#src-card .mk-readout .mk-l{display:block;font-size:12px;letter-spacing:0;white-space:normal;overflow:visible;text-transform:none;color:var(--muted)}
+#mk-price-card .mk-readout .mk-rv,#tao-price-card .mk-readout .mk-rv,#la-card .mk-readout .mk-rv,#src-card .mk-readout .mk-rv{font-size:14px;color:var(--head)}
+#mk-price-card .mk-info,#tao-price-card .mk-info{font-size:13px;line-height:1.5;color:var(--text);overflow-wrap:anywhere}
+#tao-price-card [hidden],#la-card [hidden],#src-card [hidden]{display:none}
 .mk-provenance{margin:8px 0 0}
 .mk-provenance summary{color:var(--text);cursor:pointer;width:fit-content;max-width:100%}
 .mk-provenance p{margin:5px 0 0;color:var(--muted)}
+
+/* Live trading activity panel */
+.la-warn{margin:10px 0;padding:8px 12px;border:1px solid var(--line);border-left:3px solid var(--accent2);border-radius:calc(var(--radius) * .5);background:color-mix(in srgb,var(--accent2) 8%,var(--panel2));font-size:12.5px;line-height:1.45;color:var(--head)}
+.la-win-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:8px;margin:10px 0 12px}
+.la-win-tile{padding:9px 11px;border:1px solid var(--line);border-radius:calc(var(--radius) * .55);background:var(--panel2);cursor:default;min-width:0}
+.la-win-tile:hover,.la-win-tile.on{border-color:var(--accent);background:color-mix(in srgb,var(--panel2) 82%,var(--head))}
+.la-win-tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.la-win-name{font:700 12px/1.3 var(--mono);color:var(--head);display:flex;justify-content:space-between;gap:6px}
+.la-win-counts{font:600 12.5px/1.4 var(--mono);margin-top:4px;font-variant-numeric:tabular-nums}
+.la-win-meta{font:11px/1.4 var(--mono);color:var(--muted);margin-top:3px;overflow-wrap:anywhere}
+.la-subhead{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 12px;margin:14px 0 6px}
+.la-subhead h3{margin:0;font-size:15px;color:var(--head)}
+.la-tx-list{display:grid;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:calc(var(--radius) * .65);overflow:hidden}
+.la-tx-row{display:grid;grid-template-columns:minmax(96px,auto) 76px minmax(110px,1fr) minmax(88px,auto) minmax(110px,auto) minmax(110px,auto);align-items:center;gap:6px 12px;padding:9px 12px;background:var(--panel2);font:12px/1.4 var(--mono);font-variant-numeric:tabular-nums;color:var(--text);min-width:0}
+.la-tx-row:hover,.la-tx-row.on{background:color-mix(in srgb,var(--panel2) 82%,var(--head))}
+.la-tx-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.la-dir{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:4px;font-weight:700;font-size:11px;width:fit-content}
+.la-dir-buy{background:rgba(74,222,128,.14);color:#4ade80;border:1px solid rgba(74,222,128,.55)}
+.la-dir-sell{background:rgba(237,143,255,.14);color:#ED8FFF;border:1px solid rgba(237,143,255,.55)}
+.la-tx-link{color:var(--accent);text-decoration:underline;overflow-wrap:anywhere}
+.la-tx-link:hover{color:var(--head)}
+.la-tx-hash{user-select:all;font-family:var(--mono);font-size:11.5px;color:var(--head);background:var(--bg);padding:1px 5px;border-radius:3px;border:1px solid var(--line);overflow-wrap:anywhere}
+.la-unavail{padding:12px 14px;border:1px dashed var(--line);border-radius:calc(var(--radius) * .55);background:var(--panel2);color:var(--text);font-size:13px;line-height:1.5}
+
+/* Sources status page */
+.src-banner{padding:11px 14px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:calc(var(--radius) * .6);background:var(--panel);color:var(--text);font-size:13px;line-height:1.5;margin:0 0 14px}
+.src-banner strong{color:var(--head)}
+.src-list{display:grid;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:calc(var(--radius) * .7);overflow:hidden}
+.src-head-row,.src-row{display:grid;grid-template-columns:minmax(118px,1.1fr) minmax(150px,1.6fr) minmax(110px,.95fr) minmax(120px,1fr) minmax(96px,.85fr) minmax(125px,1.1fr) minmax(105px,.95fr);align-items:center;gap:6px 12px;padding:9px 12px;min-width:0}
+.src-head-row{background:var(--panel);color:var(--muted);font:600 11px/1.3 var(--mono);text-transform:uppercase;letter-spacing:.04em}
+.src-row{background:var(--panel2);color:var(--text);font:12.5px/1.4 var(--mono);cursor:default}
+.src-row:hover,.src-row.on{background:color-mix(in srgb,var(--panel2) 82%,var(--head))}
+.src-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.src-row>div{min-width:0;overflow-wrap:anywhere}
+.src-ep-host{display:block;font-size:11px;color:var(--muted)}
+.src-badge{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font:700 11px/1.3 var(--mono);border:1px solid var(--line);white-space:nowrap}
+.src-st-healthy{color:#4ade80;border-color:rgba(74,222,128,.55);background:rgba(74,222,128,.12)}
+.src-st-cooldown{color:#f59e0b;border-color:rgba(245,158,11,.55);background:rgba(245,158,11,.12)}
+.src-st-rate-limited{color:#ED8FFF;border-color:rgba(237,143,255,.55);background:rgba(237,143,255,.12)}
+.src-st-unavailable{color:#f87171;border-color:rgba(248,113,113,.55);background:rgba(248,113,113,.12)}
+.src-st-never-checked{color:var(--muted);border-color:var(--line);background:var(--bg)}
+@media (max-width:960px){
+  .la-tx-row{grid-template-columns:1fr auto;gap:4px 10px}
+  .src-head-row{display:none}
+  .src-row{grid-template-columns:1fr auto;gap:4px 10px;padding:11px 12px}
+  .src-row .src-cell-label{display:inline;color:var(--muted);font-size:11px;margin-right:4px}
+}
+@media (min-width:961px){.src-row .src-cell-label{display:none}}
+
 @media (max-width:1080px){.mk-tape{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:680px){.mk-tape{grid-template-columns:repeat(2,minmax(0,1fr))}.mk-view-picker{display:grid;grid-template-columns:1fr}.mk-modes button{min-height:40px;padding:6px}}
 @media (max-width:440px){
   .mk-tape,.mk-modes{grid-template-columns:repeat(2,minmax(0,1fr))}.mk-tile{min-height:70px}
-  #mk-price-card .mk-plot{--mk-yw:64px}
-  #mk-price-card .mk-xl span:nth-child(3){display:none}
-  #mk-price-card .mk-readout{grid-template-columns:1fr}
-  #mk-price-card .mk-readout>div{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 8px;padding:6px 9px}
-  #mk-price-card .mk-readout .mk-rv{font-size:13px;margin:0 0 0 auto;text-align:right;max-width:100%}
+  #mk-price-card .mk-plot,#tao-price-card .mk-plot{--mk-yw:64px}
+  #mk-price-card .mk-xl span:nth-child(3),#tao-price-card .mk-xl span:nth-child(3){display:none}
+  #mk-price-card .mk-readout,#tao-price-card .mk-readout,#la-card .mk-readout,#src-card .mk-readout{grid-template-columns:1fr}
+  #mk-price-card .mk-readout>div,#tao-price-card .mk-readout>div,#la-card .mk-readout>div,#src-card .mk-readout>div{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 8px;padding:6px 9px}
+  #mk-price-card .mk-readout .mk-rv,#tao-price-card .mk-readout .mk-rv,#la-card .mk-readout .mk-rv,#src-card .mk-readout .mk-rv{font-size:13px;margin:0 0 0 auto;text-align:right;max-width:100%}
 }
 
 .toolbar{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
@@ -581,6 +657,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     <a href="#" data-section="bittensor" onclick="return go('bittensor')">&#9935; Bittensor Stats<span class="new">new</span></a>
     <a href="#" data-section="payouts" onclick="return go('payouts')">&#129534; Payout Report</a>
     <a href="#" data-section="markets" onclick="return go('markets')">&#128200; Markets</a>
+    <a href="#" data-section="sources" onclick="return go('sources')">&#128225; Sources</a>
     <a href="#" data-section="webhook" onclick="return go('webhook')">&#128276; Webhook</a>
   </div>
   <div class="nav-footer">chain 964 &middot; netuid 25<br><span id="theme-name">Legacy</span> theme</div>
@@ -658,9 +735,10 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
         <span class="k">&#945; price</span>
         <span class="v" id="alpha-price">&mdash;</span>
         <span class="d" id="alpha-change"></span>
+        <span class="bt-src-tag" id="bt-alpha-src">Source: &mdash;</span>
       </div>
-      <div class="px"><span class="k">Market cap</span><span class="v sm" id="alpha-mcap">&mdash;</span></div>
-      <div class="px"><span class="k">TAO</span><span class="v sm" id="tao-price">&mdash;</span></div>
+      <div class="px"><span class="k">Market cap</span><span class="v sm" id="alpha-mcap">&mdash;</span><span class="bt-src-tag" id="bt-mcap-src">Source: &mdash;</span></div>
+      <div class="px"><span class="k">TAO</span><span class="v sm" id="tao-price">&mdash;</span><span class="bt-src-tag" id="bt-tao-src">Source: &mdash;</span></div>
       <div class="px right">
         <span class="k">Show values in</span>
         <button id="hide-bal" class="hidebal" onclick="setHideBal(!hideBal)" title="Hide balances">Balances</button>
@@ -668,6 +746,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
           <option value="USD">USD</option><option value="EUR">EUR</option>
           <option value="GBP">GBP</option><option value="JPY">JPY</option><option value="CNY">CNY</option><option value="MXN">MXN</option>
         </select>
+        <span class="bt-src-tag" id="bt-fx-src">FX: coingecko</span>
       </div>
     </div>
     <div class="note" id="price-fetched" style="margin:-8px 0 14px">Quote time unavailable.</div>
@@ -713,11 +792,11 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <div class="sub">A dash means the value is not known. It does not mean zero.</div></div>
     </div>
     <div class="mk-strip" id="mk-strip">
-      <div class="mk-cell mk-cell-main"><div class="mk-l">SN25 <span class="mk-a">&alpha;</span> / USD &middot; last quote</div><div class="mk-v" id="mk-last">&mdash;</div><div class="mk-s">The cached pool quote</div></div>
-      <div class="mk-cell"><div class="mk-l">24h change</div><div class="mk-v" id="mk-chg">&mdash;</div><div class="mk-s">As the pool quote reports it</div></div>
-      <div class="mk-cell"><div class="mk-l">24h high / low</div><div class="mk-v mk-v-sm"><span id="mk-hi">&mdash;</span> <span class="mk-sep">/</span> <span id="mk-lo">&mdash;</span></div><div class="mk-s" id="mk-hilo-sub">Last 24h of stored hourly intervals</div></div>
-      <div class="mk-cell"><div class="mk-l">TAO / USD &middot; current quote</div><div class="mk-v" id="mk-tao">&mdash;</div><div class="mk-s">No TAO history is stored, so there is no TAO chart.</div></div>
-      <div class="mk-cell"><div class="mk-l">Quote source</div><div class="mk-v mk-v-xs" id="mk-src" tabindex="0">&mdash;</div><div class="mk-s">Fetched <span id="mk-fetched">&mdash;</span></div></div>
+      <div class="mk-cell mk-cell-main"><div class="mk-l">SN25 <span class="mk-a">&alpha;</span> / USD &middot; last quote</div><div class="mk-v" id="mk-last">&mdash;</div><div class="mk-s">The cached live quote</div><div class="mk-src-tag" id="mk-last-src">Source: &mdash;</div></div>
+      <div class="mk-cell"><div class="mk-l">24h change</div><div class="mk-v" id="mk-chg">&mdash;</div><div class="mk-s">As the pool quote reports it</div><div class="mk-src-tag" id="mk-chg-src">Source: &mdash;</div></div>
+      <div class="mk-cell"><div class="mk-l">24h high / low</div><div class="mk-v mk-v-sm"><span id="mk-hi">&mdash;</span> <span class="mk-sep">/</span> <span id="mk-lo">&mdash;</span></div><div class="mk-s" id="mk-hilo-sub">Last 24h of stored hourly intervals</div><div class="mk-src-tag" id="mk-hilo-src">Source: &mdash;</div></div>
+      <div class="mk-cell"><div class="mk-l">TAO / USD &middot; current quote</div><div class="mk-v" id="mk-tao">&mdash;</div><div class="mk-s" id="mk-tao-sub">Tracked as a series below</div><div class="mk-src-tag" id="mk-tao-src">Source: &mdash;</div></div>
+      <div class="mk-cell"><div class="mk-l">Quote source</div><div class="mk-v mk-v-xs" id="mk-src" tabindex="0">&mdash;</div><div class="mk-s">Fetched <span id="mk-fetched">&mdash;</span></div><div class="mk-src-tag" id="mk-fx-src">TAO/USD conversion: &mdash;</div></div>
     </div>
     <div class="chart-container mk-card" id="mk-price-card">
       <div class="mk-head">
@@ -747,12 +826,14 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <div class="sub mk-source" id="mk-source">&mdash;</div>
       <div class="mk-view-legend" id="mk-legend" role="group" aria-label="Chart legend"></div>
       <div class="mk-window-note" id="mk-window-note" role="status" hidden></div>
+      <div class="mk-live-bar" id="mk-live-bar" role="status" aria-live="polite" hidden></div>
       <div class="mk-plot" id="mk-plot" tabindex="0" role="group" aria-roledescription="chart" aria-labelledby="mk-view-title" aria-describedby="mk-meaning mk-help" onkeydown="mkKey(event)" onfocus="mkFocusIn()" onpointerdown="mkPointer(event)" onpointermove="mkPointer(event)" onpointerleave="mkLeave(false)" onblur="mkLeave(true)">
         <div id="mk-timeplot" aria-hidden="true">
           <div class="mk-pane">
             <svg class="mk-svg" id="mk-chart" viewBox="0 0 1000 300" preserveAspectRatio="none"></svg>
             <svg class="mk-svg" id="mk-over" viewBox="0 0 1000 300" preserveAspectRatio="none"></svg>
             <div class="mk-yl" id="mk-yl"></div>
+            <div class="mk-live-badge" id="mk-live-badge" hidden></div>
             <div class="mk-no-price" id="mk-no-price" hidden></div>
           </div>
           <div class="mk-vpane" id="mk-lane" hidden>
@@ -779,6 +860,83 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
         <li>Reported pool volume is not liquidity, and it is not a size you could trade at these prices.</li>
         <li>CSV exports raw records for the selected range, including available live tail records, regardless of the view.</li>
       </ul>
+    </div>
+    <div class="chart-container mk-card" id="tao-price-card" data-view="close">
+      <div class="mk-head">
+        <div class="mk-title"><span class="chart-title">TAO / USD price</span>
+          <span class="mk-hv" id="tao-range-last">&mdash;</span><span class="mk-hd" id="tao-range-kind"></span></div>
+        <div class="mk-ranges" id="tao-ranges" role="group" aria-label="TAO chart range">
+          <button type="button" data-r="1h" aria-pressed="false" onclick="taoSelect('1h')">1H</button>
+          <button type="button" data-r="24h" aria-pressed="true" onclick="taoSelect('24h')">24H</button>
+          <button type="button" data-r="7d" aria-pressed="false" onclick="taoSelect('7d')">7D</button>
+          <button type="button" data-r="30d" aria-pressed="false" onclick="taoSelect('30d')">30D</button>
+          <button type="button" data-r="ALL" aria-pressed="false" onclick="taoSelect('ALL')">ALL</button>
+        </div>
+        <button class="btn btn-sm" type="button" id="tao-csv" onclick="taoDownload()" disabled>&#11015; CSV</button>
+      </div>
+      <div class="mk-view-picker">
+        <span id="tao-view-label">TAO price view</span>
+        <div class="mk-modes" id="tao-modes" role="group" aria-labelledby="tao-view-label">
+          <button type="button" data-view="close" aria-pressed="true" aria-controls="tao-plot" onclick="taoSelectView('close')">Close</button>
+          <button type="button" data-view="range" aria-pressed="false" aria-controls="tao-plot" onclick="taoSelectView('range')">Price Range</button>
+          <button type="button" data-view="tape" aria-pressed="false" aria-controls="tao-plot" onclick="taoSelectView('tape')">Move Tape</button>
+          <button type="button" data-view="live" aria-pressed="false" aria-controls="tao-plot" onclick="taoSelectView('live')">Live Quotes</button>
+        </div>
+      </div>
+      <div class="mk-view-header"><h3 id="tao-view-title">Interval Closes</h3><span class="mk-grain" id="tao-grain"></span></div>
+      <p class="mk-meaning" id="tao-meaning"></p>
+      <div class="sub mk-source" id="tao-source">&mdash;</div>
+      <div class="mk-view-legend" id="tao-legend" role="group" aria-label="TAO chart legend"></div>
+      <div class="mk-window-note" id="tao-window-note" role="status" hidden></div>
+      <div class="mk-live-bar" id="tao-live-bar" role="status" aria-live="polite" hidden></div>
+      <div class="mk-plot" id="tao-plot" tabindex="0" role="group" aria-roledescription="chart" aria-labelledby="tao-view-title" aria-describedby="tao-meaning tao-help" onkeydown="taoKey(event)" onfocus="taoFocusIn()" onpointerdown="taoPointer(event)" onpointermove="taoPointer(event)" onpointerleave="taoLeave(false)" onblur="taoLeave(true)">
+        <div id="tao-timeplot" aria-hidden="true">
+          <div class="mk-pane">
+            <svg class="mk-svg" id="tao-chart" viewBox="0 0 1000 300" preserveAspectRatio="none"></svg>
+            <svg class="mk-svg" id="tao-over" viewBox="0 0 1000 300" preserveAspectRatio="none"></svg>
+            <div class="mk-yl" id="tao-yl"></div>
+            <div class="mk-live-badge" id="tao-live-badge" hidden></div>
+            <div class="mk-no-price" id="tao-no-price" hidden></div>
+          </div>
+          <div class="mk-vpane" id="tao-lane" hidden>
+            <svg class="mk-svg" id="tao-vol" viewBox="0 0 1000 80" preserveAspectRatio="none"></svg>
+            <svg class="mk-svg" id="tao-vover" viewBox="0 0 1000 80" preserveAspectRatio="none"></svg>
+            <div class="mk-yl" id="tao-vl"></div>
+          </div>
+          <div class="mk-xl" id="tao-xl"></div>
+        </div>
+        <div class="mk-tip mk-price-tip" id="tao-tip" role="tooltip" hidden></div>
+        <div class="mk-tape" id="tao-tape" aria-hidden="true" hidden></div>
+      </div>
+      <div class="mk-xcap" id="tao-xcap"></div>
+      <div class="mk-pager" id="tao-pager" aria-label="Browse TAO tape" role="group" hidden>
+        <button type="button" id="tao-earlier" onclick="taoTapeStep(-1)">&larr; Earlier</button>
+        <span id="tao-page" aria-live="polite"></span>
+        <button type="button" id="tao-later" onclick="taoTapeStep(1)">Later &rarr;</button>
+      </div>
+      <div class="mk-help" id="tao-help"><span>Hover or tap to inspect</span><span>Keyboard: <kbd>&larr;</kbd> <kbd>&rarr;</kbd> &middot; <kbd>Home</kbd> / <kbd>End</kbd></span></div>
+      <div class="mk-readout" id="tao-readout" aria-live="polite">&mdash;</div>
+      <div class="sub mk-info" id="tao-info">&mdash;</div>
+      <div class="sub mk-info" id="tao-status">&mdash;</div>
+      <ul class="mk-notes">
+        <li>TAO/USD uses CoinGecko TAO/USD quotes and CoinGecko TAO OHLC intervals when stored; TAO intervals are never derived from SN25 alpha data.</li>
+        <li>CSV exports raw TAO/USD records for the selected range, including available live tail records, with each row's source.</li>
+      </ul>
+    </div>
+    <div class="chart-container mk-card la-card" id="la-card">
+      <div class="mk-head">
+        <div class="mk-title"><span class="chart-title">Live trading activity</span><span class="mk-hd" id="la-asof"></span></div>
+        <span class="mk-grain" id="la-source-badge">Source: geckoterminal pool 0-25</span>
+      </div>
+      <div class="sub mk-source" id="la-source">Loading live trading activity&hellip;</div>
+      <div class="la-warn" id="la-warn">Rolling windows overlap (24h includes 6h, 1h, 30m, 15m, and 5m) &mdash; do not sum windows. Counts are transactions, not dollars. USD volume is reported pool volume, not liquidity. Live activity is never written into the closed price archive.</div>
+      <div class="la-win-grid" id="la-windows" role="list" aria-label="Live rolling trading activity windows" onpointerleave="laLeave()"></div>
+      <div class="la-subhead">
+        <h3>Recent pool swaps</h3>
+        <span class="sub" id="la-tx-meta">Source: geckoterminal pool 0-25/trades</span>
+      </div>
+      <div id="la-tx-wrap"></div>
+      <div class="mk-readout" id="la-readout" aria-live="polite">&mdash;</div>
     </div>
     <div class="chart-container mk-card tf-card" id="tf-card">
       <div class="mk-head"><div class="mk-title"><span class="chart-title">Trade mix &middot; buys and sells</span></div></div>
@@ -832,12 +990,13 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     <div class="header">
       <div><h2>&#129534; Payout Report</h2>
       <p>Points, share and alpha per epoch, as the coordinator reports them</p>
+      <div class="sub">Source: URNetwork coordinator API (/account/epochs) for points, share, served bytes and alpha; stored price archive for price when reported.</div>
       <div class="sub">A dash means the coordinator has not reported the value. It does not mean zero.</div></div>
     </div>
     <div class="cards">
-      <div class="card"><div class="label">Epochs with alpha</div><div class="value white" id="pr-alpha-epochs">&mdash;</div><div class="sub" id="pr-alpha-epochs-sub">&mdash;</div></div>
-      <div class="card"><div class="label">Reported alpha</div><div class="value green" id="pr-alpha-total">&mdash;</div></div>
-      <div class="card"><div class="label">All-time points</div><div class="value white" id="pr-points">&mdash;</div></div>
+      <div class="card"><div class="label">Epochs with alpha</div><div class="value white" id="pr-alpha-epochs">&mdash;</div><div class="sub" id="pr-alpha-epochs-sub">&mdash;</div><div class="mk-src-tag">Source: URNetwork API</div></div>
+      <div class="card"><div class="label">Reported alpha</div><div class="value green" id="pr-alpha-total">&mdash;</div><div class="mk-src-tag">Source: URNetwork API</div></div>
+      <div class="card"><div class="label">All-time points</div><div class="value white" id="pr-points">&mdash;</div><div class="mk-src-tag">Source: URNetwork API</div></div>
     </div>
     <div class="toolbar"><span class="info" id="pr-info">&mdash;</span>
       <button class="btn" type="button" onclick="prDownload('csv')">&#11015; CSV</button>
@@ -935,6 +1094,30 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     </div>
     <div class="note" id="spike-note"></div>
     <div class="note">The webhook address comes from the dashboard's own configuration (an environment variable or a saved file) and is read on every send, so a change applies without a restart. The style options below change the preview only — the alert text is fixed.</div>
+  </div>
+
+  <div id="section-sources" class="section">
+    <div class="header">
+      <div><h2>&#128225; Sources</h2>
+      <p>Configured RPC endpoints and REST providers &mdash; stored status and latency from real requests</p>
+      <div class="sub" id="src-asof">Reads stored state only; makes zero live probe requests on page render.</div></div>
+      <div class="right"><button class="btn btn-sm" type="button" onclick="srcStatusLoad()">&#128260; Refresh stored state</button></div>
+    </div>
+    <div class="src-banner" id="src-cooldown-note">
+      <strong>How cooldowns work:</strong> A cooldown is a per-endpoint reuse ban, never a failover delay. When an endpoint fails or hits a rate limit, requests fail over to the next healthy endpoint right away and simply skip reusing the cooling endpoint until its timer expires.
+    </div>
+    <div class="chart-container mk-card" id="src-card">
+      <div class="mk-head">
+        <div class="mk-title"><span class="chart-title">Configured endpoints &amp; providers</span><span class="mk-hd" id="src-summary"></span></div>
+      </div>
+      <div class="sub mk-source" id="src-status-msg">Loading stored source status&hellip;</div>
+      <div class="src-list" id="src-list" role="list" aria-label="Configured endpoints and providers. Hover or focus a row to read exact values." onpointerleave="srcStatusLeave()"></div>
+      <div class="mk-readout" id="src-readout" aria-live="polite">&mdash;</div>
+      <ul class="mk-notes">
+        <li>Latency is recorded only from real requests the dashboard already sends (warm-pool SN25 lookups, archive gap fills, price warmers, trade flow, CoinGecko FX/OHLC, and URNetwork poller/payout/epoch calls).</li>
+        <li>A service that has not been called during this run shows <code>never measured</code>. No credentials, API keys, tokens, or raw provider responses appear here.</li>
+      </ul>
+    </div>
   </div>
 </main>
 <div id="update-overlay" class="update-overlay" hidden>
@@ -2085,7 +2268,7 @@ function go(name){
   const el=document.getElementById('section-'+name); if(el) el.classList.add('active');
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active', a.dataset.section===name));
   window.scrollTo(0,0);
-  const label={wallet:'Data Stats',payout:'Legacy Payouts',bittensor:'Bittensor Stats',payouts:'Payout Report',markets:'Markets',webhook:'Webhook'}[name]||'';
+  const label={wallet:'Data Stats',payout:'Legacy Payouts',bittensor:'Bittensor Stats',payouts:'Payout Report',markets:'Markets',sources:'Sources',webhook:'Webhook'}[name]||'';
   const pn=document.getElementById('page-name'); if(pn) pn.textContent=label;
   /* the data table pages over the whole store, so it loads when the section is
      first opened rather than on every page load */
@@ -2095,6 +2278,8 @@ function go(name){
   if(name==='payouts' && typeof renderPayoutReport==='function') renderPayoutReport();
   if(name==='payouts' && typeof paLoad==='function') paLoad();
   if(name==='markets' && typeof mkOpen==='function') mkOpen();
+  if(name==='markets' && typeof taoOpen==='function') taoOpen();
+  if(name==='sources' && typeof srcStatusOpen==='function') srcStatusOpen();
   /* refresh and back should land where you were, not on the first section */
   try{ history.replaceState(null,'','#'+name); }catch(_){}
   try{ localStorage.setItem('section',name); }catch(_){}
@@ -2748,6 +2933,11 @@ function renderPrice(){
   set('alpha-price',haveQuote?money(p.alphaUsd,4):'—');
   set('alpha-mcap',haveQuote?money(p.marketCapUsd,0):'—');
   set('tao-price',haveQuote?money(p.taoUsd,2):'—');
+  set('bt-alpha-src','Source: '+(haveQuote&&(p.source||'—')||'—'));
+  set('bt-mcap-src','Source: '+(haveQuote&&p.marketCapUsd!=null?(p.source||'geckoterminal pool 0-25'):'unavailable from source'));
+  set('bt-tao-src','Source: '+(haveQuote?(p.taoUsdSource||p.source||'—'):'—'));
+  const cur=(typeof currency==='string'&&currency)?currency:'USD';
+  set('bt-fx-src','FX ('+cur+'): '+(cur==='USD'?'USD native':'coingecko'));
   set('price-fetched',quoteFetchedText(p.fetchedAt,p.source));
   const ch=document.getElementById('alpha-change');
   if(ch){
@@ -4388,14 +4578,76 @@ const MK_MODES={
   close:{title:'Interval Closes',meaning:'Each bar cap marks one interval-end price in USD. Intervals are discrete and not connected.'},
   range:{title:'Price Range · OHLC',meaning:'Each whisker spans the reported low to high. The body and left/right ticks show open and close, not the path between them.'},
   tape:{title:'Move Tape',meaning:'Read left to right, then down. Each percentage is that interval’s open-to-close change, not a change from the previous close.'},
-  live:{title:'Live Quotes',meaning:'Dots are recorded quotes, not candles. Only retained quotes within the selected range are shown.'}
+  live:{title:'Live Quotes',meaning:'Recorded quotes connected only across contiguous real observations (gaps break the line). Never written into closed intervals.'}
 };
 const MK_MODE_KEY='urwebdash.markets.view';
 const MK_W=1000, MK_H=300, MK_VH=80, MK_VTOP=10, MK_TAPE_PAGE=12, MK_LIVE_GAP=60;
 const MK_FIELDS=['source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','volume_usd','price_source','interval_state','source_choice','also_stored','trades','endpoint','validation_status','sources_agreed'];
 let MK_RANGE='24h', MK_MODE='close';
 try{ const saved=localStorage.getItem(MK_MODE_KEY); if(Object.hasOwn(MK_MODES,saved)) MK_MODE=saved; }catch(_){}
-let MK={arch:{},hist:{},raw:null,view:null,scale:null,idx:-1,gap:-1,seq:0,err:'',loadedAt:0,now:0,live:[],liveAt:0,liveLoaded:false,liveLoading:false,liveErr:false,pool:null};
+let MK={arch:{},hist:{},raw:null,view:null,scale:null,idx:-1,gap:-1,seq:0,err:'',loadedAt:0,now:0,live:[],liveAt:0,liveLoaded:false,liveLoading:false,liveErr:false,pool:null,lastLiveTs:0,liveNew:null,watched:false};
+function mkReducedMotion(){
+  try{ return typeof window!=='undefined'&&typeof window.matchMedia==='function'&&window.matchMedia('(prefers-reduced-motion: reduce)').matches; }catch(_){ return false; }
+}
+function mkFlash(id,dir){
+  const el=document.getElementById(id); if(!el||!el.classList||mkReducedMotion()) return;
+  el.classList.remove('mk-flash-up','mk-flash-down','mk-flash-flat');
+  void el.offsetWidth;
+  el.classList.add(dir==='up'?'mk-flash-up':dir==='down'?'mk-flash-down':'mk-flash-flat');
+}
+function mkLiveSegments(v,s){
+  if(!v.rows.length) return '';
+  const r=mkRound, segs=[];
+  let cur=[];
+  for(const c of v.rows){
+    if(cur.length&&c.t-cur[cur.length-1].t>MK_LIVE_GAP){ segs.push(cur); cur=[]; }
+    cur.push(c);
+  }
+  if(cur.length) segs.push(cur);
+  let out='';
+  for(const g of segs){
+    if(g.length<2) continue;
+    const pts=g.map(c=>[r(mkMarkX(v,c)),r(s.y(c.close))]);
+    const line='M'+pts.map(p=>p[0]+' '+p[1]).join(' L');
+    const area=line+' L'+pts[pts.length-1][0]+' '+MK_H+' L'+pts[0][0]+' '+MK_H+' Z';
+    out+='<path class="mk-live-area" d="'+area+'"/>'+mkStroke('mk-live-path',line);
+  }
+  const head=v.rows[v.rows.length-1], hx=r(mkMarkX(v,head)), hy=r(s.y(head.close));
+  out+=mkStroke('mk-live-ref','M0 '+hy+' H'+MK_W);
+  const reduced=mkReducedMotion();
+  const isNew=MK.liveNew&&MK.liveNew.t===head.t;
+  if(isNew&&!reduced&&v.rows.length>1){
+    const prev=v.rows[v.rows.length-2];
+    if(head.t-prev.t<=MK_LIVE_GAP){
+      out+=mkStroke('mk-live-trail','M'+r(mkMarkX(v,prev))+' '+r(s.y(prev.close))+' L'+hx+' '+hy);
+    }
+  }
+  if(!reduced){
+    out+=mkStroke('mk-live-head-pulse','M'+hx+' '+hy+' h0');
+    if(isNew) out+=mkStroke('mk-live-head-burst','M'+hx+' '+hy+' h0');
+  }
+  out+=mkStroke('mk-live-head-ring','M'+hx+' '+hy+' h0')+mkStroke('mk-live-head-core','M'+hx+' '+hy+' h0');
+  return out;
+}
+function mkLiveBarText(v){
+  const hidden=typeof document!=='undefined'&&!!document.hidden;
+  const secEl=typeof document!=='undefined'&&document.getElementById('section-markets');
+  const active=!!(secEl&&secEl.classList&&secEl.classList.contains('active'));
+  const watched=!hidden&&(active||MK.watched)&&(MK.interval==null||MK.interval<=5);
+  const cad=watched?'Watched (5 s cadence)':'Idle (30 s cadence'+(hidden?', tab hidden':'')+')';
+  const last=v&&v.rows&&v.rows.length?v.rows[v.rows.length-1]:null;
+  const upd=last?(typeof fmtTime==='function'?fmtTime(last.t*1000):mkIso(last.t))+' ('+mkIso(last.t)+')':'waiting for quotes';
+  const rm=mkReducedMotion();
+  let rmNote='';
+  if(rm&&MK.liveNew&&last&&MK.liveNew.t===last.t){
+    const d=MK.liveNew.prevClose!=null?last.close-MK.liveNew.prevClose:0;
+    const dTxt=MK.liveNew.prevClose!=null?(d>0?' (+'+mkUsd(d)+')':d<0?' (-'+mkUsd(-d)+')':' (unchanged)'):'';
+    rmNote=' · Reduced motion: updated immediately to '+mkUsd(last.close)+dTxt;
+  }else if(rm){
+    rmNote=' · Reduced motion: immediate updates without movement';
+  }
+  return {watched,cad,upd,rmNote};
+}
 function mkNow(){ return MK.now||Math.floor(Date.now()/1000); }
 /* a price is known only when it is a positive finite number */
 function mkPx(v){ return typeof v==='number'&&isFinite(v)&&v>0?v:null; }
@@ -4616,24 +4868,30 @@ function mkSession(nowSec){
   const a=MK.arch['1h'];
   const cs=((a&&a.candles)||[]).filter(c=>c&&!c.carried&&c.t>=nowSec-86400&&c.t<=nowSec);
   const hs=cs.map(c=>mkPx(c.high)).filter(x=>x!=null), ls=cs.map(c=>mkPx(c.low)).filter(x=>x!=null);
-  return {n:cs.length,hi:hs.length?Math.max(...hs):null,lo:ls.length?Math.min(...ls):null};
+  return {n:cs.length,hi:hs.length?Math.max(...hs):null,lo:ls.length?Math.min(...ls):null,sources:cs.length?srcCounts(cs):''};
 }
 function mkSet(id,txt){ const el=document.getElementById(id); if(el) el.textContent=txt; return el; }
 function mkStrip(){
   const p=(typeof D!=='undefined'&&D&&D.price)||{};
   const have=!!p.fetchedAt;
   mkSet('mk-last',mkUsd(have?mkPx(p.alphaUsd):null));
+  mkSet('mk-last-src','Source: '+(have&&p.source?p.source:'—'));
   const ch=have&&typeof p.change24h==='number'&&isFinite(p.change24h)?p.change24h:null;
   const chEl=mkSet('mk-chg',ch==null?'—':(ch>=0?'+':'')+ch.toFixed(2)+'%');
   if(chEl) chEl.className='mk-v'+(ch==null?'':ch>=0?' up':' down');
+  mkSet('mk-chg-src','Source: '+(ch!=null?(p.source||'geckoterminal pool 0-25'):have&&p.sourceFamily==='bittensor-rpc'?'not reported by chain RPC':'—'));
   const s=mkSession(mkNow());
   mkSet('mk-hi',mkUsd(s.hi)); mkSet('mk-lo',mkUsd(s.lo));
   mkSet('mk-hilo-sub',MK.arch['1h']===undefined?'Last 24h of stored hourly intervals':
     s.n?'Last 24h, '+s.n+' stored hourly interval'+(s.n===1?'':'s'):'No stored hourly interval in the last 24h');
+  mkSet('mk-hilo-src','Source: '+(s.sources||'—'));
   mkSet('mk-tao',mkUsd(have?mkPx(p.taoUsd):null));
+  const taoSrc=have?(p.taoUsdSource||p.source||''):'';
+  mkSet('mk-tao-src','Source: '+(taoSrc||'—'));
   const srcEl=mkSet('mk-src',[p.source,p.pool].filter(Boolean).join(' · ')||'—');
   if(srcEl){ const tip=have?mkQuoteSource(p):'No quote yet'; srcEl.title=tip; if(srcEl.setAttribute) srcEl.setAttribute('aria-label','Quote source. '+tip); }
   mkSet('mk-fetched',have&&typeof fmtTime==='function'?fmtTime(p.fetchedAt):'—');
+  mkSet('mk-fx-src','TAO/USD conversion: '+(taoSrc||'—')+' · FX: coingecko');
 }
 /* the hover and focus readout of the live quote: the endpoint, block and TAO
    price for a chain quote, and the reason when a preferred source was skipped */
@@ -4725,11 +4983,20 @@ function mkDrawTime(v){
   const axis=t=>t>=1000?mkCompact(t):'$'+(t<.001?t.toExponential(2):t.toFixed(dp));
   const seen=new Set(), ticks=s?[0,1,2,3].map(k=>s.lo+delta*(k+.5))
     .map(t=>[r(s.y(t)),axis(t)]).filter(([,label])=>!seen.has(label)&&seen.add(label)):[];
-  const defs=v.mode==='close'&&s?'<defs><linearGradient id="mk-col-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style="stop-color:var(--accent);stop-opacity:.30"/><stop offset="100%" style="stop-color:var(--accent);stop-opacity:.02"/></linearGradient></defs>':'';
+  const defs=v.mode==='close'&&s?'<defs><linearGradient id="mk-col-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style="stop-color:var(--accent);stop-opacity:.30"/><stop offset="100%" style="stop-color:var(--accent);stop-opacity:.02"/></linearGradient></defs>':
+    live&&s?'<defs><linearGradient id="mk-live-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style="stop-color:var(--accent);stop-opacity:.28"/><stop offset="100%" style="stop-color:var(--accent);stop-opacity:.02"/></linearGradient></defs>':'';
   const vgrid=v.x1>v.x0&&(v.rows.length||v.gaps.length)?[250,500,750].map(x=>'<line class="mk-vgrid" x1="'+x+'" x2="'+x+'" y1="0" y2="'+MK_H+'"/>').join(''):'';
   mkHTML('mk-chart',defs+vgrid+ticks.map(([y])=>'<line class="mk-grid" x1="0" x2="'+MK_W+'" y1="'+y+'" y2="'+y+'"/>').join('')+
-    mkGapMarks(v)+(s?mkMarks(v,s):''));
+    mkGapMarks(v)+(s&&live?mkLiveSegments(v,s):'')+(s?mkMarks(v,s):''));
   mkHTML('mk-yl',ticks.map(([y,label])=>'<span style="top:'+r(y/MK_H*100)+'%">'+label+'</span>').join(''));
+  const badge=document.getElementById('mk-live-badge');
+  if(badge){
+    if(live&&s&&v.rows.length){
+      const head=v.rows[v.rows.length-1], hy=r(s.y(head.close)/MK_H*100);
+      badge.hidden=false; badge.textContent=mkUsd(head.close);
+      if(badge.style) badge.style.top=Math.max(8,Math.min(92,hy))+'%';
+    }else badge.hidden=true;
+  }
   const showLane=live?v.rows.length>0:v.maxVol!=null;
   mkHide('mk-lane',!showLane);
   mkHTML('mk-vol',live?v.rows.map(c=>mkStroke('mk-time-mark','M'+r(mkMarkX(v,c))+' 16 V70')).join(''):mkBars(v));
@@ -4777,6 +5044,12 @@ function mkRender(){
   const note=mkWindowNote(v);
   mkHide('mk-window-note',!note);
   mkSet('mk-window-note',note);
+  mkHide('mk-live-bar',!live);
+  if(live){
+    const lb=mkLiveBarText(v);
+    mkHTML('mk-live-bar','<span class="mk-watch-pill '+(lb.watched?'is-watched':'is-idle')+'">'+(lb.watched?'● ':'○ ')+esc(lb.cad)+'</span>'+
+      '<span>Last update: '+esc(lb.upd)+esc(lb.rmNote)+'</span>');
+  }
   mkSet('mk-source',mkSourceText(v)+(!live&&MK.err&&v.rows.length?' '+MK.err:''));
   mkSet('mk-xcap',v.stops.length?(toTape?'Tile time: ': 'Time axis: ')+
     (live?'quote timestamp':v.source==='cache'?'cache timestamp':'interval start')+', '+zone+'.'+(toTape?'':' Right axis: USD.'):'');
@@ -4861,6 +5134,7 @@ function mkReadFields(v,s){
     if(sample) fields.push(['Pool sample (USD)',d.close]);
     else fields.push(['Open (USD)',d.open],['High (USD)',d.high],['Low (USD)',d.low],['Close (USD)',d.close]);
     fields.push(['Reported pool volume (USD)',d.volume]);
+    if(c.volume!=null&&c.source) fields.push(['Volume source',c.source]);
     if(c.trades!=null) fields.push(['Trades',d.trades]);
   }
   if(v.mode==='tape'){
@@ -4868,6 +5142,7 @@ function mkReadFields(v,s){
     fields.push(['Open to close',m?m.label+' · '+m.text:'Move unavailable']);
   }
   fields.push(['Kind',d.candle],['Source',d.src]);
+  if(c.taoUsdSource) fields.push(['TAO/USD conversion source',c.taoUsdSource]);
   if(c.endpoint) fields.push(['RPC endpoint',d.endpoint]);
   if(sample) fields.push(['State',d.state]);
   if(v.mode==='range'&&!c.live&&!c.cache&&!sample&&!mkOHLC(c)) fields.push(['OHLC','Complete range not available']);
@@ -4903,6 +5178,8 @@ function mkTipContent(v,s){
   }
   meta.push('Interval: '+d.candle);
   meta.push('Source: '+d.src);
+  if(c.volume!=null&&c.source) meta.push('Volume source: '+c.source);
+  if(c.taoUsdSource) meta.push('TAO/USD source: '+c.taoUsdSource);
   if(c.endpoint) meta.push('RPC endpoint: '+d.endpoint);
   if(sample) meta.push('State: '+d.state);
   if(v.mode==='range'&&!c.live&&!c.cache&&!sample&&!mkOHLC(c)) meta.push('OHLC: Complete range not available');
@@ -5057,18 +5334,38 @@ function mkLoad(){
 /* the live tail and the pool state. It never starts a price fetch: the
    server polls on its own and this reads what it stored */
 function mkLoadLive(){
-  if(document.hidden) return Promise.resolve();
-  MK.liveAt=Date.now(); MK.liveLoading=true;
+  if(document.hidden){ MK.watched=false; if(MK_MODE==='live'&&MK.view) mkRender(); return Promise.resolve(); }
+  MK.liveAt=Date.now(); MK.liveLoading=true; MK.watched=true;
   return fetch('/api/price-live?watch=1',{cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
     .then(d=>{
       if(!d||!Array.isArray(d.points)) throw new Error('bad live data');
-      MK.live=d.points; MK.pool=d.pool||null; MK.interval=d.intervalSeconds; MK.liveLoaded=true; MK.liveLoading=false; MK.liveErr=false;
+      const prevPts=MK.live||[], prevLast=prevPts.length?prevPts[prevPts.length-1]:null;
+      const nextPts=d.points, nextLast=nextPts.length?nextPts[nextPts.length-1]:null;
+      const isNew=!!(nextLast&&MK.liveLoaded&&nextLast.t>MK.lastLiveTs);
+      if(nextLast&&nextLast.t>MK.lastLiveTs){
+        if(isNew){
+          const prevClose=prevLast?prevLast.close:null;
+          const dir=prevClose==null?'flat':nextLast.close>prevClose?'up':nextLast.close<prevClose?'down':'flat';
+          MK.liveNew={t:nextLast.t,prevT:prevLast?prevLast.t:0,prevClose,close:nextLast.close,dir,at:Date.now()};
+        }
+        MK.lastLiveTs=nextLast.t;
+      }
+      MK.live=nextPts; MK.pool=d.pool||null; MK.interval=d.intervalSeconds; MK.liveLoaded=true; MK.liveLoading=false; MK.liveErr=false;
       mkRender();
+      if(isNew){ mkFlash('mk-range-last',MK.liveNew.dir); mkFlash('mk-last',MK.liveNew.dir); }
     }).catch(()=>{ MK.liveLoading=false; MK.liveErr=true; if(MK_MODE==='live') mkRender(); });
 }
 function mkLiveTick(){
   const el=document.getElementById('section-markets');
-  if(!document.hidden&&el&&el.classList&&el.classList.contains('active')) mkLoadLive();
+  const on=!document.hidden&&el&&el.classList&&el.classList.contains('active');
+  MK.watched=!!on;
+  if(on){
+    mkLoadLive();
+    if(typeof taoLoadLive==='function') taoLoadLive();
+  }else{
+    if(MK_MODE==='live'&&MK.view) mkRender();
+    if(typeof taoRender==='function'&&typeof TAO!=='undefined'&&TAO.view&&TAO.view.effectiveLive) taoRender();
+  }
 }
 function mkSelectView(mode){
   if(!Object.hasOwn(MK_MODES,mode)||mode===MK_MODE) return;
@@ -5123,9 +5420,10 @@ function tfWhen(sec){ return typeof fmtTime==='function'?fmtTime(sec*1000):mkIso
 function tfLabel(name){ return TF_LABELS[name]||name; }
 /* the exact values of one window, in the order the readouts show them */
 function tfCells(w){
+  const src=(TF.data&&TF.data.source)||'geckoterminal pool 0-25';
   return [['Buys',tfCount(w.buys)],['Sells',tfCount(w.sells)],['Buy share',tfShareText(w)],
     ['Buyers',tfCount(w.buyers)],['Sellers',tfCount(w.sellers)],['Unique traders',tfCount(w.uniqueTraders)],
-    ['Volume, USD (reported)',tfVol(w.volumeUsd)]];
+    ['Volume, USD (reported)',tfVol(w.volumeUsd)],['Source',src]];
 }
 function tfRow(w){
   const b=tfN(w.buys), s=tfN(w.sells), tot=b!=null&&s!=null?b+s:null, r=n=>Math.round(n*100)/100;
@@ -5160,9 +5458,9 @@ function tfRowsLeave(){
 function tfSourceText(){
   const d=TF.data;
   if(!d) return TF.err||'Loading the trade mix…';
-  const L=d.latest;
-  let t=L?'Latest snapshot '+tfWhen(L.t)+' ('+mkIso(L.t)+'), from the pool transaction counts.':
-    'No snapshot is stored yet. Snapshots are taken about once a minute while the dashboard runs.';
+  const L=d.latest, src=d.source||'geckoterminal pool 0-25';
+  let t=L?'Latest snapshot '+tfWhen(L.t)+' ('+mkIso(L.t)+'), from '+src+' transaction counts.':
+    'No snapshot is stored yet. Snapshots are taken about once a minute from '+src+' while the dashboard runs.';
   if(d.lastError&&d.lastAttempt) t+=' The last fetch failed at '+tfWhen(d.lastAttempt)+(L?', so the rows show the last stored snapshot.':'.');
   if(TF.err) t+=' '+TF.err;
   return t;
@@ -5209,6 +5507,7 @@ function tfBars(v){
 }
 function tfRender(){
   tfRenderRows();
+  if(typeof renderLiveActivity==='function') renderLiveActivity();
   document.querySelectorAll('.tf-card [data-w]').forEach(b=>{ if(b.tagName==='BUTTON') b.setAttribute('aria-pressed',b.dataset.w===TF.win?'true':'false'); });
   document.querySelectorAll('.tf-card [data-h]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.h===TF.hours?'true':'false'));
   mkSet('tf-htitle','Stored history · '+tfLabel(TF.win)+', buys and sells as reported each minute');
@@ -5238,7 +5537,8 @@ function tfRender(){
   if(xl) xl.innerHTML=[0,1,2,3,4].map(k=>{ const t=v.x0+(v.x1-v.x0)*k/4;
     return '<span style="left:'+(k*25)+'%">'+esc(mkTick(t,TF.hours>24?'7d':'24h',v.x1-v.x0))+'</span>'; }).join('');
   mkSet('tf-xcap','Time axis: snapshot minute, '+(typeof TZ==='string'&&TZ?TZ:'local time')+'. Right axis: transactions in the window.');
-  mkSet('tf-hsource','Source: '+v.rows.length+' stored snapshots of the '+tfLabel(TF.win).toLowerCase()+' window in '+span+'.');
+  const hsrc=(TF.data&&TF.data.source)||'geckoterminal pool 0-25';
+  mkSet('tf-hsource','Source: '+hsrc+' · '+v.rows.length+' stored snapshots of the '+tfLabel(TF.win).toLowerCase()+' window in '+span+'.');
   const g=v.gaps.length;
   mkSet('tf-hinfo',v.rows.length+' snapshots, '+mkIso(v.rows[0].t)+' to '+mkIso(v.rows[v.rows.length-1].t)+'. '+
     (g?g+' shaded period'+(g===1?'':'s')+' with no snapshot.':'No missing snapshot.'));
@@ -5343,6 +5643,646 @@ function renderTradeFlow(){
 }
 /* ---- end trade mix ---- */
 
+/* ---- live activity ---- */
+/* Live trading activity panel driven strictly by /api/trade-flow: rolling
+   overlapping pool windows plus verified individual swaps when the source
+   reports them. Never fabricates rows or sums overlapping windows. */
+const LA_WIN_MEANING={
+  m5:'Rolling last 5 minutes ending at snapshot time (overlaps all longer windows; do not sum).',
+  m15:'Rolling last 15 minutes ending at snapshot time (includes 5m; do not sum).',
+  m30:'Rolling last 30 minutes ending at snapshot time (includes 15m and 5m; do not sum).',
+  h1:'Rolling last 1 hour ending at snapshot time (includes 30m, 15m, and 5m; do not sum).',
+  h6:'Rolling last 6 hours ending at snapshot time (includes 1h and shorter windows; do not sum).',
+  h24:'Rolling last 24 hours ending at snapshot time (includes all shorter windows; do not sum).'
+};
+const LA_EXPLORER_RE=/^https:\/\/taostats\.io\/extrinsic\/\d+-\d{4}$/;
+let LA={kind:null,key:null};
+function laFmtAmt(v,sym){
+  if(typeof v!=='number'||!isFinite(v)) return '—';
+  const d=v>=100?2:v>=1?4:6;
+  return v.toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:d})+(sym?' '+sym:'');
+}
+function laShortAddr(s){
+  if(!s) return '—';
+  return s.length>14?s.slice(0,6)+'…'+s.slice(-6):s;
+}
+function laReadout(){
+  const ro=document.getElementById('la-readout'); if(!ro) return;
+  const d=typeof TF!=='undefined'?TF.data:null;
+  if(!d){
+    ro.innerHTML=[['Live activity','Loading…'],['Source','geckoterminal pool 0-25']].map(mkCell).join('');
+    return;
+  }
+  const src=d.source||'geckoterminal pool 0-25';
+  const L=d.latest;
+  if(LA.kind==='win'&&L){
+    const w=(L.windows||[]).find(x=>x.window===LA.key);
+    if(w){
+      const asOf=L.fetchedAt||L.t;
+      ro.innerHTML=[
+        ['Rolling window',tfLabel(w.window)+' ('+w.window+')'],
+        ['Window meaning',LA_WIN_MEANING[w.window]||'Rolling overlapping window; do not sum.'],
+        ['As-of time',tfWhen(asOf)+' ('+mkIso(asOf)+')'],
+        ['Buys (txns)',tfCount(w.buys)],
+        ['Sells (txns)',tfCount(w.sells)],
+        ['Buy share',tfShareText(w)],
+        ['Buyers / Sellers',tfCount(w.buyers)+' / '+tfCount(w.sellers)],
+        ['Unique traders',tfCount(w.uniqueTraders)],
+        ['Reported pool volume (USD)',tfVol(w.volumeUsd)],
+        ['Pool',d.pool||'SN25 / TAO (0-25)'],
+        ['Source',src]
+      ].map(mkCell).join('');
+      return;
+    }
+  }
+  if(LA.kind==='tx'&&Array.isArray(d.trades)){
+    const tr=d.trades[LA.key];
+    if(tr){
+      const hasUrl=typeof tr.explorerUrl==='string'&&LA_EXPLORER_RE.test(tr.explorerUrl);
+      const txText=tr.txId?(hasUrl?tr.txId+' (verified Taostats extrinsic)':tr.txId+' (verified explorer link unavailable)'):'—';
+      ro.innerHTML=[
+        ['Swap direction',tr.direction==='buy'?'▲ BUY SN25 alpha':'▼ SELL SN25 alpha'],
+        ['Block time',tfWhen(tr.t)+' ('+(tr.timeIso||mkIso(tr.t))+')'],
+        ['SN25 alpha amount',laFmtAmt(tr.alphaAmount,'α')],
+        ['TAO amount',laFmtAmt(tr.taoAmount,'TAO')],
+        ['Reported USD value',tr.volumeUsd!=null?mkExact(tr.volumeUsd):'—'],
+        ['Trader account',tr.trader||'—'],
+        ['Pool',tr.pool||d.pool||'SN25 / TAO (0-25)'],
+        ['Block',tr.block?'#'+tr.block:'—'],
+        ['Transaction / Extrinsic',txText],
+        ['Source',tr.source||d.tradesSource||'geckoterminal pool 0-25/trades'],
+        ['As-of time',d.tradesAsOf?tfWhen(d.tradesAsOf)+' ('+mkIso(d.tradesAsOf)+')':'—']
+      ].map(mkCell).join('');
+      return;
+    }
+  }
+  const asOf=L?(L.fetchedAt||L.t):0;
+  ro.innerHTML=[
+    ['Inspect','Hover or focus any rolling window or swap row'],
+    ['Snapshot as-of',asOf?tfWhen(asOf)+' ('+mkIso(asOf)+')':'—'],
+    ['Source',src],
+    ['Note','Overlapping rolling windows — do not sum']
+  ].map(mkCell).join('');
+}
+function laPickWin(win){
+  LA={kind:'win',key:win};
+  document.querySelectorAll('.la-win-tile').forEach(el=>el.classList.toggle('on',el.dataset.laWin===win));
+  document.querySelectorAll('.la-tx-row').forEach(el=>el.classList.remove('on'));
+  laReadout();
+}
+function laPickTx(i){
+  LA={kind:'tx',key:i};
+  document.querySelectorAll('.la-win-tile').forEach(el=>el.classList.remove('on'));
+  document.querySelectorAll('.la-tx-row').forEach(el=>el.classList.toggle('on',Number(el.dataset.laTx)===i));
+  laReadout();
+}
+function laLeave(){
+  const a=document.activeElement;
+  if(a&&a.classList&&a.classList.contains('la-win-tile')){ laPickWin(a.dataset.laWin); return; }
+  if(a&&a.classList&&a.classList.contains('la-tx-row')){ laPickTx(Number(a.dataset.laTx)); return; }
+  LA={kind:null,key:null};
+  document.querySelectorAll('.la-win-tile,.la-tx-row').forEach(el=>el.classList.remove('on'));
+  laReadout();
+}
+function renderLiveActivity(){
+  const winBox=document.getElementById('la-windows'), txWrap=document.getElementById('la-tx-wrap');
+  if(!winBox&&!txWrap) return;
+  const d=typeof TF!=='undefined'?TF.data:null;
+  if(!d){
+    mkSet('la-source',(typeof TF!=='undefined'&&TF.err)||'Loading live trading activity…');
+    mkSet('la-asof','');
+    if(winBox) winBox.innerHTML='';
+    if(txWrap) txWrap.innerHTML='';
+    laReadout();
+    return;
+  }
+  const src=d.source||'geckoterminal pool 0-25';
+  const pool=d.pool||'SN25 / TAO (0-25)';
+  const L=d.latest;
+  mkSet('la-source-badge','Source: '+src);
+  if(L){
+    const asOf=L.fetchedAt||L.t;
+    mkSet('la-asof','As of '+tfWhen(asOf)+' ('+mkIso(asOf)+')');
+    mkSet('la-source','Live rolling activity for '+pool+' · Source: '+src+' · Snapshot '+tfWhen(L.t)+' ('+mkIso(L.t)+').');
+    if(winBox){
+      winBox.innerHTML=(L.windows||[]).map(w=>{
+        const lbl=tfLabel(w.window)+': '+tfCount(w.buys)+' buys, '+tfCount(w.sells)+' sells, '+tfCount(w.uniqueTraders)+' unique traders, '+tfVol(w.volumeUsd)+' reported volume. Source: '+src;
+        return '<div class="la-win-tile" role="listitem" tabindex="0" data-la-win="'+esc(w.window)+'" aria-label="'+esc(lbl)+'"'+
+          ' onfocus="laPickWin(\''+esc(w.window)+'\')" onpointerenter="laPickWin(\''+esc(w.window)+'\')">'+
+          '<div class="la-win-name"><span>'+esc(tfLabel(w.window))+'</span><span>'+esc(w.window)+'</span></div>'+
+          '<div class="la-win-counts"><span class="tf-nb">▲ '+esc(tfCount(w.buys))+' buys</span> · <span class="tf-ns">▼ '+esc(tfCount(w.sells))+' sells</span></div>'+
+          '<div class="la-win-meta">'+esc(tfCount(w.uniqueTraders))+' traders · '+esc(tfVol(w.volumeUsd))+' vol</div>'+
+          '<div class="la-win-meta">Source: '+esc(src)+'</div></div>';
+      }).join('');
+    }
+  }else{
+    mkSet('la-asof','No snapshot stored yet');
+    mkSet('la-source','No live rolling activity snapshot stored yet from '+src+'.');
+    if(winBox) winBox.innerHTML='';
+  }
+  const trades=Array.isArray(d.trades)?d.trades:[];
+  const tsrc=d.tradesSource||'geckoterminal pool 0-25/trades';
+  mkSet('la-tx-meta','Source: '+tsrc+(d.tradesAsOf?' · As of '+tfWhen(d.tradesAsOf)+' ('+mkIso(d.tradesAsOf)+')':''));
+  if(txWrap){
+    if(trades.length){
+      txWrap.innerHTML='<div class="la-tx-list" role="list" aria-label="Recent pool swap transactions" onpointerleave="laLeave()">'+
+        trades.slice(0,15).map((tr,i)=>{
+          const isBuy=tr.direction==='buy';
+          const dirCls=isBuy?'la-dir-buy':'la-dir-sell';
+          const dirTxt=isBuy?'▲ BUY':'▼ SELL';
+          const hasUrl=typeof tr.explorerUrl==='string'&&LA_EXPLORER_RE.test(tr.explorerUrl);
+          const linkHtml=hasUrl
+            ?'<a class="la-tx-link" href="'+esc(tr.explorerUrl)+'" target="_blank" rel="noopener noreferrer">'+esc(tr.txId)+' &nearr;</a>'
+            :tr.txId
+              ?'<code class="la-tx-hash" title="Copyable transaction hash">'+esc(tr.txId)+'</code> <span class="la-win-meta">verified explorer link unavailable</span>'
+              :'<span>—</span>';
+          const amt=laFmtAmt(tr.alphaAmount,'α')+' / '+laFmtAmt(tr.taoAmount,'TAO');
+          const usd=tr.volumeUsd!=null?mkUsd(tr.volumeUsd):'—';
+          const aria=dirTxt+' '+amt+' ('+usd+') at '+(tr.timeIso||mkIso(tr.t))+', trader '+(tr.trader||'unknown')+', source '+(tr.source||tsrc);
+          return '<div class="la-tx-row" role="listitem" tabindex="0" data-la-tx="'+i+'" aria-label="'+esc(aria)+'"'+
+            ' onfocus="laPickTx('+i+')" onpointerenter="laPickTx('+i+')">'+
+            '<div>'+esc(tfWhen(tr.t))+'</div>'+
+            '<div><span class="la-dir '+dirCls+'">'+dirTxt+'</span></div>'+
+            '<div>'+esc(amt)+'</div>'+
+            '<div>'+esc(usd)+'</div>'+
+            '<div title="'+esc(tr.trader||'')+'">'+esc(laShortAddr(tr.trader))+'</div>'+
+            '<div>'+linkHtml+'</div></div>';
+        }).join('')+'</div>';
+    }else{
+      txWrap.innerHTML='<div class="la-unavail">Individual transactions unavailable from this source'+(d.tradesError?' (last fetch failed)':'')+
+        '. Rolling window counts above remain active; windows overlap and must not be summed.</div>';
+    }
+  }
+  laReadout();
+}
+/* ---- end live activity ---- */
+
+/* ---- tao markets ---- */
+/* First-class TAO/USD tracked series beside SN25 alpha. Uses real CoinGecko
+   TAO/USD quotes and CoinGecko TAO OHLC intervals when stored; never invents
+   TAO intervals from alpha data. Falls back to live-tail/current quote with
+   explicit "current quote only; no stored TAO history" label. */
+const TAO_RANGES={
+  '1h': {tf:'30m',step:1800,span:3600},
+  '24h':{tf:'30m',step:1800,span:86400},
+  '7d': {tf:'4h',step:14400,span:7*86400},
+  '30d':{tf:'4h',step:14400,span:30*86400},
+  'ALL':{tf:'4h',step:14400,span:0}
+};
+const TAO_MODE_KEY='urwebdash.markets.tao.view';
+const TAO_FIELDS=['asset','source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','price_source','interval_state'];
+let TAO_RANGE='24h', TAO_MODE='close';
+try{ const saved=localStorage.getItem(TAO_MODE_KEY); if(Object.hasOwn(MK_MODES,saved)) TAO_MODE=saved; }catch(_){}
+let TAO={arch:{},raw:null,view:null,scale:null,idx:-1,gap:-1,seq:0,err:'',loadedAt:0,now:0,live:[],current:null,liveLoaded:false,liveLoading:false,liveErr:false,interval:30,cgLatency:null,cgChecked:0,lastLiveTs:0,liveNew:null,tapeView:null,tapePage:0};
+function taoNow(){ return TAO.now||Math.floor(Date.now()/1000); }
+function taoTfName(tf){ return tf==='30m'?'30-minute':tfName(tf); }
+function taoCurrentQuote(){
+  if(TAO.current&&mkPx(TAO.current.close)!=null) return TAO.current;
+  const p=(typeof D!=='undefined'&&D&&D.price)||{};
+  if(p.fetchedAt&&mkPx(p.taoUsd)!=null){
+    const ts=Math.floor(Date.parse(p.fetchedAt)/1000);
+    if(Number.isFinite(ts)&&ts>0) return {t:ts,close:p.taoUsd,source:p.taoUsdSource||p.source||'coingecko'};
+  }
+  return null;
+}
+function taoView(range,nowSec){
+  const R=TAO_RANGES[range], liveFrom=R.span?nowSec-R.span:-Infinity;
+  const arch=TAO.arch[R.tf], step=(arch&&arch.stepSeconds)||R.step;
+  const all=((arch&&arch.candles)||[]).filter(c=>c&&Number.isSafeInteger(c.t)&&c.t<=nowSec&&mkPx(c.close)!=null)
+    .map(c=>({...c,timeframe:c.timeframe||R.tf,open:mkPx(c.open),high:mkPx(c.high),low:mkPx(c.low),volume:null,source:c.source||'coingecko'}))
+    .sort((a,b)=>a.t-b.t);
+  let history=all.filter(c=>c.t>=liveFrom);
+  let windowFrom=liveFrom, windowTo=nowSec, stale=false, staleEnd=0, staleAge=0;
+  if(R.span&&all.length){
+    const latestEnd=all[all.length-1].t+step, lag=Math.max(0,nowSec-latestEnd);
+    const mostlyStale=all.length>history.length&&lag>R.span*0.5;
+    if(!history.length||mostlyStale){
+      stale=true; staleEnd=latestEnd; staleAge=lag;
+      windowTo=latestEnd; windowFrom=latestEnd-R.span;
+      history=all.filter(c=>c.t>=windowFrom&&c.t<windowTo);
+      if(!history.length){ const last=all[all.length-1]; windowFrom=last.t; windowTo=last.t+step; history=[last]; }
+    }
+  }
+  const hasStoredHistory=all.length>0;
+  let source=history.length?'archive':'none';
+  const rawLive=(TAO.live||[]).filter(p=>p&&Number.isSafeInteger(p.t)&&p.t<=nowSec&&mkPx(p.close)!=null)
+    .map(p=>({...p,timeframe:'live',open:null,high:null,low:null,volume:null,live:true,source:p.source||'coingecko'})).sort((a,b)=>a.t-b.t);
+  const cur=taoCurrentQuote();
+  if(cur&&!rawLive.some(p=>p.t===cur.t)) rawLive.push({...cur,timeframe:'live',open:null,high:null,low:null,volume:null,live:true});
+  rawLive.sort((a,b)=>a.t-b.t);
+  let quotes=rawLive.filter(p=>p.t>=liveFrom);
+  let liveStale=false, liveStaleEnd=0, liveStaleAge=0, liveFromOut=liveFrom, liveToOut=nowSec;
+  if(!quotes.length&&R.span&&rawLive.length){
+    const latestT=rawLive[rawLive.length-1].t;
+    liveStale=true; liveStaleEnd=latestT; liveStaleAge=Math.max(0,nowSec-latestT);
+    liveToOut=latestT; liveFromOut=latestT-R.span;
+    quotes=rawLive.filter(p=>p.t>=liveFromOut&&p.t<=liveToOut);
+  }
+  const tail=quotes.filter(p=>!history.length||p.t>history[history.length-1].t);
+  if(source==='none'&&tail.length) source='live';
+  return {range,source,hasStoredHistory,tf:R.tf,step,from:windowFrom,windowTo,now:nowSec,archStart:all.length?all[0].t:null,
+    stale,staleEnd,staleAge,liveStale,liveStaleEnd,liveStaleAge,liveFrom:liveFromOut,liveTo:liveToOut,
+    history,quotes,rows:history.concat(tail),live:tail.length};
+}
+function taoPresent(raw,mode){
+  const R=TAO_RANGES[raw.range], noHist=!raw.hasStoredHistory;
+  const effectiveLive=mode==='live'||noHist;
+  const rows=effectiveLive?raw.quotes:raw.history;
+  const source=effectiveLive?'live':raw.source==='live'?'none':raw.source;
+  const stale=effectiveLive?raw.liveStale:raw.stale, staleEnd=effectiveLive?raw.liveStaleEnd:raw.staleEnd, staleAge=effectiveLive?raw.liveStaleAge:raw.staleAge;
+  const winFrom=effectiveLive?raw.liveFrom:raw.from, winTo=effectiveLive?raw.liveTo:raw.windowTo;
+  const first=rows[0], last=rows[rows.length-1], gaps=[];
+  let x0=Number.isFinite(winFrom)?winFrom:(first?first.t:winTo), x1=winTo;
+  if(effectiveLive&&first){
+    x0=first.t; x1=stale?last.t:Math.max(winTo,last.t);
+    rows.forEach((c,i)=>{ const next=rows[i+1]?.t??x1; if(next-c.t>MK_LIVE_GAP) gaps.push([c.t,next]); });
+  }else if(!effectiveLive&&source==='archive'){
+    const gridFrom=R.span?Math.min(Math.ceil(winFrom/raw.step)*raw.step,first?.t??Infinity):x0;
+    x0=first&&raw.archStart!=null&&first.t<=raw.archStart&&first.t>gridFrom?first.t:gridFrom;
+    x1=R.span?Math.max(Math.floor(winTo/raw.step)*raw.step,last?last.t+raw.step:x0):last?last.t+raw.step:winTo;
+    if(last){
+      let edge=x0;
+      for(const c of rows){ if(c.t>edge) gaps.push([edge,c.t]); edge=Math.max(edge,c.t+raw.step); }
+      if(x1>edge) gaps.push([edge,x1]);
+    }
+  }
+  const stops=rows.map((c,row)=>({row,t:c.t})).concat(gaps.map((g,gap)=>({gap,t:g[0]}))).sort((a,b)=>a.t-b.t);
+  return {mode,effectiveLive,noHist,range:raw.range,source,tf:raw.tf,step:raw.step,rows,gaps,stops,
+    x0:Math.min(x0,x1),x1,maxVol:null,stale,staleEnd,staleAge};
+}
+function taoLiveSegments(v,s){
+  if(!v.rows.length) return '';
+  const r=mkRound, segs=[];
+  let cur=[];
+  for(const c of v.rows){
+    if(cur.length&&c.t-cur[cur.length-1].t>MK_LIVE_GAP){ segs.push(cur); cur=[]; }
+    cur.push(c);
+  }
+  if(cur.length) segs.push(cur);
+  let out='';
+  for(const g of segs){
+    if(g.length<2) continue;
+    const pts=g.map(c=>[r(mkMarkX(v,c)),r(s.y(c.close))]);
+    const line='M'+pts.map(p=>p[0]+' '+p[1]).join(' L');
+    const area=line+' L'+pts[pts.length-1][0]+' '+MK_H+' L'+pts[0][0]+' '+MK_H+' Z';
+    out+='<path class="mk-live-area" d="'+area+'"/>'+mkStroke('mk-live-path',line);
+  }
+  const head=v.rows[v.rows.length-1], hx=r(mkMarkX(v,head)), hy=r(s.y(head.close));
+  out+=mkStroke('mk-live-ref','M0 '+hy+' H'+MK_W);
+  const reduced=mkReducedMotion();
+  const isNew=TAO.liveNew&&TAO.liveNew.t===head.t;
+  if(isNew&&!reduced&&v.rows.length>1){
+    const prev=v.rows[v.rows.length-2];
+    if(head.t-prev.t<=MK_LIVE_GAP) out+=mkStroke('mk-live-trail','M'+r(mkMarkX(v,prev))+' '+r(s.y(prev.close))+' L'+hx+' '+hy);
+  }
+  if(!reduced){
+    out+=mkStroke('mk-live-head-pulse','M'+hx+' '+hy+' h0');
+    if(isNew) out+=mkStroke('mk-live-head-burst','M'+hx+' '+hy+' h0');
+  }
+  out+=mkStroke('mk-live-head-ring','M'+hx+' '+hy+' h0')+mkStroke('mk-live-head-core','M'+hx+' '+hy+' h0');
+  return out;
+}
+function taoDrawTime(v){
+  const s=v.rows.length?mkYScale(v):null, r=mkRound, live=v.effectiveLive;
+  TAO.scale=s;
+  const delta=s?(s.hi-s.lo)/4:0, dp=Math.min(4,Math.max(2,Math.ceil(-Math.log10(delta||1))+1));
+  const axis=t=>'$'+t.toFixed(dp);
+  const seen=new Set(), ticks=s?[0,1,2,3].map(k=>s.lo+delta*(k+.5)).map(t=>[r(s.y(t)),axis(t)]).filter(([,l])=>!seen.has(l)&&seen.add(l)):[];
+  const defs=v.mode==='close'&&!live&&s?'<defs><linearGradient id="mk-col-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style="stop-color:var(--accent);stop-opacity:.30"/><stop offset="100%" style="stop-color:var(--accent);stop-opacity:.02"/></linearGradient></defs>':
+    live&&s?'<defs><linearGradient id="mk-live-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style="stop-color:var(--accent);stop-opacity:.28"/><stop offset="100%" style="stop-color:var(--accent);stop-opacity:.02"/></linearGradient></defs>':'';
+  const vgrid=v.x1>v.x0&&(v.rows.length||v.gaps.length)?[250,500,750].map(x=>'<line class="mk-vgrid" x1="'+x+'" x2="'+x+'" y1="0" y2="'+MK_H+'"/>').join(''):'';
+  mkHTML('tao-chart',defs+vgrid+ticks.map(([y])=>'<line class="mk-grid" x1="0" x2="'+MK_W+'" y1="'+y+'" y2="'+y+'"/>').join('')+
+    mkGapMarks(v)+(s&&live?taoLiveSegments(v,s):'')+(s?mkMarks(v,s):''));
+  mkHTML('tao-yl',ticks.map(([y,l])=>'<span style="top:'+r(y/MK_H*100)+'%">'+l+'</span>').join(''));
+  const badge=document.getElementById('tao-live-badge');
+  if(badge){
+    if(live&&s&&v.rows.length){
+      const head=v.rows[v.rows.length-1], hy=r(s.y(head.close)/MK_H*100);
+      badge.hidden=false; badge.textContent=mkUsd(head.close);
+      if(badge.style) badge.style.top=Math.max(8,Math.min(92,hy))+'%';
+    }else badge.hidden=true;
+  }
+  mkHide('tao-lane',!(live&&v.rows.length>0));
+  mkHTML('tao-vol',live?v.rows.map(c=>mkStroke('mk-time-mark','M'+r(mkMarkX(v,c))+' 16 V70')).join(''):'');
+  mkHTML('tao-vl',live&&v.rows.length?'<span style="top:50%">Quotes</span>':'');
+  mkHTML('tao-xl',v.x1>v.x0&&(v.rows.length||v.gaps.length)?[0,1,2,3,4].map(k=>{
+    const t=v.x0+(v.x1-v.x0)*k/4;
+    const label=live?mkFmt(t,{hour:'numeric',minute:'2-digit',second:v.x1-v.x0<300?'2-digit':undefined}):mkTick(t,v.range,v.x1-v.x0);
+    return '<span style="left:'+(k*25)+'%">'+esc(label)+'</span>';
+  }).join(''):v.rows.length===1?'<span style="left:50%;transform:translateX(-50%)">'+esc(mkFmt(v.rows[0].t,{hour:'numeric',minute:'2-digit',second:'2-digit'}))+'</span>':'');
+  mkHide('tao-no-price',!!s);
+  mkHTML('tao-no-price',s?'':'<div class="mk-empty-box"><b>No TAO/USD data in this range.</b><span>current quote only; no stored TAO history</span></div>');
+}
+function taoCurrentStop(v){
+  const i=v.stops.findIndex(s=>TAO.gap>=0?s.gap===TAO.gap:s.row===(TAO.idx<0?v.rows.length-1:TAO.idx));
+  return i<0?v.stops.length-1:i;
+}
+function taoReadFields(v,s){
+  if(!s) return [['Asset','TAO/USD'],['Status','current quote only; no stored TAO history']];
+  if(s.gap!=null){
+    const [from,to]=v.gaps[s.gap];
+    return [['Asset','TAO/USD'],['No stored interval',v.effectiveLive?'No TAO quote was recorded between these times.':'No stored TAO interval for this period'],
+      ['From (UTC)',mkIso(from)],['To (UTC)',mkIso(to)]];
+  }
+  const c=v.rows[s.row];
+  const time=typeof fmtTime==='function'?fmtTime(c.t*1000):mkIso(c.t);
+  const fields=[['Asset','TAO/USD'],[TAO.idx<0?'Latest '+(c.live?'quote':'interval'):(c.live?'Quote ':'Interval ')+(s.row+1)+' of '+v.rows.length,time]];
+  if(c.live){
+    fields.push(['Timestamp (UTC)',mkIso(c.t)],['TAO/USD quote',mkExact(c.close)],['Kind','live TAO quote, not a closed interval']);
+  }else{
+    fields.push(['Start (UTC)',mkIso(c.t)],['End (UTC)',mkIso(c.t+v.step)],
+      ['Open (USD)',mkExact(c.open)],['High (USD)',mkExact(c.high)],['Low (USD)',mkExact(c.low)],['Close (USD)',mkExact(c.close)],
+      ['Kind',taoTfName(c.timeframe)+' stored TAO interval ('+c.timeframe+')']);
+  }
+  fields.push(['Source',c.source||'coingecko']);
+  if(v.noHist) fields.push(['History status','current quote only; no stored TAO history']);
+  return fields;
+}
+function taoTipContent(v,s){
+  if(!s) return null;
+  const rowHtml=kv=>'<span class="mk-tip-k">'+esc(kv[0])+'</span><span class="mk-tip-v">'+esc(kv[1])+'</span>';
+  if(s.gap!=null){
+    const [from,to]=v.gaps[s.gap];
+    return '<div class="mk-tip-head">TAO/USD · No stored interval</div><div class="mk-tip-utc">'+esc(mkIso(from)+' – '+mkIso(to))+'</div>'+
+      '<div class="mk-tip-meta">'+(v.effectiveLive?'No TAO quote was recorded in this span.':'No stored TAO interval for this period.')+'</div>';
+  }
+  const c=v.rows[s.row], time=typeof fmtTime==='function'?fmtTime(c.t*1000):mkIso(c.t);
+  const rows=c.live?[['TAO/USD',mkExact(c.close)]]:[['Open',mkExact(c.open)],['High',mkExact(c.high)],['Low',mkExact(c.low)],['Close',mkExact(c.close)]];
+  const meta=['Asset: TAO/USD','Source: '+(c.source||'coingecko')];
+  if(v.noHist) meta.push('current quote only; no stored TAO history');
+  return '<div class="mk-tip-head">TAO/USD · '+esc(time)+'</div><div class="mk-tip-utc">'+esc(c.live?mkIso(c.t):mkIso(c.t)+' – '+mkIso(c.t+v.step))+'</div>'+
+    '<div class="mk-tip-grid">'+rows.map(rowHtml).join('')+'</div><div class="mk-tip-meta">'+meta.map(m=>'<div>'+esc(m)+'</div>').join('')+'</div>';
+}
+function taoCursor(){
+  const v=TAO.view; if(!v) return;
+  const i=taoCurrentStop(v), s=v.stops[i], active=TAO.idx>=0||TAO.gap>=0;
+  if(v.mode==='tape'&&!v.effectiveLive&&v.stops.length){
+    const tape=document.getElementById('tao-tape'), n=v.stops.length;
+    mkHide('tao-pager',n<=MK_TAPE_PAGE);
+    const page=Math.floor(i/MK_TAPE_PAGE), start=page*MK_TAPE_PAGE;
+    if(TAO.tapeView!==v||TAO.tapePage!==page){
+      if(tape) tape.innerHTML=v.stops.slice(start,start+MK_TAPE_PAGE).map((st,k)=>mkTile(v,st,start+k)).join('');
+      TAO.tapePage=page; TAO.tapeView=v;
+    }
+    if(tape){
+      tape.querySelector('.is-selected')?.classList.remove('is-selected');
+      tape.querySelector('[data-mk-stop="'+i+'"]')?.classList.add('is-selected');
+    }
+    mkSet('tao-page','Page '+(page+1)+' of '+Math.ceil(n/MK_TAPE_PAGE));
+    const ear=document.getElementById('tao-earlier'), lat=document.getElementById('tao-later');
+    if(ear) ear.disabled=page===0;
+    if(lat) lat.disabled=start+MK_TAPE_PAGE>=n;
+  }else mkHide('tao-pager',true);
+  mkHTML('tao-readout',taoReadFields(v,s).map(mkCell).join(''));
+  const tip=document.getElementById('tao-tip');
+  const html=active?taoTipContent(v,s):null;
+  if(tip){
+    if(!html){ tip.hidden=true; tip.innerHTML=''; }
+    else{
+      tip.innerHTML=html; tip.hidden=false;
+      const isTape=v.mode==='tape'&&!v.effectiveLive;
+      if(tip.classList&&tip.classList.toggle) tip.classList.toggle('mk-tip-tape',isTape);
+    }
+  }
+  if(v.mode==='tape'&&!v.effectiveLive) return;
+  const c=s&&v.rows[s.row], g=s&&v.gaps[s.gap], sc=TAO.scale;
+  const x=c?mkMarkX(v,c):g?mkX(v,(g[0]+g[1])/2):null, rx=x==null?null:mkRound(x);
+  let over='';
+  if(rx!=null){
+    over=mkStroke('mk-cur','M'+rx+' 0 V'+MK_H);
+    if(c&&sc){
+      const cy=mkRound(sc.y(c.close));
+      over+=mkStroke('mk-cur-h','M0 '+cy+' H'+MK_W)+mkStroke('mk-cur-ring','M'+rx+' '+cy+' h0')+mkStroke('mk-cur-core','M'+rx+' '+cy+' h0');
+    }else if(g){
+      over+=mkStroke('mk-cur-gap','M'+mkRound(mkX(v,g[0]))+' '+(MK_H-4)+' H'+mkRound(mkX(v,g[1])));
+    }
+  }
+  mkHTML('tao-over',over);
+  mkHTML('tao-vover',rx==null?'':mkStroke('mk-cur','M'+rx+' 0 V'+MK_VH));
+}
+function taoRender(){
+  if(!document.getElementById('tao-chart')) return;
+  TAO.raw=taoView(TAO_RANGE,taoNow());
+  const v=TAO.view=taoPresent(TAO.raw,TAO_MODE), meta=MK_MODES[v.mode];
+  if(TAO.idx>=v.rows.length) TAO.idx=-1;
+  if(TAO.gap>=v.gaps.length) TAO.gap=-1;
+  const card=document.getElementById('tao-price-card'); if(card) card.setAttribute('data-view',v.effectiveLive?'live':v.mode);
+  document.querySelectorAll('#tao-ranges button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.r===TAO_RANGE)));
+  document.querySelectorAll('#tao-modes button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===TAO_MODE)));
+  const csv=document.getElementById('tao-csv'); if(csv) csv.disabled=!TAO.raw.rows.length;
+  const toTape=v.mode==='tape'&&!v.effectiveLive&&v.stops.length>0, zone=typeof TZ==='string'&&TZ?TZ:'local time';
+  mkHide('tao-timeplot',toTape); mkHide('tao-tape',!toTape); mkHide('tao-help',!v.stops.length);
+  if(!toTape) taoDrawTime(v); else TAO.scale=null;
+  mkSet('tao-view-title',v.noHist?'TAO/USD · Live Quotes ('+meta.title+')':'TAO/USD · '+meta.title);
+  mkSet('tao-grain',v.noHist?'current quote only; no stored TAO history':v.effectiveLive?'Observation time':taoTfName(v.tf)+' buckets · '+v.tf);
+  mkSet('tao-meaning',v.noHist?'Showing current quote / in-memory live tail only; no stored TAO history is available for this range.':meta.meaning);
+  mkSet('tao-source',v.noHist?'Source: /api/tao-live (current quote only; no stored TAO history)'+(v.rows.length?' · '+srcCounts(v.rows):''):
+    v.effectiveLive?'Source: /api/tao-live'+(v.rows.length?' · '+srcCounts(v.rows):''):
+    'Source: stored '+taoTfName(v.tf)+' TAO intervals ('+v.tf+') from /api/tao-archive · '+srcCounts(v.rows)+'.');
+  mkHTML('tao-legend',mkLegend({...v,mode:v.effectiveLive?'live':v.mode}));
+  const note=v.noHist?'current quote only; no stored TAO history — TAO intervals are never invented from SN25 alpha data.':
+    (v.stale&&v.staleEnd?'Stale TAO data: latest stored interval ended '+mkIso(v.staleEnd)+' ('+mkAge(v.staleAge)+' ago).':'');
+  mkHide('tao-window-note',!note); mkSet('tao-window-note',note);
+  mkHide('tao-live-bar',!v.effectiveLive);
+  if(v.effectiveLive){
+    const lb=mkLiveBarText(v);
+    mkHTML('tao-live-bar','<span class="mk-watch-pill '+(lb.watched?'is-watched':'is-idle')+'">'+(lb.watched?'● ':'○ ')+esc(lb.cad)+'</span>'+
+      '<span>Last update: '+esc(lb.upd)+esc(lb.rmNote)+'</span>');
+  }
+  mkSet('tao-xcap',v.stops.length?'Time axis: '+(v.effectiveLive?'quote timestamp':'interval start')+', '+zone+'. Right axis: USD.':'');
+  const last=v.rows[v.rows.length-1];
+  mkSet('tao-range-last',mkUsd(last?.close));
+  mkSet('tao-range-kind',!last?'':last.live?'latest TAO quote ('+(last.source||'coingecko')+')':'latest stored TAO close ('+(last.source||'coingecko')+')');
+  mkSet('tao-info',v.rows.length?v.rows.length+(v.effectiveLive?' recorded TAO quote':' stored TAO interval')+(v.rows.length===1?'':'s')+' in range.':'No TAO observations in range.');
+  const latTxt=TAO.cgLatency!=null?TAO.cgLatency+' ms':'never measured';
+  const chkTxt=TAO.cgChecked?tfWhen(TAO.cgChecked)+' ('+mkIso(TAO.cgChecked)+')':'never checked';
+  mkSet('tao-status','CoinGecko TAO/USD latency: '+latTxt+' · Last checked: '+chkTxt+' · Poll interval: '+(TAO.interval||30)+' s.');
+  taoCursor();
+}
+function taoGo(st){ if(!st) return; const i=st.row??-1, g=st.gap??-1; if(i===TAO.idx&&g===TAO.gap) return; TAO.idx=i; TAO.gap=g; taoCursor(); }
+function taoFocusIn(){ const v=TAO.view; if(v&&TAO.idx<0&&TAO.gap<0) taoGo(v.stops[taoCurrentStop(v)]); }
+function taoLeave(blur){ const p=document.getElementById('tao-plot'); if(!blur&&p&&document.activeElement===p) return; if(TAO.idx<0&&TAO.gap<0) return; TAO.idx=-1; TAO.gap=-1; taoCursor(); }
+function taoKey(e){
+  const v=TAO.view; if(!v||!v.stops.length) return;
+  const i=taoCurrentStop(v), n=v.stops.length;
+  const to={ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:n-1,PageUp:i-10,PageDown:i+10}[e.key];
+  if(typeof to!=='number') return;
+  e.preventDefault(); taoGo(v.stops[Math.max(0,Math.min(n-1,to))]);
+}
+function taoPointer(e){
+  const v=TAO.view, chart=document.getElementById('tao-chart');
+  if(!v||!v.stops.length||e.pointerType==='touch'&&e.type==='pointermove') return;
+  if(v.mode==='tape'&&!v.effectiveLive){
+    const tile=e.target&&e.target.closest?e.target.closest('[data-mk-stop]'):null;
+    if(tile) taoGo(v.stops[Number(tile.dataset.mkStop)]);
+    return;
+  }
+  const b=chart.getBoundingClientRect(), f=(e.clientX-b.left)/b.width;
+  if(!b.width||f<0||f>1) return;
+  const span=v.x1-v.x0, t=v.x0+f*span;
+  const gi=v.gaps.findIndex(([a,z])=>(v.effectiveLive?t>a:t>=a)&&(t<z||z===v.x1&&t===z));
+  if(!v.effectiveLive&&gi>=0){ taoGo({gap:gi}); return; }
+  let best=0; v.rows.forEach((c,i)=>{ if(Math.abs(c.t-t)<Math.abs(v.rows[best].t-t)) best=i; });
+  if(v.effectiveLive&&gi>=0&&span>0&&Math.abs(t-v.rows[best].t)*b.width/span>5) taoGo({gap:gi});
+  else taoGo({row:best});
+}
+function taoTapeStep(dir){ const v=TAO.view; if(!v||v.mode!=='tape') return; const i=(TAO.tapePage+dir)*MK_TAPE_PAGE; if(v.stops[i]) taoGo(v.stops[i]); }
+function taoCsv(v){
+  const rows=[TAO_FIELDS.join(',')].concat(((v&&v.rows)||[]).map(c=>
+    ['TAO/USD',c.live?'tao-live-tail':'tao-archive',c.timeframe||'',mkIso(c.t),c.open,c.high,c.low,c.close,c.source||'coingecko',
+      c.live?'live quote (not a closed interval)':'closed TAO interval'].map(prCsvField).join(',')
+  ));
+  return rows.join('\r\n')+'\r\n';
+}
+function taoDownload(){
+  const v=TAO.raw; if(!v||!v.rows.length) return;
+  const url=URL.createObjectURL(new Blob([taoCsv(v)],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a'); a.href=url; a.download='tao-usd-'+v.range.toLowerCase()+'.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),0);
+}
+function taoLoad(){
+  const R=TAO_RANGES[TAO_RANGE], seq=++TAO.seq;
+  return fetch('/api/tao-archive?timeframe='+R.tf,{cache:'no-store'})
+    .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
+    .then(d=>{ if(d&&Array.isArray(d.candles)) TAO.arch[R.tf]=d; TAO.err=''; })
+    .catch(()=>{ TAO.err='Could not load TAO archive.'; })
+    .then(()=>{ TAO.loadedAt=Date.now(); if(seq===TAO.seq) taoRender(); });
+}
+function taoLoadLive(){
+  if(document.hidden) return Promise.resolve();
+  TAO.liveLoading=true;
+  return fetch('/api/tao-live?watch=1',{cache:'no-store'})
+    .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
+    .then(d=>{
+      if(!d||!Array.isArray(d.points)) throw new Error('bad tao live');
+      const prevPts=TAO.live||[], prevLast=prevPts.length?prevPts[prevPts.length-1]:null;
+      const nextPts=d.points, nextLast=nextPts.length?nextPts[nextPts.length-1]:null;
+      const isNew=!!(nextLast&&TAO.liveLoaded&&nextLast.t>TAO.lastLiveTs);
+      if(nextLast&&nextLast.t>TAO.lastLiveTs){
+        if(isNew){
+          const prevClose=prevLast?prevLast.close:null;
+          const dir=prevClose==null?'flat':nextLast.close>prevClose?'up':nextLast.close<prevClose?'down':'flat';
+          TAO.liveNew={t:nextLast.t,prevClose,close:nextLast.close,dir};
+        }
+        TAO.lastLiveTs=nextLast.t;
+      }
+      TAO.live=nextPts; TAO.current=d.current||null; TAO.interval=d.intervalSeconds||30;
+      TAO.cgLatency=d.coingeckoLatency??null; TAO.cgChecked=d.coingeckoChecked||0;
+      TAO.liveLoaded=true; TAO.liveLoading=false; TAO.liveErr=false;
+      taoRender();
+      if(isNew) mkFlash('tao-range-last',TAO.liveNew.dir);
+    }).catch(()=>{ TAO.liveLoading=false; TAO.liveErr=true; taoRender(); });
+}
+function taoSelectView(mode){
+  if(!Object.hasOwn(MK_MODES,mode)||mode===TAO_MODE) return;
+  TAO_MODE=mode; TAO.idx=-1; TAO.gap=-1;
+  try{ localStorage.setItem(TAO_MODE_KEY,mode); }catch(_){}
+  taoRender();
+}
+function taoSelect(range){
+  if(!Object.hasOwn(TAO_RANGES,range)) return;
+  TAO_RANGE=range; TAO.idx=-1; TAO.gap=-1;
+  taoRender(); return taoLoad();
+}
+function taoOpen(){ taoRender(); taoLoadLive(); return taoLoad(); }
+function renderTaoMarkets(){
+  taoRender();
+  const el=document.getElementById('section-markets');
+  if(el&&el.classList&&el.classList.contains('active')&&Date.now()-TAO.loadedAt>300000) taoLoad();
+}
+/* ---- end tao markets ---- */
+
+/* ---- sources status ---- */
+/* Stored-state-only Sources page. Reads /api/sources-status without triggering
+   any external probe request. */
+let SRC_PAGE={data:null,pick:-1,err:''};
+const SRC_STATE_GLYPH={healthy:'●',cooldown:'◐','rate-limited':'▲',unavailable:'✕','never checked':'○'};
+function srcStateBadge(st){
+  const key=st||'never checked', cls='src-st-'+key.replace(/\s+/g,'-');
+  const g=SRC_STATE_GLYPH[key]||'○';
+  return '<span class="src-badge '+esc(cls)+'">'+g+' '+esc(key)+'</span>';
+}
+function srcStatusReadout(){
+  const ro=document.getElementById('src-readout'); if(!ro) return;
+  const rows=(SRC_PAGE.data&&SRC_PAGE.data.sources)||[];
+  const s=SRC_PAGE.pick>=0?rows[SRC_PAGE.pick]:null;
+  if(!s){
+    ro.innerHTML=[['Inspect','Hover or focus any endpoint row for exact stored status'],['Probe policy','Zero live probes on page render']].map(mkCell).join('');
+    return;
+  }
+  const lat=s.latencyMs!=null?s.latencyMs+' ms ('+(s.latencyKind==='rpc-rtt'?'WebSocket SN25 lookup RTT':'real API call duration')+')':'never measured';
+  const chk=s.lastCheckedAt?tfWhen(s.lastCheckedAt)+' ('+mkIso(s.lastCheckedAt)+')':'never checked';
+  const fields=[
+    ['Source family',s.family||'—'],
+    ['Endpoint / host',(s.endpoint||'—')+(s.host?' ('+s.host+')':'')],
+    ['Capability',s.capability||'—'],
+    ['Current state',s.state||'never checked'],
+    ['Measured latency',lat],
+    ['Last checked',chk],
+    ['Last error class',s.lastErrorClass||'none']
+  ];
+  if(s.poolRole) fields.push(['RPC pool role',s.poolRole]);
+  if(s.cooldownUntil) fields.push(['Cooldown reuse ban ends',tfWhen(s.cooldownUntil)+' ('+mkIso(s.cooldownUntil)+')']);
+  if(s.note) fields.push(['Note',s.note]);
+  ro.innerHTML=fields.map(mkCell).join('');
+}
+function srcStatusPick(i){
+  SRC_PAGE.pick=i;
+  document.querySelectorAll('.src-row').forEach(el=>el.classList.toggle('on',Number(el.dataset.srcIdx)===i));
+  srcStatusReadout();
+}
+function srcStatusLeave(){
+  const a=document.activeElement;
+  if(a&&a.classList&&a.classList.contains('src-row')){ srcStatusPick(Number(a.dataset.srcIdx)); return; }
+  SRC_PAGE.pick=-1;
+  document.querySelectorAll('.src-row').forEach(el=>el.classList.remove('on'));
+  srcStatusReadout();
+}
+function srcStatusRender(){
+  const list=document.getElementById('src-list'); if(!list) return;
+  const d=SRC_PAGE.data;
+  if(!d){
+    mkSet('src-status-msg',SRC_PAGE.err||'Loading stored source status…');
+    list.innerHTML='';
+    srcStatusReadout();
+    return;
+  }
+  const rows=Array.isArray(d.sources)?d.sources:[];
+  if(d.cooldownMeaning) mkHTML('src-cooldown-note','<strong>How cooldowns work:</strong> '+esc(d.cooldownMeaning));
+  mkSet('src-asof','Stored status as of '+(d.asOf?tfWhen(d.asOf)+' ('+mkIso(d.asOf)+')':'—')+' · Zero live probe requests made.');
+  const healthy=rows.filter(r=>r.state==='healthy').length;
+  mkSet('src-summary',healthy+' healthy · '+rows.length+' configured');
+  mkSet('src-status-msg',SRC_PAGE.err||'Showing stored state from the last real checks.');
+  const hdr='<div class="src-head-row" aria-hidden="true"><div>Source family</div><div>Endpoint / host</div><div>Capability</div><div>State</div><div>Latency</div><div>Last checked</div><div>Last error class</div></div>';
+  list.innerHTML=hdr+rows.map((s,i)=>{
+    const lat=s.latencyMs!=null?s.latencyMs+' ms':'never measured';
+    const chk=s.lastCheckedAt?tfWhen(s.lastCheckedAt):'never checked';
+    const errCls=s.lastErrorClass||'none';
+    const roleTag=s.poolRole?' ['+s.poolRole+']':'';
+    const aria=s.family+', '+s.endpoint+', capability '+s.capability+', state '+s.state+', latency '+lat+', last checked '+chk+', last error '+errCls;
+    return '<div class="src-row" role="listitem" tabindex="0" data-src-idx="'+i+'" aria-label="'+esc(aria)+'"'+
+      ' onfocus="srcStatusPick('+i+')" onpointerenter="srcStatusPick('+i+')">'+
+      '<div><span class="src-cell-label">Family:</span>'+esc(s.family)+'</div>'+
+      '<div><span class="src-cell-label">Endpoint:</span><strong>'+esc(s.endpoint+roleTag)+'</strong>'+(s.host?'<span class="src-ep-host">'+esc(s.host)+'</span>':'')+'</div>'+
+      '<div><span class="src-cell-label">Capability:</span>'+esc(s.capability)+'</div>'+
+      '<div>'+srcStateBadge(s.state)+'</div>'+
+      '<div><span class="src-cell-label">Latency:</span>'+esc(lat)+'</div>'+
+      '<div><span class="src-cell-label">Checked:</span>'+esc(chk)+'</div>'+
+      '<div><span class="src-cell-label">Error:</span>'+esc(errCls)+'</div></div>';
+  }).join('');
+  srcStatusReadout();
+}
+function srcStatusLoad(){
+  return fetch('/api/sources-status',{cache:'no-store'})
+    .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
+    .then(d=>{ if(!d||!Array.isArray(d.sources)) throw new Error('bad status'); SRC_PAGE.data=d; SRC_PAGE.err=''; })
+    .catch(()=>{ SRC_PAGE.err='Could not load stored source status.'; })
+    .then(()=>srcStatusRender());
+}
+function srcStatusOpen(){ srcStatusRender(); return srcStatusLoad(); }
+/* ---- end sources status ---- */
+
 
 function renderMountedTheme(){
   const t=(window.URTHEMES||{})[currentTheme]; if(!t) return;
@@ -5401,6 +6341,7 @@ async function refreshDashData(){
     renderMountedTheme();
     renderPayoutReport();
     renderMarkets();
+    if(typeof renderTaoMarkets==='function') renderTaoMarkets();
     dashRefreshFailed=false;
     showDashRefreshFailed(false);
   }catch(e){

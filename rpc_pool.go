@@ -287,13 +287,16 @@ func (p *rpcPool) drop(slot *poolSlot, err error) {
 /* lookup makes one real price lookup on a pooled connection */
 func (p *rpcPool) lookup(slot *poolSlot) (rpcQuote, error) {
 	sel := p.sel()
+	start := time.Now()
 	q, err := quoteFromConn(slot.conn, sel.needsProbe(slot.ep.URL, p.now()))
+	dur := time.Since(start)
 	if q.RTT > 0 {
 		sel.noteProbe(slot.ep.URL, q.RTT, p.now())
 	}
 	if err != nil {
 		return rpcQuote{}, err
 	}
+	sel.noteLookupRTT(slot.ep.URL, dur, p.now())
 	q.Endpoint = slot.ep
 	slot.exercisedAt = p.now()
 	return q, nil

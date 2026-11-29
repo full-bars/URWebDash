@@ -97,10 +97,12 @@ const (
 )
 
 type rpcHealth struct {
-	RTT      time.Duration
-	ProbedAt time.Time
-	Down     time.Time /* skipped until this time */
-	LastErr  string
+	RTT          time.Duration
+	ProbedAt     time.Time
+	LookupRTT    time.Duration
+	LastLookupAt time.Time
+	Down         time.Time /* skipped until this time */
+	LastErr      string
 	/* the last failure was a rate limit, and Down is its cooldown */
 	RateLimited bool
 }
@@ -242,11 +244,22 @@ func (s *rpcSelector) noteProbe(url string, rtt time.Duration, now time.Time) {
 	h.RTT, h.ProbedAt = rtt, now
 }
 
+func (s *rpcSelector) noteLookupRTT(url string, rtt time.Duration, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.get(url)
+	h.LastLookupAt = now
+	if rtt > 0 {
+		h.LookupRTT = rtt
+	}
+}
+
 func (s *rpcSelector) noteSuccess(ep rpcEndpoint, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h := s.get(ep.URL)
 	h.LastErr, h.RateLimited = "", false
+	h.LastLookupAt = now
 	s.sticky, s.lastUsed, s.lastErr = ep.URL, ep.Label, ""
 }
 

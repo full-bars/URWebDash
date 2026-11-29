@@ -47,11 +47,12 @@ func (s *liveWatchState) interval(now time.Time) time.Duration {
 var liveWatch liveWatchState
 
 type liveTailPoint struct {
-	T        int64   `json:"t"`
-	Close    float64 `json:"close"`
-	Source   string  `json:"source"`
-	Endpoint string  `json:"endpoint,omitempty"`
-	Block    int64   `json:"block,omitempty"`
+	T            int64   `json:"t"`
+	Close        float64 `json:"close"`
+	Source       string  `json:"source"`
+	Endpoint     string  `json:"endpoint,omitempty"`
+	Block        int64   `json:"block,omitempty"`
+	TaoUSDSource string  `json:"taoUsdSource,omitempty"`
 	/* the pool state at the time: active and standby, or single endpoint */
 	Pool string `json:"pool,omitempty"`
 }
@@ -68,7 +69,7 @@ func (s *liveTailStore) add(doc priceDoc, at time.Time) {
 	if !(doc.AlphaUSD > 0) || !finite(doc.AlphaUSD) {
 		return
 	}
-	p := liveTailPoint{T: at.Unix(), Close: doc.AlphaUSD, Source: doc.Source, Endpoint: doc.SourceEndpoint, Block: doc.Block, Pool: doc.PoolState}
+	p := liveTailPoint{T: at.Unix(), Close: doc.AlphaUSD, Source: doc.Source, Endpoint: doc.SourceEndpoint, Block: doc.Block, TaoUSDSource: doc.TAOUSDSource, Pool: doc.PoolState}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if n := len(s.points); n > 0 && s.points[n-1].T >= p.T {

@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,9 +25,21 @@ import (
 
 /* vars so tests can point them at a fixture server and a short cadence */
 var (
-	tradeFlowURL   = "https://api.geckoterminal.com/api/v2/networks/bittensor/pools/0-25?include=base_token,quote_token"
-	tradeFlowEvery = time.Minute
+	tradeFlowURL       = "https://api.geckoterminal.com/api/v2/networks/bittensor/pools/0-25?include=base_token,quote_token"
+	tradeFlowTradesURL = "https://api.geckoterminal.com/api/v2/networks/bittensor/pools/0-25/trades"
+	tradeFlowEvery     = time.Minute
 )
+
+const (
+	tradeFlowSourceLabel   = "geckoterminal pool 0-25"
+	tradeFlowTradesSource  = "geckoterminal pool 0-25/trades"
+	tradeFlowPoolLabel     = "SN25 / TAO (0-25)"
+	taostatsExtrinsicBase  = "https://taostats.io/extrinsic/"
+	livePoolTradesMaxItems = 25
+)
+
+/* verified Bittensor extrinsic ID pattern: {block_number}-{ext_idx:04} */
+var taostatsExtrinsicRe = regexp.MustCompile(`^\d+-\d{4}$`)
 
 /* the rolling windows the feed reports, shortest first */
 var tradeFlowWindows = []string{"m5", "m15", "m30", "h1", "h6", "h24"}
@@ -271,9 +285,256 @@ type tradeFlowStatus struct {
 
 var tradeFlowState tradeFlowStatus
 
+/*
+livePoolTrade is one individual swap transaction reported by GeckoTerminal
+
+	pool 0-25/trades. Kept strictly in memory and never written to price_candles.
+*/
+type livePoolTrade struct {
+	ID          string   `json:"id"`
+	T           int64    `json:"t"`
+	TimeISO     string   `json:"timeIso"`
+	Block       int64    `json:"block,omitempty"`
+	Direction   string   `json:"direction"` /* "buy" or "sell" */
+	AlphaAmount *float64 `json:"alphaAmount"`
+	TaoAmount   *float64 `json:"taoAmount"`
+	VolumeUSD   *float64 `json:"volumeUsd"`
+	PriceUSD    *float64 `json:"priceUsd"`
+	Trader      string   `json:"trader,omitempty"`
+	Pool        string   `json:"pool"`
+	TxID        string   `json:"txId,omitempty"`
+	ExplorerURL string   `json:"explorerUrl,omitempty"`
+	Source      string   `json:"source"`
+}
+
+/*
+taostatsExtrinsicURL builds the verified Taostats extrinsic detail link only
+
+	when txID matches {block_number}-{ext_idx:04} (and agrees with block if set).
+	Never guesses a hash-based explorer URL.
+*/
+func taostatsExtrinsicURL(txID string, block int64) string {
+	txID = strings.TrimSpace(txID)
+	if !taostatsExtrinsicRe.MatchString(txID) {
+		return ""
+	}
+	if block > 0 {
+		prefix, _, ok := strings.Cut(txID, "-")
+		if !ok || prefix != strconv.FormatInt(block, 10) {
+			return ""
+		}
+	}
+	return taostatsExtrinsicBase + txID
+}
+
+func parsePoolTrades(raw []byte) ([]livePoolTrade, error) {
+	var doc struct {
+		Data []struct {
+			ID         string `json:"id"`
+			Attributes struct {
+				BlockNumber      int64  `json:"block_number"`
+				BlockTimestamp   string `json:"block_timestamp"`
+				TxHash           string `json:"tx_hash"`
+				TxFromAddress    string `json:"tx_from_address"`
+				Kind             string `json:"kind"`
+				FromTokenAddress string `json:"from_token_address"`
+				ToTokenAddress   string `json:"to_token_address"`
+				FromTokenAmount  string `json:"from_token_amount"`
+				ToTokenAmount    string `json:"to_token_amount"`
+				PriceFromUSD     string `json:"price_from_in_usd"`
+				PriceToUSD       string `json:"price_to_in_usd"`
+				VolumeUSD        string `json:"volume_in_usd"`
+			} `json:"attributes"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("pool trades: %w", err)
+	}
+	out := make([]livePoolTrade, 0, len(doc.Data))
+	for _, item := range doc.Data {
+		a := item.Attributes
+		kind := strings.ToLower(strings.TrimSpace(a.Kind))
+		if kind != "buy" && kind != "sell" {
+			continue
+		}
+		ts, err := time.Parse(time.RFC3339, strings.TrimSpace(a.BlockTimestamp))
+		if err != nil {
+			continue
+		}
+		var alphaAmt, taoAmt, priceUSD *float64
+		fromAmt, fromOK := parseFloat(a.FromTokenAmount)
+		toAmt, toOK := parseFloat(a.ToTokenAmount)
+		fromPx, fromPxOK := parseFloat(a.PriceFromUSD)
+		toPx, toPxOK := parseFloat(a.PriceToUSD)
+		switch {
+		case a.FromTokenAddress == "0" && a.ToTokenAddress == "25":
+			taoAmt = floatPtrIfFinite(fromAmt, fromOK && fromAmt >= 0)
+			alphaAmt = floatPtrIfFinite(toAmt, toOK && toAmt >= 0)
+			priceUSD = floatPtrIfFinite(toPx, toPxOK && toPx > 0)
+		case a.FromTokenAddress == "25" && a.ToTokenAddress == "0":
+			alphaAmt = floatPtrIfFinite(fromAmt, fromOK && fromAmt >= 0)
+			taoAmt = floatPtrIfFinite(toAmt, toOK && toAmt >= 0)
+			priceUSD = floatPtrIfFinite(fromPx, fromPxOK && fromPx > 0)
+		default:
+			if kind == "buy" {
+				taoAmt = floatPtrIfFinite(fromAmt, fromOK && fromAmt >= 0)
+				alphaAmt = floatPtrIfFinite(toAmt, toOK && toAmt >= 0)
+				priceUSD = floatPtrIfFinite(toPx, toPxOK && toPx > 0)
+			} else {
+				alphaAmt = floatPtrIfFinite(fromAmt, fromOK && fromAmt >= 0)
+				taoAmt = floatPtrIfFinite(toAmt, toOK && toAmt >= 0)
+				priceUSD = floatPtrIfFinite(fromPx, fromPxOK && fromPx > 0)
+			}
+		}
+		vol, volOK := parseFloat(a.VolumeUSD)
+		txID := strings.TrimSpace(a.TxHash)
+		out = append(out, livePoolTrade{
+			ID:          strings.TrimSpace(item.ID),
+			T:           ts.UTC().Unix(),
+			TimeISO:     ts.UTC().Format(time.RFC3339),
+			Block:       a.BlockNumber,
+			Direction:   kind,
+			AlphaAmount: alphaAmt,
+			TaoAmount:   taoAmt,
+			VolumeUSD:   floatPtrIfFinite(vol, volOK && vol >= 0),
+			PriceUSD:    priceUSD,
+			Trader:      strings.TrimSpace(a.TxFromAddress),
+			Pool:        tradeFlowPoolLabel,
+			TxID:        txID,
+			ExplorerURL: taostatsExtrinsicURL(txID, a.BlockNumber),
+			Source:      tradeFlowTradesSource,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].T != out[j].T {
+			return out[i].T > out[j].T
+		}
+		return out[i].Block > out[j].Block
+	})
+	if len(out) > livePoolTradesMaxItems {
+		out = out[:livePoolTradesMaxItems]
+	}
+	return out, nil
+}
+
+type poolTradesState struct {
+	mu      sync.Mutex
+	trades  []livePoolTrade
+	asOf    time.Time
+	attempt time.Time
+	fail    string
+}
+
+var livePoolTrades poolTradesState
+
+func (s *poolTradesState) set(trades []livePoolTrade, at time.Time) {
+	s.mu.Lock()
+	cp := make([]livePoolTrade, len(trades))
+	copy(cp, trades)
+	s.trades = cp
+	s.asOf = at
+	s.attempt = at
+	s.fail = ""
+	s.mu.Unlock()
+}
+
+func (s *poolTradesState) noteError(at time.Time, err error) {
+	s.mu.Lock()
+	s.attempt = at
+	if err != nil {
+		s.fail = err.Error()
+	} else {
+		s.fail = ""
+	}
+	s.mu.Unlock()
+}
+
+func (s *poolTradesState) snapshot() ([]livePoolTrade, int64, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]livePoolTrade, len(s.trades))
+	copy(out, s.trades)
+	var asOf int64
+	if !s.asOf.IsZero() {
+		asOf = s.asOf.Unix()
+	}
+	return out, asOf, s.fail
+}
+
+func (s *poolTradesState) reset() {
+	s.mu.Lock()
+	s.trades = nil
+	s.asOf = time.Time{}
+	s.attempt = time.Time{}
+	s.fail = ""
+	s.mu.Unlock()
+}
+
+/* fetchPoolTrades reads the newest individual pool swaps into memory only. */
+func fetchPoolTrades(now time.Time) error {
+	host := restHost(tradeFlowTradesURL)
+	if until, blocked := restCooldowns.blocked(host, now); blocked {
+		err := &restRateLimitedError{Host: host, Until: until}
+		livePoolTrades.noteError(now, err)
+		return err
+	}
+	start := time.Now()
+	client := &http.Client{Timeout: 15 * time.Second}
+	req, err := http.NewRequest("GET", tradeFlowTradesURL, nil)
+	if err != nil {
+		livePoolTrades.noteError(now, err)
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	dur := time.Since(start)
+	if err != nil {
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowTradesURL), "api", dur, err, now)
+		livePoolTrades.noteError(now, err)
+		return err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowTradesURL), "api", dur, err, now)
+		livePoolTrades.noteError(now, err)
+		return err
+	}
+	if resp.StatusCode != http.StatusOK || bodyHasErrorKey(raw) {
+		if limited, cool := restRateLimit(resp.StatusCode, resp.Header, raw, now); limited {
+			until := now.Add(cool)
+			restCooldowns.set(host, until)
+			rerr := &restRateLimitedError{Host: host, Until: until, Fresh: true}
+			sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowTradesURL), "api", dur, rerr, now)
+			livePoolTrades.noteError(now, rerr)
+			return rerr
+		}
+	}
+	if resp.StatusCode != http.StatusOK {
+		herr := fmt.Errorf("pool trades: HTTP %d", resp.StatusCode)
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowTradesURL), "api", dur, herr, now)
+		livePoolTrades.noteError(now, herr)
+		return herr
+	}
+	trades, err := parsePoolTrades(raw)
+	if err != nil {
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowTradesURL), "api", dur, err, now)
+		livePoolTrades.noteError(now, err)
+		return err
+	}
+	sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowTradesURL), "api", dur, nil, now)
+	livePoolTrades.set(trades, now)
+	return nil
+}
+
 /* fetchTradeFlow takes and stores one snapshot */
 func fetchTradeFlow(db *sql.DB, now time.Time) (bool, error) {
 	stored, err := func() (bool, error) {
+		host := restHost(tradeFlowURL)
+		if until, blocked := restCooldowns.blocked(host, now); blocked {
+			return false, &restRateLimitedError{Host: host, Until: until}
+		}
+		start := time.Now()
 		client := &http.Client{Timeout: 15 * time.Second}
 		req, err := http.NewRequest("GET", tradeFlowURL, nil)
 		if err != nil {
@@ -281,21 +542,37 @@ func fetchTradeFlow(db *sql.DB, now time.Time) (bool, error) {
 		}
 		req.Header.Set("Accept", "application/json")
 		resp, err := client.Do(req)
+		dur := time.Since(start)
 		if err != nil {
+			sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowURL), "api", dur, err, now)
 			return false, err
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return false, fmt.Errorf("trade flow: HTTP %d", resp.StatusCode)
-		}
 		raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		if err != nil {
+			sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowURL), "api", dur, err, now)
 			return false, err
+		}
+		if resp.StatusCode != http.StatusOK || bodyHasErrorKey(raw) {
+			if limited, cool := restRateLimit(resp.StatusCode, resp.Header, raw, now); limited {
+				until := now.Add(cool)
+				restCooldowns.set(host, until)
+				rerr := &restRateLimitedError{Host: host, Until: until, Fresh: true}
+				sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowURL), "api", dur, rerr, now)
+				return false, rerr
+			}
+		}
+		if resp.StatusCode != http.StatusOK {
+			herr := fmt.Errorf("trade flow: HTTP %d", resp.StatusCode)
+			sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowURL), "api", dur, herr, now)
+			return false, herr
 		}
 		snap, err := parseTradeFlow(raw, now)
 		if err != nil {
+			sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowURL), "api", dur, err, now)
 			return false, err
 		}
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowURL), "api", dur, nil, now)
 		return storeTradeFlow(db, snap)
 	}()
 	tradeFlowState.mu.Lock()
@@ -315,6 +592,9 @@ func startTradeFlowPoller(db *sql.DB) {
 			if _, err := fetchTradeFlow(db, time.Now()); err != nil {
 				fmt.Printf("[trade-flow] fetch failed: %v\n", err)
 			}
+			if err := fetchPoolTrades(time.Now()); err != nil {
+				fmt.Printf("[trade-flow] pool trades fetch failed: %v\n", err)
+			}
 		}
 		poll()
 		t := time.NewTicker(tradeFlowEvery)
@@ -330,19 +610,24 @@ type tradeFlowPayload struct {
 	Windows         []string           `json:"windows"`
 	Hours           int                `json:"hours"`
 	IntervalSeconds int64              `json:"intervalSeconds"`
+	Source          string             `json:"source"`
+	Pool            string             `json:"pool"`
 	Latest          *tradeFlowSnapshot `json:"latest"`
 	Count           int                `json:"count"`
 	History         []tradeFlowPoint   `json:"history"`
 	LastAttempt     int64              `json:"lastAttempt"`
 	LastError       string             `json:"lastError"`
+	Trades          []livePoolTrade    `json:"trades"`
+	TradesAsOf      int64              `json:"tradesAsOf,omitempty"`
+	TradesSource    string             `json:"tradesSource"`
+	TradesError     string             `json:"tradesError,omitempty"`
 }
 
 /*
-handleTradeFlow serves the latest snapshot with every window, and the stored
-
-	history of one window (h1 by default) for the last hours (24 by default,
-	at most a week), oldest first. Nothing stored is latest null, count 0 and
-	an empty history list.
+handleTradeFlow serves the latest snapshot with every window, the stored
+history of one window (h1 by default) for the last hours (24 by default,
+at most a week), oldest first, and the newest in-memory individual pool swaps.
+Nothing stored is latest null, count 0 and empty lists.
 */
 func handleTradeFlow(db *sql.DB, now func() time.Time) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -383,8 +668,14 @@ func handleTradeFlow(db *sql.DB, now func() time.Time) http.HandlerFunc {
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "trade flow read failed"})
 			return
 		}
-		p := tradeFlowPayload{Window: win, Windows: tradeFlowWindows, Hours: hours,
-			IntervalSeconds: int64(tradeFlowEvery / time.Second), Latest: latest, Count: len(hist), History: hist}
+		trades, tradesAsOf, tradesErr := livePoolTrades.snapshot()
+		p := tradeFlowPayload{
+			Window: win, Windows: tradeFlowWindows, Hours: hours,
+			IntervalSeconds: int64(tradeFlowEvery / time.Second),
+			Source:          tradeFlowSourceLabel, Pool: tradeFlowPoolLabel,
+			Latest: latest, Count: len(hist), History: hist,
+			Trades: trades, TradesAsOf: tradesAsOf, TradesSource: tradeFlowTradesSource, TradesError: tradesErr,
+		}
 		tradeFlowState.mu.Lock()
 		if !tradeFlowState.attempt.IsZero() {
 			p.LastAttempt = tradeFlowState.attempt.Unix()

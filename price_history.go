@@ -86,14 +86,19 @@ func fetchOHLCV(db *sql.DB, spec ohlcvSpec) ([]pricePoint, error) {
 	url := ohlcvBaseURL +
 		spec.timeframe + "?aggregate=" + strconv.Itoa(spec.aggregate) +
 		"&limit=" + strconv.Itoa(spec.limit) + "&currency=usd&token=base"
+	start := time.Now()
 	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Get(url)
+	dur := time.Since(start)
 	if err != nil {
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, err, time.Now())
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("ohlcv: HTTP %d", resp.StatusCode)
+		herr := fmt.Errorf("ohlcv: HTTP %d", resp.StatusCode)
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, herr, time.Now())
+		return nil, herr
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 
@@ -105,8 +110,10 @@ func fetchOHLCV(db *sql.DB, spec ohlcvSpec) ([]pricePoint, error) {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, err, time.Now())
 		return nil, err
 	}
+	sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, nil, time.Now())
 	/* rows arrive newest first: [ts, open, high, low, close, volume] */
 	list := out.Data.Attributes.List
 	tf, step := candleTimeframe(spec)
@@ -249,22 +256,28 @@ func fetchGeckoWindow(client *http.Client, w fillWindow, ask func() error, now t
 	if err := ask(); err != nil {
 		return fillResult{}, err
 	}
+	start := time.Now()
 	resp, err := client.Do(req)
+	dur := time.Since(start)
 	if err != nil {
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, err, now)
 		return fillResult{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		e := classifySourceResponse(sourceGecko, resp, now)
 		e.Detail = w.TF + ": " + e.Detail
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, e, now)
 		return fillResult{}, e
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, err, now)
 		return fillResult{}, err
 	}
 	if e := classifySourceBodyRateLimit(sourceGecko, resp.Header, raw, now); e != nil {
 		e.Detail = w.TF + ": " + e.Detail
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, e, now)
 		return fillResult{}, e
 	}
 	var out struct {
@@ -275,8 +288,11 @@ func fetchGeckoWindow(client *http.Client, w fillWindow, ask func() error, now t
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return fillResult{}, fmt.Errorf("geckoterminal ohlcv: %w", err)
+		perr := fmt.Errorf("geckoterminal ohlcv: %w", err)
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, perr, now)
+		return fillResult{}, perr
 	}
+	sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, nil, now)
 	var res fillResult
 	for _, row := range out.Data.Attributes.List {
 		if len(row) < 6 || row[4] <= 0 {

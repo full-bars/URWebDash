@@ -147,8 +147,11 @@ func fetchBittensorAIWindow(client *http.Client, key string, w fillWindow, ask f
 	if err := ask(); err != nil {
 		return fillResult{}, err
 	}
+	start := time.Now()
 	resp, err := client.Do(req)
+	dur := time.Since(start)
 	if err != nil {
+		sourceTelemetry.record("rest:bittensor.ai", sanitizeHost(bittensorAIBaseURL), "api", dur, err, now)
 		/* the error names the URL only; the key is in a header and never printed */
 		return fillResult{}, err
 	}
@@ -156,19 +159,24 @@ func fetchBittensorAIWindow(client *http.Client, key string, w fillWindow, ask f
 	if resp.StatusCode != http.StatusOK {
 		e := classifySourceResponse(sourceBittensorAI, resp, now)
 		e.Detail = w.TF + ": " + e.Detail
+		sourceTelemetry.record("rest:bittensor.ai", sanitizeHost(bittensorAIBaseURL), "api", dur, e, now)
 		return fillResult{}, e
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
+		sourceTelemetry.record("rest:bittensor.ai", sanitizeHost(bittensorAIBaseURL), "api", dur, err, now)
 		return fillResult{}, err
 	}
 	if e := classifySourceBodyRateLimit(sourceBittensorAI, resp.Header, raw, now); e != nil {
 		e.Detail = w.TF + ": " + e.Detail
+		sourceTelemetry.record("rest:bittensor.ai", sanitizeHost(bittensorAIBaseURL), "api", dur, e, now)
 		return fillResult{}, e
 	}
 	p, err := parseBittensorAICandles(raw, w.Step, now)
 	if err != nil {
+		sourceTelemetry.record("rest:bittensor.ai", sanitizeHost(bittensorAIBaseURL), "api", dur, err, now)
 		return fillResult{}, err
 	}
+	sourceTelemetry.record("rest:bittensor.ai", sanitizeHost(bittensorAIBaseURL), "api", dur, nil, now)
 	return fillResult{Candles: p.Candles, Pending: p.Pending}, nil
 }

@@ -25,7 +25,7 @@ func TestIndexHTML_MarketsWiring(t *testing.T) {
 		`onkeydown="mkKey(event)"`,
 		`id="mk-readout" aria-live="polite"`,
 		`Reported pool volume is not liquidity, and it is not a size you could trade`,
-		`No TAO history is stored, so there is no TAO chart.`,
+		`id="tao-price-card"`,
 	} {
 		if strings.Count(indexHTML, want) != 1 {
 			t.Errorf("index.html: want exactly one %q", want)

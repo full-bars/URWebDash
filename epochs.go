@@ -371,15 +371,25 @@ func fetchJSON(rawURL, token string, out interface{}) error {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	start := time.Now()
 	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	dur := time.Since(start)
 	if err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: %s", rawURL, resp.Status)
+		herr := fmt.Errorf("GET %s: %s", rawURL, resp.Status)
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
+		return herr
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
+		return err
+	}
+	sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, nil, time.Now())
+	return nil
 }
 
 // fetchAccountEpochs reads /account/epochs once: the finalized epochs and, from

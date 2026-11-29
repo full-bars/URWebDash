@@ -106,6 +106,17 @@ type geckoFX struct {
 	Bittensor map[string]float64 `json:"bittensor"`
 }
 
+func telemetryIDForURL(rawURL string) string {
+	switch {
+	case rawURL == geckoFXURL || strings.Contains(rawURL, "coingecko.com"):
+		return "rest:coingecko"
+	case rawURL == geckoPoolURL || strings.Contains(rawURL, "geckoterminal.com"):
+		return "rest:geckoterminal"
+	default:
+		return ""
+	}
+}
+
 func getJSON(rawURL string, out interface{}, timeout time.Duration) error {
 	req, err := http.NewRequest("GET", rawURL, nil)
 	if err != nil {
@@ -113,18 +124,28 @@ func getJSON(rawURL string, out interface{}, timeout time.Duration) error {
 	}
 	req.Header.Set("Accept", "application/json")
 	host, now := restHost(rawURL), time.Now()
+	telID := telemetryIDForURL(rawURL)
 	/* a host inside its rate-limit cooldown is not asked again */
 	if until, ok := restCooldowns.blocked(host, now); ok {
 		return &restRateLimitedError{Host: host, Until: until}
 	}
+	start := time.Now()
 	client := &http.Client{Timeout: timeout}
 	resp, err := client.Do(req)
+	dur := time.Since(start)
 	if err != nil {
-		return fmt.Errorf("price source transport failed")
+		terr := fmt.Errorf("price source transport failed")
+		if telID != "" {
+			sourceTelemetry.record(telID, sanitizeHost(rawURL), "api", dur, terr, now)
+		}
+		return terr
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
+		if telID != "" {
+			sourceTelemetry.record(telID, sanitizeHost(rawURL), "api", dur, err, now)
+		}
 		return err
 	}
 	/* a 429, or a rate-limit code in an error body, starts the host's cooldown */
@@ -133,13 +154,30 @@ func getJSON(rawURL string, out interface{}, timeout time.Duration) error {
 			until := now.Add(cool)
 			restCooldowns.set(host, until)
 			fmt.Printf("[price] %s rate limited, cooldown until %s\n", host, until.UTC().Format(time.RFC3339))
-			return &restRateLimitedError{Host: host, Until: until, Fresh: true}
+			rerr := &restRateLimitedError{Host: host, Until: until, Fresh: true}
+			if telID != "" {
+				sourceTelemetry.record(telID, sanitizeHost(rawURL), "api", dur, rerr, now)
+			}
+			return rerr
 		}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("price source HTTP %d", resp.StatusCode)
+		herr := fmt.Errorf("price source HTTP %d", resp.StatusCode)
+		if telID != "" {
+			sourceTelemetry.record(telID, sanitizeHost(rawURL), "api", dur, herr, now)
+		}
+		return herr
 	}
-	return json.Unmarshal(body, out)
+	if err := json.Unmarshal(body, out); err != nil {
+		if telID != "" {
+			sourceTelemetry.record(telID, sanitizeHost(rawURL), "api", dur, err, now)
+		}
+		return err
+	}
+	if telID != "" {
+		sourceTelemetry.record(telID, sanitizeHost(rawURL), "api", dur, nil, now)
+	}
+	return nil
 }
 
 /*
@@ -328,6 +366,7 @@ func fetchGeckoPrice(fx *geckoFX, fallback string) (priceDoc, error) {
 		Pool:         a.Name,
 		Source:       "geckoterminal pool 0-25",
 		SourceFamily: sourceGecko,
+		TAOUSDSource: "geckoterminal pool 0-25",
 		Fallback:     fallback,
 		FetchedAt:    time.Now().UTC().Format(time.RFC3339),
 		QuotedAt:     time.Now(),
@@ -446,6 +485,7 @@ func loadPrice(force bool) (priceDoc, time.Duration, error) {
 	}
 	priceCache.doc, priceCache.at, priceCache.fail = doc, at, ""
 	liveTail.add(doc, at)
+	taoLiveTail.add(doc, at)
 	return doc, 0, nil
 }
 

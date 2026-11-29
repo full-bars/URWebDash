@@ -156,24 +156,31 @@ func taostatsGet(client *http.Client, key, base string, q url.Values, what strin
 	if err := ask(); err != nil {
 		return nil, err
 	}
+	start := time.Now()
 	resp, err := client.Do(req)
+	dur := time.Since(start)
 	if err != nil {
+		sourceTelemetry.record("rest:taostats", sanitizeHost(base), "api", dur, err, now)
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		e := classifySourceResponse(sourceTaostats, resp, now)
 		e.Detail = what + ": " + e.Detail
+		sourceTelemetry.record("rest:taostats", sanitizeHost(base), "api", dur, e, now)
 		return nil, e
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
+		sourceTelemetry.record("rest:taostats", sanitizeHost(base), "api", dur, err, now)
 		return nil, err
 	}
 	if e := classifySourceBodyRateLimit(sourceTaostats, resp.Header, raw, now); e != nil {
 		e.Detail = what + ": " + e.Detail
+		sourceTelemetry.record("rest:taostats", sanitizeHost(base), "api", dur, e, now)
 		return nil, e
 	}
+	sourceTelemetry.record("rest:taostats", sanitizeHost(base), "api", dur, nil, now)
 	return raw, nil
 }
 
