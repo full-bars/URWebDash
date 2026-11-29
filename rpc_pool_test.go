@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -484,9 +485,17 @@ func TestRESTRateLimitDetection(t *testing.T) {
 		{"429 seconds", 429, hdr("120"), "", true, 120 * time.Second},
 		{"429 http date", 429, hdr(now.Add(90 * time.Second).Format(http.TimeFormat)), "", true, 90 * time.Second},
 		{"429 bad header", 429, hdr("soon"), "", true, restRateLimitCooldown},
+		/* a hint shorter than one rate window is raised to the floor */
+		{"429 one second", 429, hdr("1"), "", true, restRetryFloor},
+		{"429 zero seconds", 429, hdr("0"), "", true, restRetryFloor},
+		{"429 past date", 429, hdr(now.Add(-time.Minute).Format(http.TimeFormat)), "", true, restRetryFloor},
+		{"429 body hint", 429, hdr(""), `{"error":{"code":"RATE_LIMITED","retry_after":3}}`, true, restRetryFloor},
+		{"429 at floor", 429, hdr("30"), "", true, 30 * time.Second},
+		{"429 above floor", 429, hdr("31"), "", true, 31 * time.Second},
 		{"400 RATE_LIMITED", 400, hdr(""), `{"error":{"code":"RATE_LIMITED","message":"slow down"}}`, true, restRateLimitCooldown},
 		{"200 coingecko", 200, hdr(""), `{"status":{"error_code":429,"error_message":"You've exceeded the Rate Limit"}}`, true, restRateLimitCooldown},
 		{"403 body retry", 403, hdr(""), `{"code":"rate_limited","retry_after":30}`, true, 30 * time.Second},
+		{"403 body retry short", 403, hdr(""), `{"code":"rate_limited","retry_after":2}`, true, restRetryFloor},
 		{"500 plain", 500, hdr("60"), `{"error":"internal"}`, false, 0},
 		{"200 normal", 200, hdr(""), `{"data":{"attributes":{"name":"SN25 / TAO"}}}`, false, 0},
 	}
@@ -524,6 +533,34 @@ func TestGetJSONHonoursRetryAfterWithoutRetrying(t *testing.T) {
 	}
 }
 
+// GeckoTerminal answers "Retry-After: 1". A one-second cooldown expires before
+// the next poll, so the app re-dials a host that is still limiting. A short
+// hint must start a real cooldown, and the next call must not be sent at all.
+func TestGetJSONShortRetryAfterStartsRealCooldown(t *testing.T) {
+	restCooldowns.reset()
+	t.Cleanup(restCooldowns.reset)
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(srv.Close)
+	var out map[string]any
+	err := getJSON(srv.URL, &out, time.Second)
+	var rl *restRateLimitedError
+	if !errors.As(err, &rl) || !rl.Fresh {
+		t.Fatalf("err = %v, want a fresh rate limit", err)
+	}
+	if d := time.Until(rl.Until); d < restRetryFloor-5*time.Second || d > restRetryFloor {
+		t.Fatalf("cooldown %s, want the %s floor, not the one second hint", d, restRetryFloor)
+	}
+	err = getJSON(srv.URL+"/again", &out, time.Second)
+	if !errors.As(err, &rl) || rl.Fresh || atomic.LoadInt32(&hits) != 1 {
+		t.Fatalf("second call: err %v, hits %d; want a skip with no request", err, atomic.LoadInt32(&hits))
+	}
+}
+
 func TestGetJSONBodyRateLimitOn200(t *testing.T) {
 	restCooldowns.reset()
 	t.Cleanup(restCooldowns.reset)
@@ -544,7 +581,7 @@ func TestGetJSONBodyRateLimitOn200(t *testing.T) {
 
 func TestArchiveSourcesClassifyHTTP200RateLimit(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"error":{"code":"RATE_LIMITED","message":"synthetic-secret","retry_after":17}}`)
+		_, _ = io.WriteString(w, `{"error":{"code":"RATE_LIMITED","message":"synthetic-secret","retry_after":600}}`)
 	}))
 	defer srv.Close()
 	oldBT, oldGecko := bittensorAIBaseURL, ohlcvBaseURL
@@ -570,8 +607,8 @@ func TestArchiveSourcesClassifyHTTP200RateLimit(t *testing.T) {
 	for _, tc := range cases {
 		err := tc.fetch()
 		var e *sourceFetchError
-		if !errors.As(err, &e) || e.Source != tc.source || e.RetryAfter != 17*time.Second || strings.Contains(err.Error(), "synthetic-secret") {
-			t.Errorf("%s: expected safe 17s rate-limit error, got %v", tc.source, err)
+		if !errors.As(err, &e) || e.Source != tc.source || e.RetryAfter != 600*time.Second || strings.Contains(err.Error(), "synthetic-secret") {
+			t.Errorf("%s: expected safe 600s rate-limit error, got %v", tc.source, err)
 		}
 	}
 }

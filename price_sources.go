@@ -72,11 +72,9 @@ func classifySourceResponse(source string, resp *http.Response, now time.Time) *
 	limited, cool := restRateLimit(resp.StatusCode, resp.Header, head, now)
 	switch {
 	case limited:
-		/* a 429, or a rate-limit code in the error body of another status */
+		/* a 429, or a rate-limit code in the error body of another status.
+		   restRateLimit never returns a cooldown under restRetryFloor */
 		e.RetryAfter = cool
-		if e.RetryAfter <= 0 {
-			e.RetryAfter = time.Second
-		}
 		e.Detail = fmt.Sprintf("HTTP %d, rate limited, retry after %s", resp.StatusCode, e.RetryAfter)
 	case resp.StatusCode == http.StatusForbidden && strings.Contains(string(head), "1010"):
 		e.Blocked = true
@@ -98,9 +96,6 @@ func classifySourceBodyRateLimit(source string, header http.Header, body []byte,
 	limited, cool := restRateLimit(http.StatusOK, header, body, now)
 	if !limited {
 		return nil
-	}
-	if cool <= 0 {
-		cool = time.Second
 	}
 	return &sourceFetchError{Source: source, Status: http.StatusOK, RetryAfter: cool,
 		Detail: fmt.Sprintf("HTTP 200, rate limited, retry after %s", cool)}
