@@ -431,8 +431,7 @@ func handleTaoLive(w http.ResponseWriter, r *http.Request) {
 		liveWatch.heartbeat(time.Now())
 	}
 	now := time.Now()
-	since := now.Add(-6 * time.Hour).Unix()
-	pts, lastChecked, lastChanged := taoLiveTail.sinceSnapshot(since)
+	pts, lastChecked, lastChanged := taoLiveTail.sinceSnapshot(0)
 	var current *taoTailPoint
 	if doc, _, ok := peekPrice(); ok && doc.TAOUSD > 0 && finite(doc.TAOUSD) {
 		at := doc.QuotedAt
