@@ -86,21 +86,48 @@ func fetchOHLCV(db *sql.DB, spec ohlcvSpec) ([]pricePoint, error) {
 	url := ohlcvBaseURL +
 		spec.timeframe + "?aggregate=" + strconv.Itoa(spec.aggregate) +
 		"&limit=" + strconv.Itoa(spec.limit) + "&currency=usd&token=base"
+	host, now := restHost(url), time.Now()
+	/* the same gate as the other REST callers: a host cooling down is not
+	   dialled again, and a 429 or a rate-limit body here starts the shared
+	   cooldown the rest of the process reads */
+	if until, blocked := restCooldowns.blocked(host, now); blocked {
+		return nil, &restRateLimitedError{Host: host, Until: until}
+	}
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
 	start := time.Now()
 	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Get(url)
+	resp, err := client.Do(req)
 	dur := time.Since(start)
 	if err != nil {
-		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, err, time.Now())
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, err, now)
 		return nil, err
 	}
 	defer resp.Body.Close()
+	/* a rate limit becomes the shared cooldown error, like getJSON's */
+	cool := func(e *sourceFetchError) error {
+		until := now.Add(e.RetryAfter)
+		restCooldowns.set(host, until)
+		rerr := &restRateLimitedError{Host: host, Until: until, Fresh: true}
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, rerr, now)
+		return rerr
+	}
 	if resp.StatusCode != http.StatusOK {
-		herr := fmt.Errorf("ohlcv: HTTP %d", resp.StatusCode)
-		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, herr, time.Now())
-		return nil, herr
+		e := classifySourceResponse(sourceGecko, resp, now)
+		if e.RetryAfter > 0 {
+			return nil, cool(e)
+		}
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, e, now)
+		return nil, e
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	/* a 200 can still be a rate-limit error object */
+	if e := classifySourceBodyRateLimit(sourceGecko, resp.Header, raw, now); e != nil {
+		return nil, cool(e)
+	}
 
 	var out struct {
 		Data struct {
