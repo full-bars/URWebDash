@@ -259,11 +259,21 @@ func (m *restCooldownMap) blocked(host string, now time.Time) (time.Time, bool) 
 	return t, true
 }
 
+/*
+set parks a host until the given deadline. Two requests to one host can be in
+
+	flight at once and answer out of order: the later deadline wins, so a short
+	cooldown cannot cut a longer retry window another answer already started.
+	An expired entry is still replaced by a fresh one.
+*/
 func (m *restCooldownMap) set(host string, until time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.until == nil {
 		m.until = map[string]time.Time{}
+	}
+	if cur, ok := m.until[host]; ok && cur.After(until) {
+		return
 	}
 	m.until[host] = until
 }

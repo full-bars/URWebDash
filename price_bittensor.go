@@ -101,22 +101,32 @@ parseBittensorAICandles keeps final, closed rows with a usable USD price. A
 	dropped: it is not a candle.
 */
 func parseBittensorAICandles(raw []byte, step int64, now time.Time) (bittensorAIParse, error) {
-	/* the API wraps the rows in {"data": [...]}; a saved copy may be the bare list */
-	var body struct {
-		Data []bittensorAICandle `json:"data"`
-	}
+	/* the API wraps the rows in {"data": [...]}; a saved copy may be the bare
+	   list. A 200 that carries neither (an error object, say) is a failed read,
+	   not an empty answer: the filler would otherwise record a durable "no row"
+	   check for every requested interval while the source is still down. */
 	raw = bytes.TrimSpace(raw)
-	var err error
+	var rows []bittensorAICandle
 	if len(raw) > 0 && raw[0] == '[' {
-		err = json.Unmarshal(raw, &body.Data)
+		if err := json.Unmarshal(raw, &rows); err != nil {
+			return bittensorAIParse{}, fmt.Errorf("bittensor.ai candles: %w", err)
+		}
 	} else {
-		err = json.Unmarshal(raw, &body)
-	}
-	if err != nil {
-		return bittensorAIParse{}, fmt.Errorf("bittensor.ai candles: %w", err)
+		var body struct {
+			Data json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil {
+			return bittensorAIParse{}, fmt.Errorf("bittensor.ai candles: %w", err)
+		}
+		if len(body.Data) == 0 || string(body.Data) == "null" {
+			return bittensorAIParse{}, fmt.Errorf("bittensor.ai candles: response has no candle list")
+		}
+		if err := json.Unmarshal(body.Data, &rows); err != nil {
+			return bittensorAIParse{}, fmt.Errorf("bittensor.ai candles: %w", err)
+		}
 	}
 	var out bittensorAIParse
-	for _, r := range body.Data {
+	for _, r := range rows {
 		t, err := time.Parse(time.RFC3339, r.OpenAt)
 		if err != nil || r.Partial || r.Final == nil || !*r.Final || (r.Closed != nil && !*r.Closed) ||
 			t.Unix()+step > now.Unix() ||

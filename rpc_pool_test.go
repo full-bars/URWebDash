@@ -96,6 +96,31 @@ func (c *fakeConn) count(method string) int {
 	return n
 }
 
+/*
+gatedFailConn signals when its first call begins, waits for the test, then
+
+	fails it. It makes the moment a lookup is in flight observable, so a test can
+	publish a pool slot between two failures.
+*/
+type gatedFailConn struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (c *gatedFailConn) call(ctx context.Context, method string, params []any, out any) error {
+	c.once.Do(func() { close(c.started) })
+	select {
+	case <-c.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return &rpcError{Code: -32000, Message: "node down"}
+}
+
+func (c *gatedFailConn) ping() error { return nil }
+func (c *gatedFailConn) close()      {}
+
 /* fakeNet hands out one fakeConn per dial and counts the dials per endpoint */
 type fakeNet struct {
 	mu      sync.Mutex
@@ -228,6 +253,11 @@ func TestPoolConcurrentRefillAndQuoteKeepDistinctSlots(t *testing.T) {
 	h := newPoolHarness(t, "A", "B")
 	started, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
+	var releaseOnce sync.Once
+	releaseDials := func() { releaseOnce.Do(func() { close(release) }) }
+	/* register before the goroutines start, so an assertion failure cannot
+	   leave a dial blocked and the workers running */
+	t.Cleanup(releaseDials)
 	h.pool.dial = func(ctx context.Context, e rpcEndpoint) (rpcConn, error) {
 		once.Do(func() { close(started); <-release })
 		return h.net.dial(ctx, e)
@@ -239,18 +269,33 @@ func TestPoolConcurrentRefillAndQuoteKeepDistinctSlots(t *testing.T) {
 	h.pool.onEmptyWait = func() { gateOnce.Do(func() { close(atGate) }) }
 	refilled := make(chan struct{})
 	go func() { defer close(refilled); h.pool.refill(context.Background()) }()
-	<-started
+	waitClosed(t, started, "the first refill dial")
 	quoted := make(chan error, 1)
 	go func() { _, err := h.pool.quote(context.Background()); quoted <- err }()
-	<-atGate
-	close(release)
-	if err := <-quoted; err != nil {
-		t.Fatal(err)
+	waitClosed(t, atGate, "the quote reaching the connect gate")
+	releaseDials()
+	select {
+	case err := <-quoted:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the quote did not finish")
 	}
-	<-refilled
+	waitClosed(t, refilled, "the refill")
 	st := h.pool.status()
 	if st.Active == "" || st.Standby == "" || st.Active == st.Standby || h.net.dialCount() != 2 {
 		t.Fatalf("pool = %+v, dials = %d", st, h.net.dialCount())
+	}
+}
+
+/* waitClosed fails the test when ch is not closed within a few seconds */
+func waitClosed(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("%s did not happen within 3s", what)
 	}
 }
 
@@ -278,6 +323,59 @@ func TestPoolTriesStandbyPublishedDuringLookup(t *testing.T) {
 	}
 	if h.net.dialCount() != 2 {
 		t.Fatalf("dials = %d, want 2 (no extra connect)", h.net.dialCount())
+	}
+}
+
+// A standby published between two failures gets its try even when the first
+// failure found no new slot: the late-standby attempt stays available until a
+// slot is actually appended.
+func TestPoolLateStandbyGetsItsTryAfterAFailureFoundNone(t *testing.T) {
+	h := newPoolHarness(t, "A", "B", "C")
+	h.warm(t)
+	a := h.net.last(h.eps[0].URL)
+	a.mu.Lock()
+	a.replies["state_call"] = rpcReply{err: &rpcError{Code: -32000, Message: "node down"}}
+	a.mu.Unlock()
+
+	started, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	releaseNow := func() { releaseOnce.Do(func() { close(release) }) }
+	/* a failed assertion must not leave the quote blocked in the gated call */
+	t.Cleanup(releaseNow)
+	gated := &gatedFailConn{started: started, release: release}
+	h.pool.mu.Lock()
+	h.pool.slots[1].conn = gated
+	h.pool.mu.Unlock()
+
+	quoted := make(chan struct {
+		q   rpcQuote
+		err error
+	}, 1)
+	go func() {
+		q, err := h.pool.quote(context.Background())
+		quoted <- struct {
+			q   rpcQuote
+			err error
+		}{q, err}
+	}()
+	/* A is dropped and B's lookup runs while the refill that will publish C is
+	   still queued: the late-standby hook already ran and found no new slot */
+	waitClosed(t, started, "B's lookup")
+	if st := h.pool.status(); st.Active != "B" || st.Standby != "" {
+		t.Fatalf("pool = %+v, want B alone while C is unpublished", st)
+	}
+	h.runBG()
+	if st := h.pool.status(); st.Degraded || (st.Active != "C" && st.Standby != "C") {
+		t.Fatalf("pool = %+v, want C published as the new standby", st)
+	}
+	releaseNow()
+	select {
+	case res := <-quoted:
+		if res.err != nil || res.q.Endpoint.Label != "C" {
+			t.Fatalf("quote = %+v, %v; want the standby published during the lookup", res.q, res.err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the quote did not finish")
 	}
 }
 
@@ -574,6 +672,9 @@ func TestPoolQuoteUsesFirstPublishedSlotDuringRefill(t *testing.T) {
 	h := newPoolHarness(t, "A", "B")
 	standbyDial := make(chan struct{})
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseDials := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseDials)
 	var dials int32
 	h.pool.dial = func(ctx context.Context, e rpcEndpoint) (rpcConn, error) {
 		if atomic.AddInt32(&dials, 1) == 2 {
@@ -584,7 +685,7 @@ func TestPoolQuoteUsesFirstPublishedSlotDuringRefill(t *testing.T) {
 	}
 	refilled := make(chan struct{})
 	go func() { defer close(refilled); h.pool.refill(context.Background()) }()
-	<-standbyDial
+	waitClosed(t, standbyDial, "the standby dial")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -596,10 +697,11 @@ func TestPoolQuoteUsesFirstPublishedSlotDuringRefill(t *testing.T) {
 			t.Fatalf("quote while the standby connects: %v", err)
 		}
 	case <-time.After(2 * time.Second):
+		releaseDials()
 		t.Fatal("the quote waited behind the standby connect")
 	}
-	close(release)
-	<-refilled
+	releaseDials()
+	waitClosed(t, refilled, "the refill")
 	if st := h.pool.status(); st.Active == "" || st.Standby == "" || st.Degraded {
 		t.Fatalf("refill did not finish warm: %+v", st)
 	}
@@ -612,6 +714,9 @@ func TestPoolQuoteHonoursDeadlineWhilePoolIsEmpty(t *testing.T) {
 	h := newPoolHarness(t, "A", "B")
 	firstDial := make(chan struct{})
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseDials := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseDials)
 	var once sync.Once
 	h.pool.dial = func(ctx context.Context, e rpcEndpoint) (rpcConn, error) {
 		once.Do(func() { close(firstDial) })
@@ -620,7 +725,7 @@ func TestPoolQuoteHonoursDeadlineWhilePoolIsEmpty(t *testing.T) {
 	}
 	refilled := make(chan struct{})
 	go func() { defer close(refilled); h.pool.refill(context.Background()) }()
-	<-firstDial
+	waitClosed(t, firstDial, "the first refill dial")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
@@ -639,8 +744,8 @@ func TestPoolQuoteHonoursDeadlineWhilePoolIsEmpty(t *testing.T) {
 		}
 	}
 	h.sel.mu.Unlock()
-	close(release)
-	<-refilled
+	releaseDials()
+	waitClosed(t, refilled, "the refill")
 }
 
 // A call ended by the caller's deadline closes that connection but does not

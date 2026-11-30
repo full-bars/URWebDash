@@ -189,3 +189,66 @@ func TestFetchGeckoWindowJoinsSharedCooldown(t *testing.T) {
 		t.Fatalf("cooldown %v blocked=%v, want 90s from the %v answer", until, blocked, delay)
 	}
 }
+
+// Two answers to one host can be in flight at once and land out of order: a
+// short cooldown that arrives second must not cut the longer retry window the
+// first answer already started. A fresh cooldown still replaces an expired one.
+func TestRestCooldownKeepsTheLaterDeadline(t *testing.T) {
+	m := &restCooldownMap{}
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	long := now.Add(120 * time.Second)
+	m.set("host", long)
+	m.set("host", now.Add(30*time.Second))
+	if until, blocked := m.blocked("host", now); !blocked || !until.Equal(long) {
+		t.Fatalf("cooldown = %v blocked=%v, want the later %v", until, blocked, long)
+	}
+	/* a longer answer still extends the running window */
+	later := now.Add(5 * time.Minute)
+	m.set("host", later)
+	if until, _ := m.blocked("host", now); !until.Equal(later) {
+		t.Fatalf("extended cooldown = %v, want %v", until, later)
+	}
+	/* the entry expires, then a new answer takes the host again */
+	if _, blocked := m.blocked("host", later.Add(time.Second)); blocked {
+		t.Fatal("an expired cooldown still blocks")
+	}
+	fresh := later.Add(time.Minute)
+	m.set("host", fresh)
+	if until, blocked := m.blocked("host", later.Add(time.Second)); !blocked || !until.Equal(fresh) {
+		t.Fatalf("expired cooldown not replaced: %v blocked=%v, want %v", until, blocked, fresh)
+	}
+}
+
+// A 200 without data.attributes.ohlcv_list is an error object, not an empty
+// answer: the filler must not record its slots as checked with no row, and the
+// warmer must not read it as "no samples yet". An explicit empty array stays a
+// real answer.
+func TestGeckoOHLCVRequiresList(t *testing.T) {
+	restCooldowns.reset()
+	t.Cleanup(restCooldowns.reset)
+	calls := ohlcvRateLimitServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"error":"temporarily unavailable"}`))
+	})
+	now := time.Now()
+	w := fillWindow{TF: "1h", Step: 3600, From: now.Unix() - 7200, To: now.Unix() - 3600}
+	if _, err := fetchGeckoWindow(&http.Client{Timeout: 5 * time.Second}, w, func() error { return nil }, now); err == nil {
+		t.Fatal("a response without ohlcv_list parsed as an answer")
+	}
+	if _, err := fetchOHLCV(nil, ohlcvRanges["24h"]); err == nil {
+		t.Fatal("the warmer accepted a response without ohlcv_list")
+	}
+	if got := atomic.LoadInt32(calls); got != 2 {
+		t.Fatalf("calls = %d, want 2 (one per read, no retry)", got)
+	}
+
+	ohlcvRateLimitServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"attributes":{"ohlcv_list":[]}}}`))
+	})
+	res, err := fetchGeckoWindow(&http.Client{Timeout: 5 * time.Second}, w, func() error { return nil }, now)
+	if err != nil || len(res.Candles) != 0 || len(res.Pending) != 0 {
+		t.Fatalf("empty list: %+v, %v; want a valid empty answer", res, err)
+	}
+	if pts, err := fetchOHLCV(nil, ohlcvRanges["24h"]); err != nil || len(pts) != 0 {
+		t.Fatalf("empty list: %d points, %v; want a valid empty answer", len(pts), err)
+	}
+}

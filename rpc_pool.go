@@ -459,9 +459,9 @@ func (p *rpcPool) quote(ctx context.Context) (rpcQuote, error) {
 		if lateAdded {
 			return
 		}
-		lateAdded = true
 		if extra := p.untriedSlot(choices); extra != nil {
 			choices = append(choices, extra)
+			lateAdded = true
 		}
 	}
 	for i := 0; i < len(choices); i++ {

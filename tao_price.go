@@ -294,11 +294,27 @@ func ensureTaoPriceSchema(db *sql.DB) error {
 		}
 		if !has {
 			if _, err := db.Exec(col.ddl); err != nil {
-				return fmt.Errorf("tao price schema migrate %s: %w", col.name, err)
+				if aerr := taoColumnAfterAlterFailed(db, col.name, err); aerr != nil {
+					return aerr
+				}
 			}
 		}
 	}
 	return cleanupCoinGeckoOHLCSlots(db)
+}
+
+/*
+taoColumnAfterAlterFailed decides whether a failed ALTER is harmless. run and
+
+	serve share one database and can both see a missing column; after one adds
+	it the other's ALTER fails with a duplicate column. The schema is read
+	again and the error is dropped only when the column is really there now.
+*/
+func taoColumnAfterAlterFailed(db *sql.DB, name string, alterErr error) error {
+	if has, err := tableHasColumn(db, "tao_price_candles", name); err == nil && has {
+		return nil
+	}
+	return fmt.Errorf("tao price schema migrate %s: %w", name, alterErr)
 }
 
 /*
@@ -325,10 +341,27 @@ func cleanupCoinGeckoOHLCSlots(db *sql.DB) error {
 	if _, err := db.Exec(`DELETE FROM tao_price_candles WHERE source = ? AND kind = ?`, sourceCoinGecko, taoKindOHLC); err != nil {
 		return fmt.Errorf("tao price schema cleanup: %w", err)
 	}
-	if _, err := db.Exec(`INSERT INTO tao_schema_migrations (name, applied_at) VALUES (?, ?)`, name, time.Now().Unix()); err != nil {
+	/* INSERT OR IGNORE: run and serve can both see the marker missing and race
+	   to write it, and the cleanup itself is idempotent */
+	if _, err := db.Exec(`INSERT OR IGNORE INTO tao_schema_migrations (name, applied_at) VALUES (?, ?)`, name, time.Now().Unix()); err != nil {
 		return fmt.Errorf("tao price schema marker write: %w", err)
 	}
 	return nil
+}
+
+/* the one-day offset CoinGecko's 4-day candles carry from the epoch grid */
+const coingecko4dOffset = 86400
+
+/*
+coingeckoOHLCAligned tells whether a provider start fits this timeframe's grid.
+
+	Only 4-day candles carry an offset; the shorter grids are the epoch grid.
+*/
+func coingeckoOHLCAligned(start int64, tf string, step int64) bool {
+	if start%step == 0 {
+		return true
+	}
+	return tf == "4d" && (start-coingecko4dOffset)%step == 0
 }
 
 /*
@@ -339,6 +372,11 @@ parseCoinGeckoTaoOHLC parses [[ts_ms, open, high, low, close], ...] into
 	interval start. A row not aligned to step is skipped, and a row whose
 	interval has not closed yet (close time after now) is dropped; a row
 	closing exactly at now is kept.
+
+	CoinGecko's 4-day candles sit one day off the epoch grid, the same offset
+	the archive groups by in validateTaoRows. A 4-day start on either grid is
+	a real candle, and the provider's own start is stored rather than snapped
+	to the epoch grid.
 */
 func parseCoinGeckoTaoOHLC(raw []byte, tf string, step int64, now time.Time) ([]taoCandle, error) {
 	var rows [][]float64
@@ -356,7 +394,7 @@ func parseCoinGeckoTaoOHLC(raw []byte, tf string, step int64, now time.Time) ([]
 		if start <= 0 || !finite(o) || !finite(h) || !finite(l) || !finite(c) || o <= 0 || h <= 0 || l <= 0 || c <= 0 {
 			continue
 		}
-		if start%step != 0 {
+		if !coingeckoOHLCAligned(start, tf, step) {
 			continue /* not an interval start this timeframe can hold */
 		}
 		if closeSec > now.Unix() {
@@ -1528,7 +1566,7 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 		}
 		var body struct {
 			Data       []taostatsPriceRow `json:"data"`
-			Pagination struct {
+			Pagination *struct {
 				NextPage *int `json:"next_page"`
 			} `json:"pagination"`
 		}
@@ -1536,7 +1574,18 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 			return nil, time.Since(start), fmt.Errorf("taostats tao price history: %w", err)
 		}
 		rows = append(rows, body.Data...)
-		if len(body.Data) < taostatsLimit || body.Pagination.NextPage == nil || *body.Pagination.NextPage <= page {
+		if len(body.Data) < taostatsLimit {
+			/* a short page reaches the end of the window */
+			complete = true
+			break
+		}
+		if body.Pagination == nil {
+			/* a full page with no pagination metadata may be cut mid-slot:
+			   only an explicit terminal page ends the read */
+			break
+		}
+		if body.Pagination.NextPage == nil || *body.Pagination.NextPage <= page {
+			/* an explicit terminal page: the rows reach the window end */
 			complete = true
 			break
 		}

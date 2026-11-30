@@ -61,6 +61,58 @@ func TestParseTaostatsTaoHistoryDropsCutOffNewestSlot(t *testing.T) {
 	}
 }
 
+// A full page with no pagination metadata is not a terminal page: the read
+// cannot know the window ended, so the newest bucket drops exactly as the
+// standalone parser drops it. An explicit terminal page keeps the bucket.
+func TestTaostatsFullPageWithoutPaginationIsIncomplete(t *testing.T) {
+	restCooldowns.reset()
+	t.Cleanup(restCooldowns.reset)
+	const step = int64(1800)
+	now := time.Unix(1_700_100_000, 0).UTC()
+	slot0, slot1 := now.Unix()-3600, now.Unix()-1800
+	missing := []int64{slot0, slot1}
+
+	rows := make([]map[string]string, 0, taostatsLimit)
+	for i := 0; i < taostatsLimit/2; i++ {
+		rows = append(rows, map[string]string{
+			"created_at": time.Unix(slot0+int64(i), 0).UTC().Format(time.RFC3339),
+			"price":      "1.25",
+		})
+		rows = append(rows, map[string]string{
+			"created_at": time.Unix(slot1+int64(i), 0).UTC().Format(time.RFC3339),
+			"price":      "1.30",
+		})
+	}
+	fetch := func(body map[string]any) []taoCandle {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write(raw)
+		}))
+		t.Cleanup(srv.Close)
+		old := taostatsPriceURL
+		taostatsPriceURL = srv.URL
+		t.Cleanup(func() { taostatsPriceURL = old })
+		got, _, err := fetchTaostatsTaoWindow(srv.Client(), "synthetic-key", "30m", step, missing, now, func() error { return nil })
+		if err != nil {
+			t.Fatalf("fetch: %v", err)
+		}
+		return got
+	}
+
+	got := fetch(map[string]any{"data": rows})
+	if len(got) != 1 || got[0].T != slot0 {
+		t.Fatalf("full page without pagination kept %+v, want only the complete bucket %d", got, slot0)
+	}
+	got = fetch(map[string]any{"data": rows, "pagination": map[string]any{"next_page": nil}})
+	if len(got) != 2 || got[0].T != slot0 || got[1].T != slot1 {
+		t.Fatalf("explicit terminal page kept %+v, want both complete buckets", got)
+	}
+}
+
 // A fill of one timeframe must not publish its error or its attempt time on
 // another timeframe's chart.
 func TestTaoHistStatusKeepsOutcomesPerTimeframe(t *testing.T) {

@@ -352,3 +352,22 @@ PA_SEL = {idx: -1, gap: 0}; paCursor();
 assert(els['pa-readout'].innerHTML.includes('No stored interval') && els['pa-tip'].innerHTML.includes('Sources checked: bittensor.ai, taostats'), 'pa gap: ' + els['pa-tip'].innerHTML);
 `)
 }
+
+// A 200 that is not a candle list (an error object) is a failed read, not an
+// empty answer: recording "no row" for its slots would skip bittensor.ai for
+// them after it recovers. A valid empty array is still an answer.
+func TestParseBittensorAICandlesRequiresCandleList(t *testing.T) {
+	now := time.Unix(hourTs(12), 0)
+	step := int64(3600)
+	for _, body := range []string{`{"error":"temporarily unavailable"}`, `{"data":null}`, `{}`} {
+		if _, err := parseBittensorAICandles([]byte(body), step, now); err == nil {
+			t.Errorf("%s: parsed as an answer, want an error", body)
+		}
+	}
+	for _, body := range []string{`{"data":[]}`, `[]`} {
+		p, err := parseBittensorAICandles([]byte(body), step, now)
+		if err != nil || len(p.Candles) != 0 || len(p.Pending) != 0 {
+			t.Errorf("%s: candles %d pending %v err %v, want a valid empty answer", body, len(p.Candles), p.Pending, err)
+		}
+	}
+}

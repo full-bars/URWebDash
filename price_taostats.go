@@ -73,12 +73,14 @@ func parseTaostatsTime(s string) (time.Time, error) {
 parseTaostatsPools turns pool samples into one snapshot row per interval
 
 	start. A sample belongs to the interval it falls in, and when two samples
-	fall in one interval the later one is kept. Samples outside the window are
-	dropped. A sample in an interval that has not ended, or with no TAO/USD
-	point near it, is returned as pending: the pool endpoint did answer for that
-	interval, so it must not be recorded as "no row" while the rate or the final
-	sample may still arrive. Only a sample the source never sent leaves a slot
-	without an answer.
+	fall in one interval the later one is kept. That latest sample is the one
+	the interval must use: when it cannot be priced (no usable pool price, or
+	no TAO/USD point near enough) the interval is pending rather than closed
+	with an older sample's price. Samples outside the window are dropped. A
+	sample in an interval that has not ended is pending too: the pool endpoint
+	did answer for that interval, so it must not be recorded as "no row" while
+	the rate or the final sample may still arrive. Only a sample the source
+	never sent leaves a slot without an answer.
 */
 func parseTaostatsPools(poolsRaw, ratesRaw []byte, w fillWindow, now time.Time) (fillResult, error) {
 	var pools struct {
@@ -121,45 +123,46 @@ func parseTaostatsPools(poolsRaw, ratesRaw []byte, w fillWindow, now time.Time) 
 	}
 	type sample struct {
 		at  int64
-		usd float64
+		tao float64
+		ok  bool
 	}
 	bySlot := map[int64]sample{}
-	pending := map[int64]bool{}
 	for _, r := range pools.Data {
 		t, err := parseTaostatsTime(r.Timestamp)
-		if err != nil || !r.Price.ok || r.Price.v <= 0 {
+		if err != nil {
 			continue
 		}
 		slot := (t.Unix() / w.Step) * w.Step
 		if slot < w.From || slot > w.To {
 			continue
 		}
-		if slot+w.Step > now.Unix() {
-			/* still open: a later request gets the final sample */
-			pending[slot] = true
-			continue
-		}
-		tao, ok := rateAt(t.Unix())
-		if !ok {
-			/* the pool answered but the TAO/USD point is not there yet: ask
-			   again later instead of closing the interval for good */
-			pending[slot] = true
-			continue
-		}
+		/* the latest sample of an interval is the one the slot must use; an
+		   older sample must not stand in for it when the latest one cannot be
+		   priced, or the slot would be closed with the wrong sample */
 		if prev, seen := bySlot[slot]; seen && prev.at >= t.Unix() {
 			continue
 		}
-		bySlot[slot] = sample{t.Unix(), r.Price.v * tao}
+		bySlot[slot] = sample{at: t.Unix(), tao: r.Price.v, ok: r.Price.ok && r.Price.v > 0}
 	}
 	var res fillResult
 	for slot, s := range bySlot {
-		res.Candles = append(res.Candles, priceCandle{T: slot, Source: sourceTaostats, Open: s.usd, High: s.usd, Low: s.usd, Close: s.usd})
-	}
-	for slot := range pending {
-		if _, stored := bySlot[slot]; !stored {
+		if slot+w.Step > now.Unix() {
+			/* still open: a later request gets the final sample */
 			res.Pending = append(res.Pending, slot)
+			continue
 		}
+		tao, ok := rateAt(s.at)
+		if !ok || !s.ok {
+			/* the pool answered but the sample has no usable price, or no
+			   TAO/USD point is near enough yet: ask again later instead of
+			   closing the interval for good */
+			res.Pending = append(res.Pending, slot)
+			continue
+		}
+		usd := s.tao * tao
+		res.Candles = append(res.Candles, priceCandle{T: slot, Source: sourceTaostats, Open: usd, High: usd, Low: usd, Close: usd})
 	}
+	sort.Slice(res.Candles, func(i, j int) bool { return res.Candles[i].T < res.Candles[j].T })
 	sort.Slice(res.Pending, func(i, j int) bool { return res.Pending[i] < res.Pending[j] })
 	return res, nil
 }

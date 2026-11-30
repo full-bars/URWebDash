@@ -6,6 +6,7 @@ package main
 // and a JSON encoder failure.
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -97,25 +98,75 @@ func TestStoreSourceCandlesRejectsBadPrices(t *testing.T) {
 	}
 }
 
-// A row whose close cannot be marshalled (an Inf written by an older build)
-// must not leave an empty 200 body: the handler answers 500 with an error. The
-// merged view still refuses to serve the row.
-func TestPriceArchiveHandlerReportsEncodeError(t *testing.T) {
+// A stored row whose OHLC values are non-finite (a legacy row the one-time
+// migration copied) must not reach the JSON encoder: it is not a candle, so
+// the read path drops it and the archive still serves every other row.
+func TestPriceArchiveDropsNonFiniteStoredRows(t *testing.T) {
 	db := priceArchiveDB(t)
 	now := time.Unix(2_000_000_000, 0)
+	slot := now.Unix() - 86400
 	if _, err := db.Exec(`INSERT INTO price_candles (timeframe, ts, source, open, high, low, close, volume, fetched_at)
-		VALUES ('1d', ?, 'geckoterminal', 1, 1, 1, ?, 1, ?)`, now.Unix()-86400, math.Inf(1), now.Unix()); err != nil {
+		VALUES ('1d', ?, 'geckoterminal', 1, 1, 1, 1, 1, ?)`, slot, now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	/* a finite positive close with an infinite high: the encoder used to fail */
+	if _, err := db.Exec(`INSERT INTO price_candles (timeframe, ts, source, open, high, low, close, volume, fetched_at)
+		VALUES ('1d', ?, 'bittensor.ai', 1, ?, 1, 1, 1, ?)`, slot-86400, math.Inf(1), now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	/* an infinite close is dropped too */
+	if _, err := db.Exec(`INSERT INTO price_candles (timeframe, ts, source, open, high, low, close, volume, fetched_at)
+		VALUES ('1d', ?, 'taostats', 1, 1, 1, ?, 1, ?)`, slot-2*86400, math.Inf(1), now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	/* a non-finite volume would break the encoder too: it is served as unset */
+	if _, err := db.Exec(`INSERT INTO price_candles (timeframe, ts, source, open, high, low, close, volume, fetched_at)
+		VALUES ('1d', ?, 'geckoterminal', 1, 1, 1, 1, ?, ?)`, slot-3*86400, math.Inf(1), now.Unix()); err != nil {
 		t.Fatal(err)
 	}
 	clock := func() time.Time { return now }
 	merged := archiveRequest(t, db, clock, "/api/price-archive?timeframe=1d")
-	if merged.Count != 0 || len(merged.Candles) != 0 {
-		t.Errorf("an Inf close was served: %+v", merged.Candles)
+	if merged.Count != 2 || len(merged.Candles) != 2 || merged.Candles[1].Close != 1 {
+		t.Fatalf("merged view served %+v, want the usable rows only", merged.Candles)
+	}
+	if merged.Candles[0].Volume != 0 {
+		t.Fatalf("non-finite volume served as %v, want it unset", merged.Candles[0].Volume)
 	}
 	rec := httptest.NewRecorder()
 	handlePriceArchiveFill(db, envOf(nil), nil, clock)(rec, httptest.NewRequest("GET", "/api/price-archive?timeframe=1d&view=all", nil))
-	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "encode failed") {
-		t.Fatalf("all view: code %d body %q, want a 500 encode error", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("all view: code %d body %q, want the usable rows", rec.Code, rec.Body.String())
+	}
+	var all priceArchivePayload
+	if err := json.Unmarshal(rec.Body.Bytes(), &all); err != nil {
+		t.Fatal(err)
+	}
+	if all.Count != 2 || len(all.Candles) != 2 {
+		t.Fatalf("all view served %+v, want the usable rows only", all.Candles)
+	}
+}
+
+// A legacy row with a non-finite high is replaceable by a real answer: the
+// upsert must match it, or the archive would keep the bad row forever.
+func TestStoreSourceCandlesReplacesNonFiniteRow(t *testing.T) {
+	db := priceArchiveDB(t)
+	now := time.Unix(1_000_000_000, 0)
+	ts := now.Unix() - 7200
+	if _, err := db.Exec(`INSERT INTO price_candles (timeframe, ts, source, open, high, low, close, volume, fetched_at)
+		VALUES ('1h', ?, ?, 1, ?, 1, 1.5, 1, ?)`, ts, sourceGecko, math.Inf(1), now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	n, err := storeSourceCandles(db, sourceGecko, "1h", 3600,
+		[]priceCandle{{T: ts, Open: 1, High: 2, Low: 0.5, Close: 1.5}}, now)
+	if err != nil || n != 1 {
+		t.Fatalf("stored %d rows, err %v; want the bad row replaced", n, err)
+	}
+	rows, err := readCandles(db, "1h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].High != 2 {
+		t.Fatalf("archive holds %+v, want the repaired row", rows)
 	}
 }
 
@@ -259,6 +310,58 @@ func TestParseTaostatsPoolsMarksPending(t *testing.T) {
 	}
 	if len(res.Pending) != 2 || res.Pending[0] != hourTs(7) || res.Pending[1] != hourTs(12) {
 		t.Fatalf("pending %v, want the unpriced and the open interval", res.Pending)
+	}
+}
+
+// The latest pool sample decides the interval. When it cannot be priced (no
+// TAO/USD point near it) the slot stays pending instead of being closed with
+// the older sample's price; another slot with one priceable sample still
+// returns a candle.
+func TestParseTaostatsPoolsUsesLatestSampleBeforeRate(t *testing.T) {
+	at := func(ts int64) string { return time.Unix(ts, 0).UTC().Format("2006-01-02T15:04:05.000Z") }
+	slot := hourTs(6)
+	/* the rate is exactly one skew before the early sample: usable for it,
+	   farther than the skew from the late one */
+	skew := int64(taostatsRateMaxSkew / time.Second)
+	early, late := slot+1000, slot+3000
+	pools := fmt.Sprintf(`{"data":[
+		{"timestamp":%q,"price":"0.002"},
+		{"timestamp":%q,"price":"0.002"},
+		{"timestamp":%q,"price":"0.004"}]}`,
+		at(early), at(late), at(hourTs(5)+10))
+	rates := fmt.Sprintf(`{"data":[
+		{"created_at":%q,"price":"400"},
+		{"created_at":%q,"price":"400"}]}`,
+		at(early-skew), at(hourTs(5)+20))
+	w := fillWindow{TF: "1h", Step: 3600, From: hourTs(5), To: slot}
+	res, err := parseTaostatsPools([]byte(pools), []byte(rates), w, srcNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Candles) != 1 || res.Candles[0].T != hourTs(5) || math.Abs(res.Candles[0].Close-1.6) > 1e-9 {
+		t.Fatalf("candles %+v, want the priceable 05:00 sample at 1.6", res.Candles)
+	}
+	if len(res.Pending) != 1 || res.Pending[0] != slot {
+		t.Fatalf("pending %v, want the interval whose latest sample cannot be priced", res.Pending)
+	}
+}
+
+// A later sample with no usable price is still the sample the interval must
+// use: an older priceable sample must not close the slot in its place.
+func TestParseTaostatsPoolsLatestUnpricedSampleStaysPending(t *testing.T) {
+	at := func(ts int64) string { return time.Unix(ts, 0).UTC().Format("2006-01-02T15:04:05.000Z") }
+	slot := hourTs(6)
+	pools := fmt.Sprintf(`{"data":[
+		{"timestamp":%q,"price":"0.002"},
+		{"timestamp":%q,"price":null}]}`, at(slot+1000), at(slot+2000))
+	rates := fmt.Sprintf(`{"data":[{"created_at":%q,"price":"400"}]}`, at(slot+1000))
+	w := fillWindow{TF: "1h", Step: 3600, From: slot, To: slot}
+	res, err := parseTaostatsPools([]byte(pools), []byte(rates), w, srcNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Candles) != 0 || len(res.Pending) != 1 || res.Pending[0] != slot {
+		t.Fatalf("candles %+v pending %v, want the slot pending on its latest sample", res.Candles, res.Pending)
 	}
 }
 

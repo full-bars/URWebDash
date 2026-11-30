@@ -262,6 +262,47 @@ func (w fillWindow) slots() int { return int((w.To-w.From)/w.Step) + 1 }
 /* errGateClosed means a request was not sent: no budget, a block, or a Retry-After wait */
 var errGateClosed = errors.New("source gate closed")
 
+/* errWindowRefilled means the window's starts were stored by another fill while this one waited */
+var errWindowRefilled = errors.New("window refilled before the request")
+
+/*
+missingInWindow returns the starts of w the archive still lacks, using the
+
+	same coverage rule as findGaps: any stored row with a usable close is an
+	answer, a carried one too. It is re-read after a spacing wait and just
+	before a request, because the history warmer or the TAO path may have
+	stored part of the window in the meantime.
+*/
+func missingInWindow(db *sql.DB, w fillWindow) (map[int64]bool, error) {
+	have := map[int64]bool{}
+	rows, err := db.Query(`SELECT ts, close FROM price_candles WHERE timeframe = ? AND ts >= ? AND ts <= ?`,
+		w.TF, w.From, w.To)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ts int64
+		var close sql.NullFloat64
+		if err := rows.Scan(&ts, &close); err != nil {
+			return nil, err
+		}
+		if close.Valid && close.Float64 > 0 && finite(close.Float64) {
+			have[ts] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	missing := map[int64]bool{}
+	for ts := w.From; ts <= w.To; ts += w.Step {
+		if !have[ts] {
+			missing[ts] = true
+		}
+	}
+	return missing, nil
+}
+
 /*
 gapSource is one source the filler may ask. fetch gets one window and an ask
 
@@ -385,71 +426,120 @@ fillOne asks one source for one window and stores what it returns inside
 
 	that window. It returns the starts it stored. Starts it had no row for are
 	recorded as checked, but only when the request itself succeeded.
+
+	The window is rechecked after the spacing wait and just before every
+	request: another fill (the history warmer or the TAO path) may have stored
+	some of its starts while this run waited, and a request for them would
+	spend the source's budget on rows the archive already holds. A partly
+	filled window is split, so only the starts still missing are asked for.
 */
 func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep func(time.Duration), run *gapFillRun) (map[int64]bool, error) {
-	ask := func() error {
-		/* the spacing sleep stays outside the lock, so a slow run does not hold
-		   the shared Taostats budget against the TAO/USD fills */
-		if run.Requests > 0 {
-			sleep(gapFillSpacing)
+	refilled := 0
+	for {
+		live, err := missingInWindow(db, w)
+		if err != nil {
+			return nil, err
 		}
-		/* the gate reads the shared Taostats minute budget, so the check and the
-		   record must be one step with the TAO/USD path's reservation */
-		taoBudgetMu.Lock()
-		defer taoBudgetMu.Unlock()
-		if allowed, why := sourceGate(db, s.name, s.refresh, now()); !allowed {
-			run.Disabled[s.name] = why
-			return errGateClosed
+		if len(live) == 0 {
+			return nil, nil
 		}
-		if err := recordSourceRequest(db, s.name, now()); err != nil {
-			run.Disabled[s.name] = "request log not writable"
-			return errGateClosed
+		if len(live) < w.slots() {
+			/* part of the window was filled while this run worked on an
+			   earlier one: ask only for the starts still missing */
+			got := map[int64]bool{}
+			for _, nw := range splitWindows(w.TF, live, s.maxSlots) {
+				if _, off := run.Disabled[s.name]; off {
+					break
+				}
+				g, ferr := fillOne(db, s, nw, now, sleep, run)
+				for ts := range g {
+					got[ts] = true
+				}
+				if ferr != nil {
+					return got, ferr
+				}
+			}
+			return got, nil
 		}
-		run.Requests++
-		return nil
-	}
-	res, err := s.fetch(w, ask)
-	if errors.Is(err, errGateClosed) {
-		return nil, nil
-	}
-	if err != nil {
-		if noteSourceFailure(db, s.name, err, now()) {
-			run.Disabled[s.name] = err.Error()
+		ask := func() error {
+			/* the spacing sleep stays outside the lock, so a slow run does not
+			   hold the shared Taostats budget against the TAO/USD fills */
+			if run.Requests > 0 {
+				sleep(gapFillSpacing)
+			}
+			/* the wait is long enough for another fill to store these starts:
+			   the budget must not be spent on a window the archive now holds */
+			if live, err := missingInWindow(db, w); err != nil {
+				return err
+			} else if len(live) < w.slots() {
+				return errWindowRefilled
+			}
+			/* the gate reads the shared Taostats minute budget, so the check and
+			   the record must be one step with the TAO/USD path's reservation */
+			taoBudgetMu.Lock()
+			defer taoBudgetMu.Unlock()
+			if allowed, why := sourceGate(db, s.name, s.refresh, now()); !allowed {
+				run.Disabled[s.name] = why
+				return errGateClosed
+			}
+			if err := recordSourceRequest(db, s.name, now()); err != nil {
+				run.Disabled[s.name] = "request log not writable"
+				return errGateClosed
+			}
+			run.Requests++
+			return nil
 		}
-		noteCoverageError(db, s.name, w.TF, err.Error(), now())
-		return nil, err
-	}
-	in := make([]priceCandle, 0, len(res.Candles))
-	got := map[int64]bool{}
-	for _, c := range res.Candles {
-		if c.T < w.From || c.T > w.To || (c.T-w.From)%w.Step != 0 || got[c.T] {
+		res, err := s.fetch(w, ask)
+		if errors.Is(err, errWindowRefilled) {
+			/* nothing was sent: recheck and ask only for what is left */
+			refilled++
+			if refilled > 2 {
+				return nil, nil
+			}
 			continue
 		}
-		c.Source = s.name
-		got[c.T] = true
-		in = append(in, c)
-	}
-	/* the store keeps a row this source already has, so only the rows it really
-	   wrote count as stored; the rest are coverage the cache already held */
-	added, err := storeSourceCandles(db, s.name, w.TF, w.Step, in, now())
-	if err != nil {
-		return nil, fmt.Errorf("%s %s store: %w", s.name, w.TF, err)
-	}
-	run.Stored[s.name+" "+w.TF] += added
-	at := now().Unix()
-	pending := map[int64]bool{}
-	for _, ts := range res.Pending {
-		pending[ts] = true
-	}
-	for ts := w.From; ts <= w.To; ts += w.Step {
-		if !got[ts] && !pending[ts] {
-			_, _ = db.Exec(`INSERT OR IGNORE INTO price_slot_checks (timeframe, ts, source, checked_at) VALUES (?, ?, ?, ?)`,
-				w.TF, ts, s.name, at)
+		if errors.Is(err, errGateClosed) {
+			return nil, nil
 		}
+		if err != nil {
+			if noteSourceFailure(db, s.name, err, now()) {
+				run.Disabled[s.name] = err.Error()
+			}
+			noteCoverageError(db, s.name, w.TF, err.Error(), now())
+			return nil, err
+		}
+		in := make([]priceCandle, 0, len(res.Candles))
+		got := map[int64]bool{}
+		for _, c := range res.Candles {
+			if c.T < w.From || c.T > w.To || (c.T-w.From)%w.Step != 0 || got[c.T] {
+				continue
+			}
+			c.Source = s.name
+			got[c.T] = true
+			in = append(in, c)
+		}
+		/* the store keeps a row this source already has, so only the rows it
+		   really wrote count as stored; the rest are coverage the cache already held */
+		added, err := storeSourceCandles(db, s.name, w.TF, w.Step, in, now())
+		if err != nil {
+			return nil, fmt.Errorf("%s %s store: %w", s.name, w.TF, err)
+		}
+		run.Stored[s.name+" "+w.TF] += added
+		at := now().Unix()
+		pending := map[int64]bool{}
+		for _, ts := range res.Pending {
+			pending[ts] = true
+		}
+		for ts := w.From; ts <= w.To; ts += w.Step {
+			if !got[ts] && !pending[ts] {
+				_, _ = db.Exec(`INSERT OR IGNORE INTO price_slot_checks (timeframe, ts, source, checked_at) VALUES (?, ?, ?, ?)`,
+					w.TF, ts, s.name, at)
+			}
+		}
+		setSourceState(db, sourceState{Source: s.name, State: stateOK, UpdatedAt: at})
+		noteCoverageSuccess(db, s.name, w.TF, now())
+		return got, nil
 	}
-	setSourceState(db, sourceState{Source: s.name, State: stateOK, UpdatedAt: at})
-	noteCoverageSuccess(db, s.name, w.TF, now())
-	return got, nil
 }
 
 /* time between two requests of one run */

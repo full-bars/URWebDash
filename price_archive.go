@@ -262,6 +262,8 @@ func storeSourceCandlesAt(db *sql.DB, source, timeframe string, step int64, cand
 			fetched_at = excluded.fetched_at, trades = excluded.trades,
 			carried = excluded.carried
 		WHERE price_candles.close <= 0 OR abs(price_candles.close) > 1e308
+		   OR abs(price_candles.open) > 1e308 OR abs(price_candles.high) > 1e308
+		   OR abs(price_candles.low) > 1e308
 		   OR price_candles.open < 0 OR price_candles.low < 0 OR price_candles.high < 0
 		   OR price_candles.high < price_candles.low`)
 	if err != nil {
@@ -332,6 +334,17 @@ func readCandles(db *sql.DB, timeframe string) ([]priceCandle, error) {
 			c.Trades = &n
 		}
 		c.Carried = carried != 0
+		/* a row copied by the one-time migration can hold +Inf in an OHLC
+		   column: the write path refuses it now, but the stored row would make
+		   the JSON encoder fail the whole archive. It is not a candle, so it
+		   never reaches the read path. */
+		if !finite(c.Open) || !finite(c.High) || !finite(c.Low) || !finite(c.Close) {
+			continue
+		}
+		if !finite(c.Volume) {
+			/* the write path stores a volume the source did not give as unset */
+			c.Volume = 0
+		}
 		out = append(out, c)
 	}
 	return out, rows.Err()
