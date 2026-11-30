@@ -4975,7 +4975,7 @@ const MK_W=1000, MK_H=300, MK_VH=80, MK_VTOP=10, MK_TAPE_PAGE=12, MK_LIVE_GAP=60
 const MK_FIELDS=['source','timeframe','time_utc','open_usd','high_usd','low_usd','close_usd','volume_usd','price_source','interval_state','source_choice','also_stored','trades','endpoint','validation_status','sources_agreed'];
 let MK_RANGE='24h', MK_MODE='close';
 try{ const saved=localStorage.getItem(MK_MODE_KEY); if(Object.hasOwn(MK_MODES,saved)) MK_MODE=saved; }catch(_){}
-let MK={arch:{},hist:{},raw:null,view:null,scale:null,idx:-1,gap:-1,hover:false,seq:0,liveSeq:0,err:'',loadedAt:0,now:0,live:[],liveAt:0,liveLoaded:false,liveLoading:false,liveErr:false,pool:null,lastLiveTs:0,lastCheckedTs:0,lastChangedTs:0,liveNew:null,watched:false,chartKey:''};
+let MK={arch:{},hist:{},raw:null,view:null,scale:null,idx:-1,gap:-1,hover:false,seq:0,liveSeq:0,err:'',hiloErr:'',loadedAt:0,now:0,live:[],liveAt:0,liveLoaded:false,liveLoading:false,liveErr:false,pool:null,lastLiveTs:0,lastCheckedTs:0,lastChangedTs:0,liveNew:null,watched:false,chartKey:''};
 function mkValidLive(list){
   return (list||[]).filter(p=>p&&Number.isSafeInteger(p.t)&&p.t>0&&mkPx(p.close)!=null);
 }
@@ -5378,8 +5378,8 @@ function mkStrip(){
   mkSet('mk-chg-src','Source: '+(ch!=null?(p.source||'geckoterminal pool 0-25'):have&&p.sourceFamily==='bittensor-rpc'?'not reported by chain RPC':'—'));
   const s=mkSession(mkNow());
   mkSet('mk-hi',mkUsd(s.hi)); mkSet('mk-lo',mkUsd(s.lo));
-  mkSet('mk-hilo-sub',MK.arch['1h']===undefined?'Last 24h of stored hourly intervals':
-    s.n?'Last 24h, '+s.n+' stored hourly interval'+(s.n===1?'':'s'):'No stored hourly interval in the last 24h');
+  mkSet('mk-hilo-sub',MK.hiloErr||(MK.arch['1h']===undefined?'Last 24h of stored hourly intervals':
+    s.n?'Last 24h, '+s.n+' stored hourly interval'+(s.n===1?'':'s'):'No stored hourly interval in the last 24h'));
   mkSet('mk-hilo-src','Source: '+(s.sources||'—'));
   mkSet('mk-tao',mkUsd(have?mkPx(p.taoUsd):null));
   const taoSrc=have?(p.taoUsdSource||p.source||''):'';
@@ -6046,20 +6046,35 @@ function mkDownload(){
   setTimeout(()=>URL.revokeObjectURL(url),0);
 }
 /* The archive for the range and the hourly candles for the 24h high and
-   low. The cache is asked only when the archive has no candle for the range. */
+   low. The cache is asked only when the archive has no candle for the range.
+   The two archive reads are independent: a failed hourly summary must not
+   discard the range's own archive, and a failed range archive must not hide
+   the hourly strip. */
 function mkLoad(){
   const range=MK_RANGE, R=MK_RANGES[range], seq=++MK.seq;
   const get=u=>fetch(u,{cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)));
   const tfs=R.tf==='1h'?['1h']:[R.tf,'1h'];
-  return Promise.all(tfs.map(tf=>get('/api/price-archive?timeframe='+tf)
-      .then(d=>{
-        if(seq!==MK.seq) return null;
-        if(d&&d.timeframe===tf&&Array.isArray(d.candles)) return [tf,d];
-        throw new Error('bad archive');
-      })))
-    .then(rows=>{
+  MK.hiloErr='';
+  const load=tf=>get('/api/price-archive?timeframe='+tf)
+    .then(d=>{
+      if(seq!==MK.seq) return false;
+      if(!d||d.timeframe!==tf||!Array.isArray(d.candles)) throw new Error('bad archive');
+      MK.arch[tf]=d;
+      return true;
+    })
+    .catch(()=>{
+      if(seq!==MK.seq) return false;
+      /* the hourly read feeds the 24h strip, not the selected range */
+      if(tf==='1h'&&R.tf!=='1h') MK.hiloErr='Could not load the hourly intervals.';
+      return false;
+    });
+  return Promise.all(tfs.map(load))
+    .then(ok=>{
       if(seq!==MK.seq) return;
-      for(const r of rows) if(r) MK.arch[r[0]]=r[1];
+      if(!ok[0]){
+        MK.err='Could not load the price archive.';
+        return;
+      }
       MK.err='';
       if(mkView(range,mkNow()).source==='archive') return;
       return get('/api/price-history?range='+R.hist).then(p=>{
@@ -6069,9 +6084,6 @@ function mkLoad(){
         if(seq!==MK.seq) return;
         MK.err='Could not load the price cache.';
       });
-    }, ()=>{
-      if(seq!==MK.seq) return;
-      MK.err='Could not load the price archive.';
     })
     .then(()=>{
       if(seq!==MK.seq) return;
@@ -6079,8 +6091,24 @@ function mkLoad(){
       if(seq===MK.seq) mkRender();
     });
 }
+/* One live read per feed. A read that outlives the deadline is abandoned so a
+   stalled request cannot hold the five-second tick forever; an answer that
+   arrives after the deadline is ignored once a newer read starts. */
+let LIVE_READ_DEADLINE=15000;
+function liveRead(url){
+  let ctl=null;
+  if(typeof AbortController==='function') ctl=new AbortController();
+  let timer=0;
+  const read=fetch(url,{cache:'no-store',signal:ctl?ctl.signal:undefined})
+    .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)));
+  const late=new Promise((_,reject)=>{
+    timer=setTimeout(()=>{ if(ctl) ctl.abort(); reject(new Error('live read timed out')); },LIVE_READ_DEADLINE);
+  });
+  return Promise.race([read,late]).finally(()=>{ clearTimeout(timer); });
+}
 /* the live tail and the pool state. It never starts a price fetch: the
    server polls on its own and this reads what it stored */
+let MK_LIVE_PENDING=null;
 function mkLoadLive(){
   if(document.hidden){
     const wasWatched=MK.watched;
@@ -6088,11 +6116,11 @@ function mkLoadLive(){
     if(MK_MODE==='live'&&MK.view&&wasWatched) mkUpdateLiveBar(MK.view);
     return Promise.resolve();
   }
+  if(MK_LIVE_PENDING) return MK_LIVE_PENDING;
   const seq=(MK.liveSeq=(MK.liveSeq||0)+1);
   const wasWatched=MK.watched;
   MK.liveAt=Date.now(); MK.liveLoading=true; MK.watched=true;
-  return fetch('/api/price-live?watch=1',{cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
-    .then(d=>{
+  const req=liveRead('/api/price-live?watch=1').then(d=>{
       if(seq!==MK.liveSeq) return;
       if(!d||!Array.isArray(d.points)) throw new Error('bad live data');
       const prevPts=mkValidLive(MK.live), prevLast=prevPts.length?prevPts[prevPts.length-1]:null;
@@ -6150,7 +6178,9 @@ function mkLoadLive(){
       const hadErr=!!MK.liveErr;
       MK.liveLoading=false; MK.liveErr=true;
       if(MK_MODE==='live'&&(!hadErr||!MK.view)) mkRender();
-    });
+    }).finally(()=>{ if(MK_LIVE_PENDING===req) MK_LIVE_PENDING=null; });
+  MK_LIVE_PENDING=req;
+  return req;
 }
 function mkLiveTick(){
   const el=document.getElementById('section-markets');
@@ -6173,7 +6203,7 @@ function mkSelectView(mode){
 }
 function mkSelect(range){
   if(!Object.hasOwn(MK_RANGES,range)) return;
-  MK_RANGE=range; MK.idx=-1; MK.gap=-1; MK.hover=false; MK.err=''; MK.liveNew=null;
+  MK_RANGE=range; MK.idx=-1; MK.gap=-1; MK.hover=false; MK.err=''; MK.hiloErr=''; MK.liveNew=null;
   mkRender();
   return mkLoad();
 }
@@ -7339,12 +7369,13 @@ function taoLoad(){
       if(seq===TAO.seq) taoRender();
     });
 }
+let TAO_LIVE_PENDING=null;
 function taoLoadLive(){
   if(document.hidden) return Promise.resolve();
+  if(TAO_LIVE_PENDING) return TAO_LIVE_PENDING;
   const seq=(TAO.liveSeq=(TAO.liveSeq||0)+1);
   TAO.liveLoading=true;
-  return fetch('/api/tao-live?watch=1',{cache:'no-store'})
-    .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
+  const req=liveRead('/api/tao-live?watch=1')
     .then(d=>{
       if(seq!==TAO.liveSeq) return;
       if(!d||!Array.isArray(d.points)) throw new Error('bad tao live');
@@ -7412,7 +7443,9 @@ function taoLoadLive(){
       /* show the failure on the existing view without redrawing the chart */
       if(TAO.view) taoUpdateLiveBar(TAO.view);
       if(!hadErr||!TAO.view) taoRender();
-    });
+    }).finally(()=>{ if(TAO_LIVE_PENDING===req) TAO_LIVE_PENDING=null; });
+  TAO_LIVE_PENDING=req;
+  return req;
 }
 function taoSelectView(mode){
   if(!Object.hasOwn(MK_MODES,mode)||mode===TAO_MODE) return;

@@ -571,10 +571,16 @@ const q = (t, c, b = 100) => ({t, close: c, source: 'bittensor-rpc (OnFinality)'
   assert.equal(chartWrites, writesAfterNew, 'repeated payload after new point causes zero redraw');
   assert.equal(els['mk-live-badge'].classList.contains('mk-flash-up'), false, 'no repeat flash on identical payload');
 
-  /* Out-of-order (stale) async response must never clobber a newer live point */
+  /* Out-of-order (stale) async response must never clobber a newer live point.
+     A read that stalls past the deadline is released so the next poll can run;
+     its late answer is ignored. */
+  LIVE_READ_DEADLINE = 25;
   let resolveStale;
   liveResponder = () => new Promise(res => { resolveStale = res; });
   const staleReq = mkLoadLive();
+  await new Promise(r => setTimeout(r, 60));
+  assert.equal(MK.liveLoading, false, 'a stalled live read must release its loading slot');
+  assert.equal(MK.liveErr, true, 'a stalled live read must report the failed refresh');
   const newerPoint = q(newPoint.t + 5, 0.739, 25);
   liveResponder = () => Promise.resolve({ok: true, status: 200, json: async () => ({
     points: [...shortTail, newPoint, newerPoint], intervalSeconds: 5, pool: {active: 'OnFinality', standby: 'openTensor archive'}
@@ -582,12 +588,14 @@ const q = (t, c, b = 100) => ({t, close: c, source: 'bittensor-rpc (OnFinality)'
   await mkLoadLive();
   assert.equal(MK.view.rows.length, 6);
   assert.equal(MK.view.rows[5].close, 0.739);
+  assert.equal(MK.liveErr, false, 'the read after the deadline recovers');
   resolveStale({ok: true, status: 200, json: async () => ({
     points: shortTail, intervalSeconds: 5, pool: {active: 'OnFinality'}
   })});
   await staleReq;
   assert.equal(MK.view.rows.length, 6, 'stale response must not overwrite newer points');
   assert.equal(MK.view.rows[5].close, 0.739);
+  LIVE_READ_DEADLINE = 15000;
 
   /* 5. Hover on interior and trailing gaps stays inert in Live Quotes */
   MK.now = newerPoint.t + 120; /* opens trailing gap (> 60s) */
