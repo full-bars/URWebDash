@@ -22,6 +22,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # The package's TestMain fails the run when CI is set and node is
+      # missing, so the JS behaviour tests cannot silently skip here.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - run: go vet ./...
       - run: test -z "$(gofmt -l .)" || (echo "unformatted files:"; gofmt -l .; exit 1)
       - run: go test -race -v -count=1 ./...
