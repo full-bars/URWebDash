@@ -796,3 +796,46 @@ console.log('ok');
 		t.Error("the quote source cell must be focusable for its readout")
 	}
 }
+
+// A peer that accepts TCP but never answers the upgrade must not hold the
+// caller until the dial timeout after the caller gives up: the read is
+// interrupted, so the pool's connection gate is released too.
+func TestWSDialCancellationInterruptsTheUpgrade(t *testing.T) {
+	arrived := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		close(arrived)
+		<-release
+	}))
+	t.Cleanup(func() {
+		close(release)
+		srv.Close()
+	})
+	url := "ws" + strings.TrimPrefix(srv.URL, "http")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := wsDial(ctx, url, 10*time.Second)
+		done <- err
+	}()
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the dial never reached the server")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want the caller's cancellation", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("canceling the caller did not interrupt the upgrade read (the dial timeout is 10s)")
+	}
+}

@@ -85,6 +85,8 @@ func TestTaostatsFullPageWithoutPaginationIsIncomplete(t *testing.T) {
 	}
 	fetch := func(body map[string]any) []taoCandle {
 		t.Helper()
+		/* each call reads the window from scratch */
+		taostatsForgetPage("30m")
 		raw, err := json.Marshal(body)
 		if err != nil {
 			t.Fatal(err)

@@ -559,3 +559,60 @@ func TestHeldQuoteIsLabelledAndKeepsItsReadTime(t *testing.T) {
 		t.Fatalf("fetched_at = %q, want the read time %q", body.Price.FetchedAt, want)
 	}
 }
+
+// A held quote repeats an earlier read, so its age stays past the TTL while the
+// pool holds it. An ordinary reader inside the check gap must be served that
+// quote without starting another upstream check; the forced poll path must
+// still refresh on its own pace.
+func TestHeldQuoteThrottlesOrdinaryRefreshes(t *testing.T) {
+	hits := stubFeeds(t, false)
+	oldEps := rpcEndpoints
+	rpcEndpoints = nil
+	t.Cleanup(func() { rpcEndpoints = oldEps })
+
+	/* the quote was read ten minutes ago and the pool checked it just now */
+	held := priceDoc{AlphaUSD: 0.98, Held: true, QuotedAt: time.Now().Add(-10 * time.Minute)}
+	priceCache.mu.Lock()
+	priceCache.doc = held
+	priceCache.at = held.QuotedAt
+	priceCache.attempt = time.Now()
+	priceCache.mu.Unlock()
+	before := *hits
+
+	doc, age, err := cachedPrice()
+	if err != nil {
+		t.Fatalf("read inside the gap: %v", err)
+	}
+	if *hits != before {
+		t.Fatalf("an ordinary reader inside the gap started a check: %d -> %d upstream calls", before, *hits)
+	}
+	if !doc.Held || doc.AlphaUSD != held.AlphaUSD {
+		t.Fatalf("served %+v, want the held quote", doc)
+	}
+	if age < 9*time.Minute {
+		t.Fatalf("quote age = %v, want the held read's ~10m", age)
+	}
+
+	/* past the gap one ordinary reader checks again */
+	priceCache.mu.Lock()
+	priceCache.attempt = time.Now().Add(-2 * priceHeldGap)
+	priceCache.mu.Unlock()
+	if _, _, err := cachedPrice(); err != nil {
+		t.Fatalf("read past the gap: %v", err)
+	}
+	if *hits == before {
+		t.Fatal("past the gap no check ran")
+	}
+
+	/* the forced poll path ignores the gap */
+	priceCache.mu.Lock()
+	priceCache.attempt = time.Now()
+	priceCache.mu.Unlock()
+	after := *hits
+	if _, _, err := refreshPriceNow(); err != nil {
+		t.Fatalf("forced refresh: %v", err)
+	}
+	if *hits == after {
+		t.Fatal("the forced refresh was throttled by the held-quote gap")
+	}
+}

@@ -316,15 +316,31 @@ type servedPending struct {
 // the newest sample is in, and returns it when that epoch is not finalized.
 // AsOfMillis is the epoch's own as-of time. Rows stored before that was kept
 // fall back to the block's as-of time. A newest sample whose block carries no
-// epoch falls back to the open epoch, and only when both are unknown is the
-// filter dropped: otherwise every row would be filtered out and the pending
-// row would vanish for the poll that carried no epoch.
+// epoch falls back to the open epoch, and when the newest sample names no
+// epoch at all the most recent earlier reading that does bounds the query: the
+// open epoch's own row must never be selected as the one that is finalizing.
+// Only when no reading ever named an epoch is the filter dropped.
 func servedPendingEpoch(db *sql.DB, newest servedSample) (*servedPending, error) {
 	var p servedPending
 	var start, end sql.NullInt64
 	bound := newest.BlockEpoch
 	if bound <= 0 && newest.Epoch != nil {
 		bound = *newest.Epoch
+	}
+	if bound <= 0 {
+		/* the newest reading omits both epoch identifiers: use the most recent
+		   reading at or before it that carries one */
+		var prev sql.NullInt64
+		err := db.QueryRow(`SELECT CASE WHEN block_epoch > 0 THEN block_epoch ELSE epoch END
+			FROM block_samples
+			WHERE as_of_millis <= ? AND (block_epoch > 0 OR epoch IS NOT NULL)
+			ORDER BY as_of_millis DESC LIMIT 1`, newest.AsOfMillis).Scan(&prev)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if prev.Valid {
+			bound = prev.Int64
+		}
 	}
 	query := `SELECT epoch, epoch_bytes, COALESCE(epoch_as_of_millis, as_of_millis),
 		epoch_start_millis, epoch_end_millis

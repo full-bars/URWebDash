@@ -87,3 +87,62 @@ func TestEnsureTaoPriceSchemaToleratesConcurrentStart(t *testing.T) {
 		}
 	}
 }
+
+// seedOldLayoutOHLC stores one row in the pre-migration CoinGecko OHLC layout
+// the cleanup is meant to remove.
+func seedOldLayoutOHLC(t *testing.T, db *sql.DB) {
+	t.Helper()
+	if _, err := db.Exec(`INSERT INTO tao_price_candles
+		(timeframe, ts, source, endpoint, kind, open, high, low, close, fetched_at, carried, granularity)
+		VALUES ('4d', 345600, 'coingecko', '', 'OHLC candle', 1, 1, 1, 1, 0, 0, 345600)`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func countCoinGeckoOHLC(t *testing.T, db *sql.DB) int {
+	t.Helper()
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM tao_price_candles WHERE source = 'coingecko' AND kind = 'OHLC candle'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// The delete and the migration marker are one transaction. A marker write that
+// fails must leave the rows in place, and once the marker is written no later
+// run may delete rows written by the new layout.
+func TestTaoCleanupDeleteAndMarkerAreOneTransaction(t *testing.T) {
+	db := taoTestDB(t)
+	/* put the database back before the migration */
+	if _, err := db.Exec(`DELETE FROM tao_schema_migrations`); err != nil {
+		t.Fatal(err)
+	}
+	seedOldLayoutOHLC(t, db)
+	if _, err := db.Exec(`CREATE TRIGGER block_marker BEFORE INSERT ON tao_schema_migrations
+		BEGIN SELECT RAISE(ABORT, 'marker blocked'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanupCoinGeckoOHLCSlots(db); err == nil {
+		t.Fatal("a blocked marker write was reported as applied")
+	}
+	if n := countCoinGeckoOHLC(t, db); n != 1 {
+		t.Fatalf("the delete was not rolled back with the marker: %d rows left", n)
+	}
+	if _, err := db.Exec(`DROP TRIGGER block_marker`); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanupCoinGeckoOHLCSlots(db); err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	if n := countCoinGeckoOHLC(t, db); n != 0 {
+		t.Fatalf("the old layout was not removed: %d rows left", n)
+	}
+	/* a row written after the migration belongs to the new layout */
+	seedOldLayoutOHLC(t, db)
+	if err := cleanupCoinGeckoOHLCSlots(db); err != nil {
+		t.Fatalf("second cleanup: %v", err)
+	}
+	if n := countCoinGeckoOHLC(t, db); n != 1 {
+		t.Fatalf("a post-migration row was deleted by the cleanup: %d rows left", n)
+	}
+}

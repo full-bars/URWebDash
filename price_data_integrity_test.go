@@ -476,3 +476,22 @@ func TestPriceArchiveMigrationKeepsMigratedRows(t *testing.T) {
 		t.Errorf("the geckoterminal row changed: %+v", r)
 	}
 }
+
+// A row that cannot be assigned to an interval is a malformed answer, not an
+// empty one: returning success with no candles makes the filler record every
+// requested start as a durable "no row". An explicit empty list stays valid.
+func TestParseBittensorAICandlesRejectsRowWithoutInterval(t *testing.T) {
+	for _, body := range []string{
+		`{"data":[{}]}`,
+		`[{}]`,
+		`{"data":[{"open_at":"","final":true,"closed":true,"open_price_usd":1,"high_price_usd":1,"low_price_usd":1,"close_price_usd":1}]}`,
+	} {
+		if _, err := parseBittensorAICandles([]byte(body), 3600, srcNow); err == nil {
+			t.Fatalf("%s parsed as an empty answer", body)
+		}
+	}
+	p, err := parseBittensorAICandles([]byte(`{"data":[]}`), 3600, srcNow)
+	if err != nil || len(p.Candles) != 0 || len(p.Pending) != 0 {
+		t.Fatalf("an explicit empty list = %+v, %v; want a valid empty answer", p, err)
+	}
+}
