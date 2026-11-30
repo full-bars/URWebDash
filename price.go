@@ -73,7 +73,7 @@ type priceDoc struct {
 	PoolState string `json:"pool_state,omitempty"`
 	/* the pool served its last accepted block again because no endpoint reached
 	   a newer one: the price is not a new observation */
-	heldQuote bool
+	Held bool `json:"held,omitempty"`
 }
 
 // priceCache holds the last good document. A failed refresh keeps serving the
@@ -307,7 +307,6 @@ func fetchPrice() (priceDoc, error) {
 		return doc, gerr
 	}
 	doc := rpcPriceDoc(q, fx, fxAt, time.Now())
-	doc.heldQuote = q.Held
 	doc.PoolState = rpcLivePool.status().text()
 	return doc, nil
 }
@@ -376,6 +375,13 @@ rpcPriceDoc builds the quote from the chain price. The pool name, 24h change,
 */
 func rpcPriceDoc(q rpcQuote, fx geckoFX, fxAt, now time.Time) priceDoc {
 	usd := fx.Bittensor["usd"]
+	/* a held quote repeats an earlier read, so it keeps that read's time: the
+	   reported age must say how old the observation is, not when the pool last
+	   handed it back */
+	quotedAt := now
+	if q.Held && !q.At.IsZero() {
+		quotedAt = q.At
+	}
 	doc := priceDoc{
 		AlphaUSD:       q.AlphaTAO * usd,
 		TAOUSD:         usd,
@@ -385,8 +391,9 @@ func rpcPriceDoc(q rpcQuote, fx geckoFX, fxAt, now time.Time) priceDoc {
 		Block:          q.Block,
 		AlphaTAO:       q.AlphaTAO,
 		TAOUSDSource:   "coingecko",
-		FetchedAt:      now.UTC().Format(time.RFC3339),
-		QuotedAt:       now,
+		Held:           q.Held,
+		FetchedAt:      quotedAt.UTC().Format(time.RFC3339),
+		QuotedAt:       quotedAt,
 		FX:             map[string]float64{"USD": 1},
 		Currencies:     []string{"USD"},
 	}
@@ -547,8 +554,11 @@ func loadPrice(force bool) (priceDoc, time.Duration, error) {
 		at = time.Now()
 	}
 	priceCache.doc, priceCache.at, priceCache.fail = doc, at, ""
-	liveTail.add(doc, at)
-	taoLiveTail.add(doc, at)
+	/* the tail's check clock is when this poll happened, not the age of the
+	   quote: a held price must not stop "last checked" from advancing */
+	checked := time.Now()
+	liveTail.add(doc, checked)
+	taoLiveTail.add(doc, checked)
 	return doc, 0, nil
 }
 

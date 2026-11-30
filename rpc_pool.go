@@ -57,6 +57,9 @@ type rpcPool struct {
 	   one at the same height is held rather than served */
 	hashFixes int
 	lastQuote rpcQuote
+	/* when lastQuote was accepted: a held quote reports this, not the moment
+	   the pool handed it out again */
+	lastQuoteAt time.Time
 
 	sel  func() *rpcSelector
 	eps  func() []rpcEndpoint
@@ -557,6 +560,7 @@ func (p *rpcPool) acceptQuote(q rpcQuote) (ok, reorg bool, behind int64) {
 		}
 	}
 	p.haveQuote, p.lastBlock, p.lastHash, p.lastQuote = true, q.Block, q.Hash, q
+	p.lastQuoteAt = p.now()
 	return true, reorg, 0
 }
 
@@ -566,6 +570,8 @@ func (p *rpcPool) heldQuote() (rpcQuote, bool) {
 	defer p.mu.Unlock()
 	q := p.lastQuote
 	q.Held = p.haveQuote
+	/* the original read time, so a reader can tell how old the held price is */
+	q.At = p.lastQuoteAt
 	return q, p.haveQuote
 }
 

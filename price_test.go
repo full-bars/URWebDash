@@ -473,3 +473,89 @@ func TestPartialFXDecodeIsNotPublished(t *testing.T) {
 		t.Fatalf("fx time set without an fx answer: %v", doc.FXAt)
 	}
 }
+
+// A held quote repeats the last accepted read. /api/price must say so and must
+// report the read's own age, not the moment the pool handed it back, while the
+// live tail keeps advancing its check clock.
+func TestHeldQuoteIsLabelledAndKeepsItsReadTime(t *testing.T) {
+	stubFeeds(t, false)
+	m := newMockRPC(t, nil)
+	useRPC(t, ep("openTensor archive", m.url, true))
+	liveTail.reset()
+	t.Cleanup(liveTail.reset)
+
+	first, _, err := refreshPriceNow()
+	if err != nil {
+		t.Fatalf("first fetch: %v", err)
+	}
+	if first.Held || first.QuotedAt.IsZero() {
+		t.Fatalf("a fresh quote is held or undated: %+v", first)
+	}
+	time.Sleep(1200 * time.Millisecond)
+
+	/* the chain stops advancing: the endpoint now serves an older block */
+	m.mu.Lock()
+	m.replies["chain_getHeader"] = rpcReply{result: map[string]any{"number": "0x929e7c"}}
+	m.replies["chain_getBlockHash"] = rpcReply{result: testHash(4242)}
+	m.mu.Unlock()
+	before := time.Now()
+
+	held, _, err := refreshPriceNow()
+	if err != nil {
+		t.Fatalf("held fetch: %v", err)
+	}
+	if !held.Held {
+		t.Fatal("the pool held its last quote but the document does not say so")
+	}
+	if d := first.QuotedAt.Sub(held.QuotedAt); d > 5*time.Second || d < -5*time.Second {
+		t.Fatalf("held quote reports %v, want the earlier read near %v", held.QuotedAt, first.QuotedAt)
+	}
+	if !held.QuotedAt.Before(before.Add(-time.Second)) {
+		t.Fatalf("held quote stamped %v, want its read at least 1s before %v", held.QuotedAt, before)
+	}
+	priceCache.mu.Lock()
+	at := priceCache.at
+	priceCache.mu.Unlock()
+	if !at.Equal(held.QuotedAt) {
+		t.Fatalf("cache age origin = %v, want the quote's read time %v", at, held.QuotedAt)
+	}
+
+	/* the check clock still advances: the held price is not a new quote */
+	_, lastChecked, lastChanged := liveTail.snapshot()
+	if lastChanged != first.QuotedAt.Unix() {
+		t.Fatalf("last changed = %d, want the first read %d", lastChanged, first.QuotedAt.Unix())
+	}
+	if lastChecked <= lastChanged {
+		t.Fatalf("live tail checked=%d changed=%d, want the check to advance", lastChecked, lastChanged)
+	}
+
+	rec := httptest.NewRecorder()
+	handlePrice(rec, httptest.NewRequest("GET", "/api/price", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("api status %d: %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Price struct {
+			Held      bool   `json:"held"`
+			Block     int64  `json:"block"`
+			FetchedAt string `json:"fetched_at"`
+		} `json:"price"`
+		QuoteAgeS  int  `json:"quote_age_s"`
+		QuoteIsOld bool `json:"quote_is_old"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !body.Price.Held {
+		t.Fatalf("price payload does not carry held: %s", rec.Body.String())
+	}
+	if body.QuoteAgeS < 1 {
+		t.Fatalf("quote_age_s = %d, want the held read's real age", body.QuoteAgeS)
+	}
+	if body.QuoteIsOld {
+		t.Fatalf("a ~1s old held quote reported as old: %s", rec.Body.String())
+	}
+	if want := held.QuotedAt.UTC().Format(time.RFC3339); body.Price.FetchedAt != want {
+		t.Fatalf("fetched_at = %q, want the read time %q", body.Price.FetchedAt, want)
+	}
+}
