@@ -378,8 +378,8 @@ func buildSourcesStatus(db *sql.DB, getenv func(string) string, now time.Time) s
 
 		var dbSt sourceState
 		var hasDB bool
-		if db != nil && dbSource != "" {
-			dbSt, hasDB = getSourceState(db, dbSource)
+		if dbSource != "" {
+			dbSt, hasDB = storedSourceState(db, dbSource)
 			/* a state whose write is still pending is the newest truth: the
 			   page must not show an older state while the gate refuses it */
 			if pending, pok := pendingSourceState(dbSource); pok {

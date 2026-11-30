@@ -55,7 +55,7 @@ func TestSourceBlockWriteFailureKeepsTheSourceClosed(t *testing.T) {
 	if allowed, why := sourceGate(db, sourceBittensorAI, false, now); allowed {
 		t.Fatalf("a block whose write failed let the source open: %s", why)
 	}
-	if _, ok := getSourceState(db, sourceBittensorAI); ok {
+	if _, ok, _ := getSourceState(db, sourceBittensorAI); ok {
 		t.Fatal("the block was stored even though the write failed")
 	}
 	/* the page must name the pending block, not an older state */
@@ -87,12 +87,50 @@ func TestSourceBlockWriteFailureKeepsTheSourceClosed(t *testing.T) {
 	if allowed, why := sourceGate(db, sourceBittensorAI, false, now); allowed {
 		t.Fatalf("the retried block did not keep the source closed: %s", why)
 	}
-	st, ok := getSourceState(db, sourceBittensorAI)
-	if !ok || st.State != stateUnavailable {
-		t.Fatalf("stored state = %+v, want the retried block", st)
+	st, ok, err := getSourceState(db, sourceBittensorAI)
+	if err != nil || !ok || st.State != stateUnavailable {
+		t.Fatalf("stored state = %+v, %v, want the retried block", st, err)
 	}
 	if _, pending := pendingSourceState(sourceBittensorAI); pending {
 		t.Fatal("the pending block was not cleared after its write landed")
+	}
+}
+
+// A state read that fails is not a source never asked: it may hide a block or
+// a Retry-After wait, so the gate keeps the source closed. A missing row is the
+// normal first request and still opens the source.
+func TestSourceGateKeepsTheSourceClosedWhenItsStateCannotBeRead(t *testing.T) {
+	clearPendingSourceStates(t)
+	db := priceArchiveDB(t)
+	now := keysNow
+	if err := setSourceState(db, sourceState{Source: sourceBittensorAI, State: stateUnavailable,
+		Detail: "HTTP 401 (key refused)", UpdatedAt: now.Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	/* the block is stored, then the state table cannot be read at all */
+	if _, err := db.Exec(`DROP TABLE price_source_state`); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, why := sourceGate(db, sourceBittensorAI, true, now); allowed {
+		t.Fatalf("an unreadable state let the source open: %s", why)
+	}
+	/* the page names the fault instead of showing the source as never asked */
+	shown := sourceState{}
+	for _, st := range priceSourceStates(db, func(string) string { return "k" }) {
+		if st.Source == sourceBittensorAI {
+			shown = st
+		}
+	}
+	if shown.State != stateError || !strings.Contains(shown.Detail, "not readable") {
+		t.Fatalf("page state = %+v, want the unreadable state named", shown)
+	}
+
+	/* an empty state table is a source never asked: the first request goes out */
+	if err := ensureSourceStateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, why := sourceGate(db, sourceBittensorAI, false, now); !allowed {
+		t.Fatalf("a source that was never asked was kept closed: %s", why)
 	}
 }
 

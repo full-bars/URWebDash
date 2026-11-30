@@ -162,14 +162,14 @@ func TestGapOrderPutsUntriedAndOldestRejectionsFirst(t *testing.T) {
 	noteSlotRejections(db, sourceBittensorAI, "1h", []int64{100}, keysNow)
 	noteSlotRejections(db, sourceBittensorAI, "1h", []int64{200}, keysNow.Add(-time.Hour))
 	src := gapSource{name: sourceBittensorAI, timeframes: map[string]bool{"1h": true}}
-	got := rankSourceGaps(db, src, map[string][]gapRun{"1h": gaps})
+	got := rankSourceWindows(db, src, map[string][]gapRun{"1h": gaps})
 	/* 300 was never rejected, then the older rejection at 200, then 100 */
 	if len(got) != 3 || got[0].from != 300 || got[1].from != 200 || got[2].from != 100 {
 		t.Fatalf("order = %+v, want the untried gap then the oldest rejection", got)
 	}
 	/* another source's rejections do not move these gaps */
 	other := gapSource{name: sourceTaostats, timeframes: map[string]bool{"1h": true}}
-	got = rankSourceGaps(db, other, map[string][]gapRun{"1h": gaps})
+	got = rankSourceWindows(db, other, map[string][]gapRun{"1h": gaps})
 	if got[0].from != 100 {
 		t.Fatalf("another source's order = %+v, want the scan order kept", got)
 	}

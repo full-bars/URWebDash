@@ -312,24 +312,12 @@ func noteSlotRejections(db *sql.DB, source, tf string, starts []int64, at time.T
 	_, _ = db.Exec(`DELETE FROM price_slot_rejections WHERE rejected_at < ?`, at.Add(-30*24*time.Hour).Unix())
 }
 
-/*
-gapRetryKeys returns, per gap start, when this source last had a row refused
-
-	for that gap: 0 when the gap holds a start the source has never rejected,
-	otherwise its oldest rejection. A start a source rejected is still askable,
-	but it must not spend the source's small daily allowance ahead of a start
-	the source has not answered for yet.
-*/
-func gapRetryKeys(db *sql.DB, source, tf string, gaps []gapRun) map[int64]int64 {
-	keys := make(map[int64]int64, len(gaps))
+/* gapBounds returns the first and the last start of a list of gaps */
+func gapBounds(gaps []gapRun) (from, to int64) {
 	if len(gaps) == 0 {
-		return keys
+		return 0, 0
 	}
-	step := candleSteps[tf]
-	if step <= 0 {
-		return keys
-	}
-	from, to := gaps[0].From, gaps[0].To
+	from, to = gaps[0].From, gaps[0].To
 	for _, g := range gaps[1:] {
 		if g.From < from {
 			from = g.From
@@ -338,29 +326,39 @@ func gapRetryKeys(db *sql.DB, source, tf string, gaps []gapRun) map[int64]int64 
 			to = g.To
 		}
 	}
-	rej := slotRejections(db, source, tf, from, to)
-	for _, g := range gaps {
-		var oldest int64
-		for ts := g.From; ts <= g.To; ts += step {
-			at, seen := rej[ts]
-			if !seen {
-				oldest = 0 /* a start this source never rejected */
-				break
-			}
-			if oldest == 0 || at < oldest {
-				oldest = at
-			}
+	return from, to
+}
+
+/*
+windowRetryKey is when this source last had a row refused for a start of one
+
+	request window: 0 when the window holds a start the source never rejected,
+	otherwise its oldest rejection. A start a source rejected is still askable,
+	but it must not spend the source's small daily allowance ahead of a start
+	the source has not answered for yet.
+*/
+func windowRetryKey(rej map[int64]int64, from, to, step int64) int64 {
+	var oldest int64
+	for ts := from; ts <= to; ts += step {
+		at, seen := rej[ts]
+		if !seen {
+			return 0 /* a start this source never rejected */
 		}
-		keys[g.From] = oldest
+		if oldest == 0 || at < oldest {
+			oldest = at
+		}
 	}
-	return keys
+	return oldest
 }
 
 /* errGateClosed means a request was not sent: no budget, a block, or a Retry-After wait */
 var errGateClosed = errors.New("source gate closed")
 
-/* errWindowRefilled means the window's starts were stored by another fill while this one waited */
+/* errWindowRefilled means the window's starts were stored by another fill after the plan was ranked */
 var errWindowRefilled = errors.New("window refilled before the request")
+
+/* the most times one source's plan is rebuilt from live gaps in one run */
+const gapRerankPasses = 3
 
 /*
 missingInWindow returns the starts of w the archive still lacks, using the
@@ -450,21 +448,21 @@ type gapFillRun struct {
 }
 
 /*
-runGapFill fills the gaps of every timeframe once. It reads local coverage
+runGapFill fills the gaps of every timeframe once. It reads local coverage and
 
-	first and returns with no request when nothing is missing. Each missing
-	start is asked from each source at most once in a run: a source with no row
-	for it is recorded and the next source is tried. A source that hits a
-	block, a 429 or its budget is skipped for the rest of the run, and the run
-	falls through to the next source without a retry.
+	makes no request for a start any source already stored. Each missing start is
+	asked from each source at most once in a run: a source with no row for it is
+	recorded and the next source is tried. A source that hits a block, a 429 or
+	its budget is skipped for the rest of the run, and the run falls through to
+	the next source without a retry.
 
-	The sources are asked one at a time, and each source's work is ranked
-	across all of its timeframes before it spends anything: the windows holding
-	a start it has never rejected come first, then the ones it rejected longest
-	ago, and a coarse timeframe breaks a tie between two windows of the same
-	priority. A start a source rejected stays askable, but it cannot spend the
-	source's small daily allowance ahead of a start the source has not answered
-	for yet, whatever timeframe that start belongs to.
+	The sources are asked one at a time, and each source's plan is read from the
+	live gaps and ranked across all of its timeframes before it spends anything:
+	the request windows holding a start it has never rejected come first, then
+	the ones it rejected longest ago, and a coarse timeframe breaks a tie between
+	two windows of the same priority. A start a source rejected stays askable,
+	but it cannot spend the source's small daily allowance ahead of a start the
+	source has not answered for yet, whatever timeframe that start belongs to.
 */
 func runGapFill(db *sql.DB, sources []gapSource, now func() time.Time, sleep func(time.Duration)) (gapFillRun, error) {
 	run := gapFillRun{Stored: map[string]int{}, Disabled: map[string]string{}}
@@ -477,53 +475,62 @@ func runGapFill(db *sql.DB, sources []gapSource, now func() time.Time, sleep fun
 			run.Disabled[s.name] = stateNoKey
 		}
 	}
-	gaps := map[string][]gapRun{}
-	for _, tf := range coverageOrder {
-		g, err := findGaps(db, tf, now())
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		gaps[tf] = g
-	}
 	for _, s := range sources {
 		if _, off := run.Disabled[s.name]; off {
 			continue
 		}
-		if err := fillSourceGaps(db, s, gaps, now, sleep, &run); err != nil {
+		if err := fillSourceGaps(db, s, now, sleep, &run); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return run, errors.Join(errs...)
 }
 
-/* gapWork is one gap of one source's pass, ranked across its timeframes */
+/* gapWork is one request window of one source's plan, ranked across its timeframes */
 type gapWork struct {
 	tf   string
-	tfAt int   /* coarse-first position of the timeframe */
-	from int64 /* the gap's first start */
-	key  int64 /* 0 when the source never rejected a start of this gap */
-	gap  gapRun
+	tfAt int        /* coarse-first position of the timeframe */
+	from int64      /* the window's first start */
+	key  int64      /* 0 when the window holds a start the source never rejected */
+	gap  gapRun     /* the live gap this window was cut from */
+	win  fillWindow /* the request window: at most the source's cap of starts */
 }
 
 /*
-rankSourceGaps ranks one source's work across all of its timeframes. The work
+rankSourceWindows ranks one source's work across all of its timeframes. Each
 
-	is ranked before the first request, so a window holding a start the source
-	has never rejected comes before any it rejected, whatever the timeframe: a
-	few rejected coarse gaps cannot spend the whole allowance ahead of a fine
-	timeframe the source has never answered for. Coarse-first breaks a tie
-	between two windows of the same retry priority.
+	gap is cut into the windows one request may cover before the retry priority
+	is taken, so the priority belongs to the window that will be asked: a gap
+	whose first window holds only rejected starts cannot outrank an untried
+	window behind it. A window holding a start the source has never rejected
+	comes first, then the windows it rejected longest ago, whatever the
+	timeframe; coarse-first breaks a tie between two windows of the same
+	priority.
 */
-func rankSourceGaps(db *sql.DB, s gapSource, gaps map[string][]gapRun) []gapWork {
+func rankSourceWindows(db *sql.DB, s gapSource, gaps map[string][]gapRun) []gapWork {
 	var work []gapWork
 	for i, tf := range coverageOrder {
 		if !s.timeframes[tf] {
 			continue
 		}
-		keys := gapRetryKeys(db, s.name, tf, gaps[tf])
+		step := candleSteps[tf]
+		if step <= 0 {
+			continue
+		}
+		from, to := gapBounds(gaps[tf])
+		rej := slotRejections(db, s.name, tf, from, to)
 		for _, g := range gaps[tf] {
-			work = append(work, gapWork{tf: tf, tfAt: i, from: g.From, key: keys[g.From], gap: g})
+			starts := make(map[int64]bool)
+			for ts := g.From; ts <= g.To; ts += step {
+				starts[ts] = true
+			}
+			for _, win := range splitWindows(tf, starts, s.maxSlotsFor(tf)) {
+				work = append(work, gapWork{
+					tf: tf, tfAt: i, from: win.From,
+					key: windowRetryKey(rej, win.From, win.To, step),
+					gap: g, win: win,
+				})
+			}
 		}
 	}
 	sort.SliceStable(work, func(i, j int) bool {
@@ -539,27 +546,63 @@ func rankSourceGaps(db *sql.DB, s gapSource, gaps map[string][]gapRun) []gapWork
 	return work
 }
 
-/* fillSourceGaps spends one source's allowance in the ranked order */
-func fillSourceGaps(db *sql.DB, s gapSource, gaps map[string][]gapRun, now func() time.Time, sleep func(time.Duration), run *gapFillRun) error {
+/*
+liveGaps reads the gaps of every timeframe one source fills. The plan is built
+
+	from these, not from a scan taken before an earlier source ran: the windows
+	another fill already stored are not work, and a gap that lost its untried
+	starts must not keep their retry priority.
+*/
+func liveGaps(db *sql.DB, s gapSource, now time.Time) (map[string][]gapRun, []error) {
+	gaps := map[string][]gapRun{}
 	var errs []error
-	for _, w := range rankSourceGaps(db, s, gaps) {
-		if _, off := run.Disabled[s.name]; off {
-			break
-		}
-		if containsStr(w.gap.Checked, s.name) {
+	for _, tf := range coverageOrder {
+		if !s.timeframes[tf] {
 			continue
 		}
-		missing := map[int64]bool{}
-		for ts := w.gap.From; ts <= w.gap.To; ts += candleSteps[w.tf] {
-			missing[ts] = true
+		g, err := findGaps(db, tf, now)
+		if err != nil {
+			errs = append(errs, err)
+			continue
 		}
-		for _, win := range splitWindows(w.tf, missing, s.maxSlotsFor(w.tf)) {
+		gaps[tf] = g
+	}
+	return gaps, errs
+}
+
+/*
+fillSourceGaps spends one source's allowance in the ranked order. When another
+
+	fill changes a window after the plan was ranked, the plan is rebuilt from
+	live gaps and reranked before another request is reserved, so a window that
+	lost its untried starts cannot spend the allowance on the starts this source
+	already rejected.
+*/
+func fillSourceGaps(db *sql.DB, s gapSource, now func() time.Time, sleep func(time.Duration), run *gapFillRun) error {
+	var errs []error
+	for pass := 0; pass < gapRerankPasses; pass++ {
+		gaps, gerrs := liveGaps(db, s, now())
+		errs = append(errs, gerrs...)
+		rerank := false
+		for _, w := range rankSourceWindows(db, s, gaps) {
 			if _, off := run.Disabled[s.name]; off {
-				break
+				return errors.Join(errs...)
 			}
-			if _, err := fillOne(db, s, win, now, sleep, run); err != nil {
+			if containsStr(w.gap.Checked, s.name) {
+				continue
+			}
+			if _, err := fillOne(db, s, w.win, now, sleep, run); err != nil {
+				if errors.Is(err, errWindowRefilled) {
+					/* another fill changed this window: rank what is left
+					   again before a request is reserved for it */
+					rerank = true
+					break
+				}
 				errs = append(errs, err)
 			}
+		}
+		if !rerank {
+			break
 		}
 	}
 	return errors.Join(errs...)
@@ -599,174 +642,187 @@ fillOne asks one source for one window and stores what it returns inside
 	that window. It returns the starts the archive holds afterwards: a start
 	whose row the store refused, or whose candle was still open, is not one.
 	Starts it had no row for are recorded as checked, but only when the request
-	itself succeeded; a start it returned a row for is never recorded as a
-	"no row" answer.
+	succeeded; a start it returned a row for is never recorded as a "no row"
+	answer, and neither is a start of an answer that holds a row the interval
+	grid cannot place.
 
-	The window is rechecked after the spacing wait and just before every
-	request: another fill (the history warmer or the TAO path) may have stored
-	some of its starts while this run waited, and a request for them would
-	spend the source's budget on rows the archive already holds. A partly
-	filled window is split, so only the starts still missing are asked for.
+	The window is rechecked after the spacing wait and just before the request:
+	another fill (the history warmer or the TAO path) may have stored some of
+	its starts while this run waited, and a request for them would spend the
+	source's budget on rows the archive already holds. When that happens nothing
+	is asked: errWindowRefilled tells the caller to rebuild its plan from the
+	live gaps and rerank the work left.
 */
 func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep func(time.Duration), run *gapFillRun) (map[int64]bool, error) {
-	refilled := 0
-	for {
-		live, err := missingInWindow(db, w)
-		if err != nil {
-			return nil, err
+	live, err := missingInWindow(db, w)
+	if err != nil {
+		return nil, err
+	}
+	if len(live) < w.slots() {
+		/* part or all of the window was stored after the plan was ranked */
+		return nil, errWindowRefilled
+	}
+	ask := func() error {
+		/* the spacing sleep stays outside the lock, so a slow run does not
+		   hold the shared Taostats budget against the TAO/USD fills */
+		if run.Requests > 0 {
+			sleep(gapFillSpacing)
 		}
-		if len(live) == 0 {
-			return nil, nil
+		/* the wait is long enough for another fill to store these starts:
+		   the budget must not be spent on a window the archive now holds */
+		if live, err := missingInWindow(db, w); err != nil {
+			return err
+		} else if len(live) < w.slots() {
+			return errWindowRefilled
 		}
-		if len(live) < w.slots() {
-			/* part of the window was filled while this run worked on an
-			   earlier one: ask only for the starts still missing */
-			got := map[int64]bool{}
-			for _, nw := range splitWindows(w.TF, live, s.maxSlotsFor(w.TF)) {
-				if _, off := run.Disabled[s.name]; off {
-					break
-				}
-				g, ferr := fillOne(db, s, nw, now, sleep, run)
-				for ts := range g {
-					got[ts] = true
-				}
-				if ferr != nil {
-					return got, ferr
-				}
-			}
-			return got, nil
+		/* the gate reads the shared Taostats minute budget, so the check and
+		   the record must be one step with the TAO/USD path's reservation */
+		taoBudgetMu.Lock()
+		defer taoBudgetMu.Unlock()
+		if allowed, why := sourceGate(db, s.name, s.refresh, now()); !allowed {
+			run.Disabled[s.name] = why
+			return errGateClosed
 		}
-		ask := func() error {
-			/* the spacing sleep stays outside the lock, so a slow run does not
-			   hold the shared Taostats budget against the TAO/USD fills */
-			if run.Requests > 0 {
-				sleep(gapFillSpacing)
-			}
-			/* the wait is long enough for another fill to store these starts:
-			   the budget must not be spent on a window the archive now holds */
-			if live, err := missingInWindow(db, w); err != nil {
-				return err
-			} else if len(live) < w.slots() {
-				return errWindowRefilled
-			}
-			/* the gate reads the shared Taostats minute budget, so the check and
-			   the record must be one step with the TAO/USD path's reservation */
-			taoBudgetMu.Lock()
-			defer taoBudgetMu.Unlock()
-			if allowed, why := sourceGate(db, s.name, s.refresh, now()); !allowed {
-				run.Disabled[s.name] = why
-				return errGateClosed
-			}
-			if err := recordSourceRequest(db, s.name, now()); err != nil {
-				run.Disabled[s.name] = "request log not writable"
-				return errGateClosed
-			}
-			run.Requests++
-			return nil
+		if err := recordSourceRequest(db, s.name, now()); err != nil {
+			run.Disabled[s.name] = "request log not writable"
+			return errGateClosed
 		}
-		res, err := s.fetch(w, ask)
-		if errors.Is(err, errWindowRefilled) {
-			/* nothing was sent: recheck and ask only for what is left */
-			refilled++
-			if refilled > 2 {
-				return nil, nil
-			}
+		run.Requests++
+		return nil
+	}
+	res, err := s.fetch(w, ask)
+	if errors.Is(err, errWindowRefilled) {
+		/* nothing was sent: the caller reranks what is left */
+		return nil, errWindowRefilled
+	}
+	if errors.Is(err, errGateClosed) {
+		return nil, nil
+	}
+	if err == nil {
+		/* a row inside the requested window that cannot be assigned to one of
+		   its starts is a malformed answer: it leaves no start recorded as
+		   "no row", and it takes the same path as a malformed parse */
+		err = offGridRow(s.name, w, res)
+	}
+	if err != nil {
+		stop, stateErr := noteSourceFailure(db, s.name, err, now())
+		if stop {
+			run.Disabled[s.name] = err.Error()
+		}
+		if stateErr != nil {
+			/* the block could not be stored: the run stops and the
+			   write failure is reported apart from a recorded block,
+			   while the gate keeps the source closed */
+			run.Disabled[s.name] = "source state not writable"
+			noteCoverageError(db, s.name, w.TF, err.Error(), now())
+			return nil, errors.Join(err, fmt.Errorf("%s state: %w", s.name, stateErr))
+		}
+		noteCoverageError(db, s.name, w.TF, err.Error(), now())
+		return nil, err
+	}
+	in := make([]priceCandle, 0, len(res.Candles))
+	returned := map[int64]bool{}
+	for _, c := range res.Candles {
+		if c.T < w.From || c.T > w.To || returned[c.T] {
 			continue
 		}
-		if errors.Is(err, errGateClosed) {
-			return nil, nil
+		c.Source = s.name
+		returned[c.T] = true
+		if !storableCandle(c) {
+			/* the source returned this interval but the archive refuses the
+			   row: it is neither coverage nor an explicit "no row", so the
+			   start stays missing and another source may fill it */
+			continue
 		}
-		if err != nil {
-			stop, stateErr := noteSourceFailure(db, s.name, err, now())
-			if stop {
-				run.Disabled[s.name] = err.Error()
-			}
-			if stateErr != nil {
-				/* the block could not be stored: the run stops and the
-				   write failure is reported apart from a recorded block,
-				   while the gate keeps the source closed */
-				run.Disabled[s.name] = "source state not writable"
-				noteCoverageError(db, s.name, w.TF, err.Error(), now())
-				return nil, errors.Join(err, fmt.Errorf("%s state: %w", s.name, stateErr))
-			}
-			noteCoverageError(db, s.name, w.TF, err.Error(), now())
-			return nil, err
-		}
-		in := make([]priceCandle, 0, len(res.Candles))
-		returned := map[int64]bool{}
-		for _, c := range res.Candles {
-			if c.T < w.From || c.T > w.To || (c.T-w.From)%w.Step != 0 || returned[c.T] {
-				continue
-			}
-			c.Source = s.name
-			returned[c.T] = true
-			if !storableCandle(c) {
-				/* the source returned this interval but the archive refuses the
-				   row: it is neither coverage nor an explicit "no row", so the
-				   start stays missing and another source may fill it */
-				continue
-			}
-			in = append(in, c)
-		}
-		/* the store keeps a row this source already has, so only the rows it
-		   really wrote count as stored; the rest are coverage the cache already held */
-		added, err := storeSourceCandles(db, s.name, w.TF, w.Step, in, now())
-		if err != nil {
-			return nil, fmt.Errorf("%s %s store: %w", s.name, w.TF, err)
-		}
-		run.Stored[s.name+" "+w.TF] += added
-		/* confirmed coverage: the starts the archive holds now. A returned row
-		   the store skipped (still open, say) is not one, and the caller must
-		   keep that start missing instead of treating it as filled. */
-		live, cerr := missingInWindow(db, w)
-		if cerr != nil {
-			return nil, fmt.Errorf("%s %s coverage recheck: %w", s.name, w.TF, cerr)
-		}
-		got := map[int64]bool{}
-		for ts := w.From; ts <= w.To; ts += w.Step {
-			if !live[ts] {
-				got[ts] = true
-			}
-		}
-		at := now().Unix()
-		pending := map[int64]bool{}
-		for _, ts := range res.Pending {
-			pending[ts] = true
-		}
-		rejected := map[int64]bool{}
-		for _, ts := range res.Rejected {
-			rejected[ts] = true
-		}
-		var rejectedStarts []int64
-		for ts := w.From; ts <= w.To; ts += w.Step {
-			/* a returned row is not a "no row" answer, even when the archive
-			   refused it: it must stay askable, not be recorded as checked.
-			   A row the source sent with unusable values is the same: the
-			   source may correct it, so a later run must be able to ask */
-			if !got[ts] && !pending[ts] && !returned[ts] && !rejected[ts] {
-				_, _ = db.Exec(`INSERT OR IGNORE INTO price_slot_checks (timeframe, ts, source, checked_at) VALUES (?, ?, ?, ?)`,
-					w.TF, ts, s.name, at)
-			}
-			if rejected[ts] {
-				rejectedStarts = append(rejectedStarts, ts)
-			}
-		}
-		/* the start stays askable, but this source is asked for it only after
-		   the starts it has never rejected: a small daily allowance must not
-		   be spent retrying the same rows ahead of a new gap */
-		noteSlotRejections(db, s.name, w.TF, rejectedStarts, now())
-		/* a stored success supersedes a state write that is still pending; a
-		   failed one must leave the pending block in force */
-		if err := setSourceState(db, sourceState{Source: s.name, State: stateOK, UpdatedAt: at}); err == nil {
-			clearPendingSourceState(s.name, at)
-		}
-		noteCoverageSuccess(db, s.name, w.TF, now())
-		return got, nil
+		in = append(in, c)
 	}
+	/* the store keeps a row this source already has, so only the rows it
+	   really wrote count as stored; the rest are coverage the cache already held */
+	added, err := storeSourceCandles(db, s.name, w.TF, w.Step, in, now())
+	if err != nil {
+		return nil, fmt.Errorf("%s %s store: %w", s.name, w.TF, err)
+	}
+	run.Stored[s.name+" "+w.TF] += added
+	/* confirmed coverage: the starts the archive holds now. A returned row
+	   the store skipped (still open, say) is not one, and the caller must
+	   keep that start missing instead of treating it as filled. */
+	live, cerr := missingInWindow(db, w)
+	if cerr != nil {
+		return nil, fmt.Errorf("%s %s coverage recheck: %w", s.name, w.TF, cerr)
+	}
+	got := map[int64]bool{}
+	for ts := w.From; ts <= w.To; ts += w.Step {
+		if !live[ts] {
+			got[ts] = true
+		}
+	}
+	at := now().Unix()
+	pending := map[int64]bool{}
+	for _, ts := range res.Pending {
+		pending[ts] = true
+	}
+	rejected := map[int64]bool{}
+	for _, ts := range res.Rejected {
+		rejected[ts] = true
+	}
+	var rejectedStarts []int64
+	for ts := w.From; ts <= w.To; ts += w.Step {
+		/* a returned row is not a "no row" answer, even when the archive
+		   refused it: it must stay askable, not be recorded as checked.
+		   A row the source sent with unusable values is the same: the
+		   source may correct it, so a later run must be able to ask */
+		if !got[ts] && !pending[ts] && !returned[ts] && !rejected[ts] {
+			_, _ = db.Exec(`INSERT OR IGNORE INTO price_slot_checks (timeframe, ts, source, checked_at) VALUES (?, ?, ?, ?)`,
+				w.TF, ts, s.name, at)
+		}
+		if rejected[ts] {
+			rejectedStarts = append(rejectedStarts, ts)
+		}
+	}
+	/* the start stays askable, but this source is asked for it only after
+	   the starts it has never rejected: a small daily allowance must not
+	   be spent retrying the same rows ahead of a new gap */
+	noteSlotRejections(db, s.name, w.TF, rejectedStarts, now())
+	/* a stored success supersedes a state write that is still pending; a
+	   failed one must leave the pending block in force */
+	if err := setSourceState(db, sourceState{Source: s.name, State: stateOK, UpdatedAt: at}); err == nil {
+		clearPendingSourceState(s.name, at)
+	}
+	noteCoverageSuccess(db, s.name, w.TF, now())
+	return got, nil
 }
 
 /* time between two requests of one run */
 var gapFillSpacing = 7 * time.Second
+
+/*
+offGridRow names a row of an answer that sits inside the requested window but
+
+	cannot be assigned to one of its starts, or nil when every row fits. Candles,
+	pending starts and rejected starts all say the source answered for an
+	interval, so such an answer is malformed, not empty: recording its starts as
+	"no row" would skip the source for good even after it corrects the
+	timestamp. The caller takes the failed-request path and stores nothing.
+*/
+func offGridRow(source string, w fillWindow, res fillResult) error {
+	starts := make([]int64, 0, len(res.Candles)+len(res.Pending)+len(res.Rejected))
+	for _, c := range res.Candles {
+		starts = append(starts, c.T)
+	}
+	starts = append(starts, res.Pending...)
+	starts = append(starts, res.Rejected...)
+	for _, ts := range starts {
+		if ts < w.From || ts > w.To {
+			continue /* outside the window: not an answer for a start of it */
+		}
+		if (ts-w.From)%w.Step == 0 {
+			continue
+		}
+		return fmt.Errorf("%s %s: row at %d is off the %ds interval grid of the window from %d",
+			source, w.TF, ts, w.Step, w.From)
+	}
+	return nil
+}
 
 /*
 priceGapSources builds the source list in priority order from this install's

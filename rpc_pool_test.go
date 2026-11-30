@@ -299,6 +299,45 @@ func waitClosed(t *testing.T, ch <-chan struct{}, what string) {
 	}
 }
 
+// A refill blocked in a dial must not publish its socket after closeAll: the
+// pool is marked closed before the slots are drained, so the late result is
+// rejected and its connection is closed, and a quote on the closed pool
+// connects nothing.
+func TestPoolCloseRejectsAnInFlightRefill(t *testing.T) {
+	h := newPoolHarness(t, "A", "B")
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	var releaseOnce sync.Once
+	releaseDial := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseDial)
+	h.pool.dial = func(ctx context.Context, e rpcEndpoint) (rpcConn, error) {
+		once.Do(func() { close(started); <-release })
+		return h.net.dial(ctx, e)
+	}
+	refilled := make(chan struct{})
+	go func() { defer close(refilled); h.pool.refill(context.Background()) }()
+	waitClosed(t, started, "the refill dial")
+	h.pool.closeAll()
+	releaseDial()
+	waitClosed(t, refilled, "the refill")
+	if st := h.pool.status(); !st.Degraded || st.Active != "" || st.Standby != "" {
+		t.Fatalf("pool after close = %+v, want no slot", st)
+	}
+	conn := h.net.last(h.eps[0].URL)
+	if conn == nil {
+		t.Fatal("the refill never dialled A")
+	}
+	conn.mu.Lock()
+	closed := conn.closed
+	conn.mu.Unlock()
+	if !closed {
+		t.Fatal("the socket the refill dialled after closeAll was never closed")
+	}
+	if _, err := h.pool.quote(context.Background()); err == nil {
+		t.Fatal("a quote on a closed pool opened a connection")
+	}
+}
+
 // A standby connected while a lookup runs is tried on the same call: the poll
 // must not fall back to REST with a warm endpoint already open.
 func TestPoolTriesStandbyPublishedDuringLookup(t *testing.T) {

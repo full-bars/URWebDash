@@ -53,7 +53,11 @@ type rpcPool struct {
 	/* slots[0] is the next endpoint, slots[1] the warm alternative */
 	slots     []*poolSlot
 	refilling bool
-	lastURL   string
+	/* closed marks a pool that will not connect again: closeAll sets it before
+	   it drains the slots, so a refill dialling right now publishes nothing
+	   that shutdown would never close */
+	closed  bool
+	lastURL string
 	/* the last quote served, so a lagging endpoint cannot move the live price back */
 	haveQuote bool
 	lastBlock int64
@@ -293,7 +297,7 @@ refill connects endpoints until the pool holds rpcPoolSize. Only one refill
 */
 func (p *rpcPool) refill(ctx context.Context) {
 	p.mu.Lock()
-	if p.refilling {
+	if p.closed || p.refilling {
 		p.mu.Unlock()
 		return
 	}
@@ -306,7 +310,7 @@ func (p *rpcPool) refill(ctx context.Context) {
 	}()
 	for {
 		p.mu.Lock()
-		if len(p.slots) >= rpcPoolSize {
+		if p.closed || len(p.slots) >= rpcPoolSize {
 			p.mu.Unlock()
 			return
 		}
@@ -331,8 +335,9 @@ func (p *rpcPool) refill(ctx context.Context) {
 		   that saw an empty pool rechecks under the same gate, so it cannot open a
 		   second connection to the endpoint this refill just connected */
 		p.mu.Lock()
+		closed := p.closed
 		added := false
-		if len(p.slots) < rpcPoolSize && !p.inPool(slot.ep.URL) {
+		if !closed && len(p.slots) < rpcPoolSize && !p.inPool(slot.ep.URL) {
 			p.slots = append(p.slots, slot)
 			p.rank()
 			p.notifySlotPublished()
@@ -343,7 +348,13 @@ func (p *rpcPool) refill(ctx context.Context) {
 		   while the standby connects */
 		p.unlockConnect()
 		if !added {
+			/* a slot the pool no longer wants: a duplicate URL, a filled pool,
+			   or a closeAll that ran while this dial was in flight. Either way
+			   nothing pools the socket, so it is closed here */
 			slot.conn.close()
+			if closed {
+				p.logf("[price] rpc pool: pool closed during the refill, %s closed", slot.ep.Label)
+			}
 			return
 		}
 		p.logf("[price] rpc pool: connected %s, %s", slot.ep.Label, p.status().text())
@@ -353,7 +364,7 @@ func (p *rpcPool) refill(ctx context.Context) {
 /* kickRefill starts a background refill when the pool is short */
 func (p *rpcPool) kickRefill() {
 	p.mu.Lock()
-	short := len(p.slots) < rpcPoolSize && !p.refilling
+	short := !p.closed && len(p.slots) < rpcPoolSize && !p.refilling
 	p.mu.Unlock()
 	if short {
 		p.bg(func() { p.refill(context.Background()) })
@@ -433,8 +444,14 @@ func (p *rpcPool) connectWhenEmpty(ctx context.Context) error {
 	for {
 		p.mu.Lock()
 		ready := len(p.slots) > 0
+		closed := p.closed
 		published := p.slotPublished()
 		p.mu.Unlock()
+		if closed {
+			/* a closed pool connects nothing: a socket made now would never
+			   be closed by closeAll, which already returned */
+			return errors.New("pool closed")
+		}
 		if ready {
 			return nil
 		}
@@ -696,15 +713,24 @@ func (p *rpcPool) tendStandby() {
 	}
 }
 
-/* closeAll drops every connection, for tests and shutdown */
+/*
+closeAll drops every connection, for tests and shutdown. The pool is marked
+
+	closed before its slots are drained: a refill that is blocked in a dial
+	publishes nothing after this, and closes the socket its dial returns.
+*/
 func (p *rpcPool) closeAll() {
 	/* a shutdown waits for an operation in flight rather than closing a socket
 	   under it: the gate is taken without a deadline */
 	p.gateOps() <- struct{}{}
 	defer p.unlockOps()
 	p.mu.Lock()
+	p.closed = true
 	slots := p.slots
 	p.slots = nil
+	/* wake a quote waiting for the first publication: it rechecks and finds
+	   the pool closed instead of waiting for a slot that never comes */
+	p.notifySlotPublished()
 	p.mu.Unlock()
 	for _, s := range slots {
 		s.conn.close()

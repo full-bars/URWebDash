@@ -269,8 +269,9 @@ func TestRateLimitTokenDoesNotMatchBareDigits(t *testing.T) {
 // no budget is charged.
 func TestGapFillSkipsWindowFilledDuringTheWait(t *testing.T) {
 	db := priceArchiveDB(t)
+	hourlyWindow(t)
 	now := func() time.Time { return keysNow }
-	w := fillWindow{TF: "1h", Step: 3600, From: slotH(8), To: slotH(9)}
+	storeHours(t, db, allButHours(8, 9)...)
 	sent := 0
 	s := gapSource{name: sourceGecko, refresh: true, maxSlots: 10,
 		timeframes: map[string]bool{"1h": true},
@@ -290,18 +291,22 @@ func TestGapFillSkipsWindowFilledDuringTheWait(t *testing.T) {
 			t.Fatalf("seed during the wait: %v", err)
 		}
 	}
-	got, err := fillOne(db, s, w, now, sleep, run)
-	if err != nil || len(got) != 0 || sent != 0 || run.Requests != 1 {
-		t.Fatalf("got=%v err=%v sent=%d requests=%d, want no request for a filled window", got, err, sent, run.Requests)
+	if err := fillSourceGaps(db, s, now, sleep, run); err != nil {
+		t.Fatal(err)
+	}
+	if sent != 0 || run.Requests != 1 {
+		t.Fatalf("sent=%d requests=%d, want no request for a filled window", sent, run.Requests)
 	}
 }
 
-// A partly filled window is split: the request asks only for the starts still
-// missing, so the source's budget is not spent on rows the archive holds.
+// A partly filled window is reranked: the plan is rebuilt from the live gaps,
+// so the request asks only for the start still missing and the source's budget
+// is not spent on rows the archive holds.
 func TestGapFillSplitsPartlyFilledWindow(t *testing.T) {
 	db := priceArchiveDB(t)
+	hourlyWindow(t)
 	now := func() time.Time { return keysNow }
-	w := fillWindow{TF: "1h", Step: 3600, From: slotH(8), To: slotH(9)}
+	storeHours(t, db, allButHours(8, 9)...)
 	var asked []fillWindow
 	s := gapSource{name: sourceGecko, refresh: true, maxSlots: 10,
 		timeframes: map[string]bool{"1h": true},
@@ -325,17 +330,13 @@ func TestGapFillSplitsPartlyFilledWindow(t *testing.T) {
 			t.Fatalf("seed during the wait: %v", err)
 		}
 	}
-	got, err := fillOne(db, s, w, now, sleep, run)
-	if err != nil {
+	if err := fillSourceGaps(db, s, now, sleep, run); err != nil {
 		t.Fatal(err)
 	}
 	if len(asked) != 1 || asked[0].From != slotH(9) || asked[0].To != slotH(9) {
 		t.Fatalf("asked windows %+v, want only the start still missing", asked)
 	}
-	if len(got) != 1 || !got[slotH(9)] {
-		t.Fatalf("stored %v, want only slot 9", got)
-	}
-	if n := countCandles(t, db, "1h"); n != 2 {
-		t.Fatalf("archive holds %d rows, want the seeded one and the new one", n)
+	if n := countCandles(t, db, "1h"); n != 24 {
+		t.Fatalf("archive holds %d rows, want the seeded ones and the new one", n)
 	}
 }
