@@ -445,6 +445,20 @@ type gapFillRun struct {
 	Stored   map[string]int
 	/* per source: why it was skipped for the rest of the run */
 	Disabled map[string]string
+	/* per source: the starts a request was sent for in this run, so a plan
+	   rebuilt after another fill changes a window does not ask them again */
+	Asked map[string]map[int64]bool
+}
+
+/* askedFor is the starts this run sent a request for to one source */
+func (r *gapFillRun) askedFor(source string) map[int64]bool {
+	if r.Asked == nil {
+		r.Asked = map[string]map[int64]bool{}
+	}
+	if r.Asked[source] == nil {
+		r.Asked[source] = map[int64]bool{}
+	}
+	return r.Asked[source]
 }
 
 /*
@@ -505,9 +519,11 @@ rankSourceWindows ranks one source's work across all of its timeframes. Each
 	window behind it. A window holding a start the source has never rejected
 	comes first, then the windows it rejected longest ago, whatever the
 	timeframe; coarse-first breaks a tie between two windows of the same
-	priority.
+	priority. A start the source already sent a request for in this run is not
+	work again, even when another fill changed the window it belongs to: the
+	remaining allowance must reach the windows this run has not tried yet.
 */
-func rankSourceWindows(db *sql.DB, s gapSource, gaps map[string][]gapRun) []gapWork {
+func rankSourceWindows(db *sql.DB, s gapSource, gaps map[string][]gapRun, asked map[int64]bool) []gapWork {
 	var work []gapWork
 	for i, tf := range coverageOrder {
 		if !s.timeframes[tf] {
@@ -522,6 +538,9 @@ func rankSourceWindows(db *sql.DB, s gapSource, gaps map[string][]gapRun) []gapW
 		for _, g := range gaps[tf] {
 			starts := make(map[int64]bool)
 			for ts := g.From; ts <= g.To; ts += step {
+				if asked[ts] {
+					continue /* a request for it was already sent in this run */
+				}
 				starts[ts] = true
 			}
 			for _, win := range splitWindows(tf, starts, s.maxSlotsFor(tf)) {
@@ -576,15 +595,19 @@ fillSourceGaps spends one source's allowance in the ranked order. When another
 	fill changes a window after the plan was ranked, the plan is rebuilt from
 	live gaps and reranked before another request is reserved, so a window that
 	lost its untried starts cannot spend the allowance on the starts this source
-	already rejected.
+	already rejected. The starts a request was already sent for in this run are
+	left out of the rebuilt plan: they are missing because the source is still
+	reading them, and asking again would spend the rest of the allowance on the
+	same request instead of the windows this run has not tried.
 */
 func fillSourceGaps(db *sql.DB, s gapSource, now func() time.Time, sleep func(time.Duration), run *gapFillRun) error {
 	var errs []error
+	asked := run.askedFor(s.name)
 	for pass := 0; pass < gapRerankPasses; pass++ {
 		gaps, gerrs := liveGaps(db, s, now())
 		errs = append(errs, gerrs...)
 		rerank := false
-		for _, w := range rankSourceWindows(db, s, gaps) {
+		for _, w := range rankSourceWindows(db, s, gaps, asked) {
 			if _, off := run.Disabled[s.name]; off {
 				return errors.Join(errs...)
 			}
@@ -651,7 +674,9 @@ fillOne asks one source for one window and stores what it returns inside
 	its starts while this run waited, and a request for them would spend the
 	source's budget on rows the archive already holds. When that happens nothing
 	is asked: errWindowRefilled tells the caller to rebuild its plan from the
-	live gaps and rerank the work left.
+	live gaps and rerank the work left. A request that is sent marks the window's
+	starts in run.Asked, so a rebuilt plan does not spend the allowance on them
+	again in this run; a window refused before a request is not marked.
 */
 func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep func(time.Duration), run *gapFillRun) (map[int64]bool, error) {
 	live, err := missingInWindow(db, w)
@@ -688,6 +713,13 @@ func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep 
 			return errGateClosed
 		}
 		run.Requests++
+		/* the request is sent: its starts are asked for in this run, so a
+		   plan rebuilt after another fill changes this window must not
+		   spend the allowance on them again */
+		asked := run.askedFor(s.name)
+		for ts := w.From; ts <= w.To; ts += w.Step {
+			asked[ts] = true
+		}
 		return nil
 	}
 	res, err := s.fetch(w, ask)
@@ -796,13 +828,16 @@ func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep 
 var gapFillSpacing = 7 * time.Second
 
 /*
-offGridRow names a row of an answer that sits inside the requested window but
+offGridRow names a row of an answer that sits inside the requested interval but
 
 	cannot be assigned to one of its starts, or nil when every row fits. Candles,
 	pending starts and rejected starts all say the source answered for an
 	interval, so such an answer is malformed, not empty: recording its starts as
 	"no row" would skip the source for good even after it corrects the
-	timestamp. The caller takes the failed-request path and stores nothing.
+	timestamp. The request covers the whole last interval, so its end is w.To
+	plus one step: a row a second past the last start is still inside it, while
+	a row at or past that end is outside the request and ignored. The caller
+	takes the failed-request path and stores nothing.
 */
 func offGridRow(source string, w fillWindow, res fillResult) error {
 	starts := make([]int64, 0, len(res.Candles)+len(res.Pending)+len(res.Rejected))
@@ -812,8 +847,8 @@ func offGridRow(source string, w fillWindow, res fillResult) error {
 	starts = append(starts, res.Pending...)
 	starts = append(starts, res.Rejected...)
 	for _, ts := range starts {
-		if ts < w.From || ts > w.To {
-			continue /* outside the window: not an answer for a start of it */
+		if ts < w.From || ts >= w.To+w.Step {
+			continue /* outside the requested interval: not an answer for a start of it */
 		}
 		if (ts-w.From)%w.Step == 0 {
 			continue

@@ -2,9 +2,11 @@ package main
 
 // Regression tests for the PR 50 CodeRabbit findings on the price archive's
 // gap filler: a row the window cannot place is a malformed answer, not a "no
-// row" answer; the retry priority belongs to the request window the source
-// will actually ask, not to the whole gap; and the plan is rebuilt from the
-// live gaps when another fill changes a window under it.
+// row" answer, and the grid check runs to the end of the last interval; the
+// retry priority belongs to the request window the source will actually ask,
+// not to the whole gap; the plan is rebuilt from the live gaps when another
+// fill changes a window under it, and a window a request was already sent for
+// is not asked again in the same run.
 
 import (
 	"testing"
@@ -243,5 +245,107 @@ func TestGapFillReranksAfterAnotherSourceChangesTheGap(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatal("the daily start the source rejected was asked again inside the remaining allowance")
+	}
+}
+
+// The request covers the whole last interval, so a row a second past the last
+// start is still inside it: the answer is malformed, and the start is not
+// recorded as a durable "no row" answer. A row at or past the end of that
+// interval is outside the request and dropped.
+func TestGapFillChecksTheGridToTheEndOfTheLastInterval(t *testing.T) {
+	db := priceArchiveDB(t)
+	now := func() time.Time { return keysNow }
+	/* a one-slot request from 10:00 up to 11:00 */
+	w := fillWindow{TF: "1h", Step: 3600, From: slotH(8), To: slotH(8)}
+	run := &gapFillRun{Stored: map[string]int{}, Disabled: map[string]string{}}
+	late := gapSource{name: sourceBittensorAI, refresh: true, maxSlots: 10,
+		timeframes: map[string]bool{"1h": true},
+		fetch: func(w fillWindow, ask func() error) (fillResult, error) {
+			if err := ask(); err != nil {
+				return fillResult{}, err
+			}
+			return fillResult{Candles: []priceCandle{{T: w.From + 1, Open: 2, High: 3, Low: 1, Close: 2}}}, nil
+		}}
+	if _, err := fillOne(db, late, w, now, noSleep, run); err == nil {
+		t.Fatal("a row one second past the last start was read as an answer for it")
+	}
+	if n := countCandles(t, db, "1h"); n != 0 {
+		t.Fatalf("the archive holds %d rows from the off-grid answer, want none", n)
+	}
+	var checks int
+	if err := db.QueryRow(`SELECT count(*) FROM price_slot_checks WHERE timeframe = '1h' AND ts = ? AND source = ?`,
+		slotH(8), sourceBittensorAI).Scan(&checks); err != nil {
+		t.Fatal(err)
+	}
+	if checks != 0 {
+		t.Fatal("the off-grid answer was recorded as a durable no-row answer")
+	}
+
+	/* a row at the end of the last interval is outside the request */
+	beyond := gapSource{name: sourceGecko, refresh: true, maxSlots: 10,
+		timeframes: map[string]bool{"1h": true},
+		fetch: func(w fillWindow, ask func() error) (fillResult, error) {
+			if err := ask(); err != nil {
+				return fillResult{}, err
+			}
+			return fillResult{Candles: []priceCandle{
+				{T: w.From, Open: 2, High: 3, Low: 1, Close: 2},
+				{T: w.To + w.Step, Open: 2, High: 3, Low: 1, Close: 2},
+			}}, nil
+		}}
+	got, err := fillOne(db, beyond, w, now, noSleep, run)
+	if err != nil {
+		t.Fatalf("a row at the end of the last interval was read as a malformed answer: %v", err)
+	}
+	if len(got) != 1 || !got[slotH(8)] {
+		t.Fatalf("stored %v, want the requested start", got)
+	}
+}
+
+// A start a request was already sent for is not asked again in the same run:
+// when another fill changes the next window and the plan is rebuilt, the rest
+// of the allowance must reach the window this run has not tried yet.
+func TestGapFillDoesNotAskARequestedWindowTwiceInOneRun(t *testing.T) {
+	hourlyWindow(t)
+	db := priceArchiveDB(t)
+	storeHours(t, db, allButHours(5, 7, 9)...)
+	/* two requests are left in the allowance */
+	for i := 0; i < sourceDailyBudget-2; i++ {
+		logRequests(t, db, sourceBittensorAI, keysNow, 1)
+	}
+	var asked []int64
+	src := gapSource{name: sourceBittensorAI, refresh: true, maxSlots: 1,
+		timeframes: map[string]bool{"1h": true},
+		fetch: func(w fillWindow, ask func() error) (fillResult, error) {
+			if w.From == slotH(7) {
+				/* the warmer stores this window while the run waits */
+				storeHours(t, db, 7)
+			}
+			if err := ask(); err != nil {
+				return fillResult{}, err
+			}
+			asked = append(asked, w.From)
+			if w.From == slotH(5) {
+				/* the source holds the interval but its row can still change */
+				return fillResult{Pending: []int64{w.From}}, nil
+			}
+			return fillResult{Candles: []priceCandle{{T: w.From, Open: 2, High: 3, Low: 1, Close: 2}}}, nil
+		}}
+	run, err := runGapFill(db, []gapSource{src}, func() time.Time { return keysNow }, noSleep)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(asked) != 2 || asked[0] != slotH(5) || asked[1] != slotH(9) {
+		t.Fatalf("asked %v, want the untried window %d after the pending one", asked, slotH(9))
+	}
+	if run.Requests != 2 {
+		t.Fatalf("requests = %d, want the two the allowance holds", run.Requests)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM price_candles WHERE timeframe = '1h' AND ts = ?`, slotH(9)).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("the untried window stored %d rows, want 1", n)
 	}
 }

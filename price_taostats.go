@@ -21,6 +21,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -28,6 +29,7 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -212,6 +214,16 @@ func parseTaostatsPools(poolsRaw []byte, rates taostatsRateRead, w fillWindow, n
 	return res, nil
 }
 
+/*
+taostatsResponseNow is when a Taostats response arrived. The read clock is fixed
+
+	when a window read starts, so a Retry-After must be measured from here
+	instead: a page that answers 120 seconds into a read must park the host for
+	120 seconds, not for the 90 the read clock would leave. Tests inject a fixed
+	arrival.
+*/
+var taostatsResponseNow = func(time.Time) time.Time { return time.Now() }
+
 /* taostatsGet sends one gated request with the Taostats headers */
 func taostatsGet(client *http.Client, key, base string, q url.Values, what string, ask func() error, now time.Time) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, base+"?"+q.Encode(), nil)
@@ -239,10 +251,14 @@ func taostatsGet(client *http.Client, key, base string, q url.Values, what strin
 		return nil, err
 	}
 	defer resp.Body.Close()
+	/* a wait starts when the answer arrives, not when the window read did:
+	   the read clock is fixed at its start, and a page can answer a minute
+	   into it */
+	respAt := taostatsResponseNow(now)
 	if resp.StatusCode != http.StatusOK {
-		e := classifySourceResponse(sourceTaostats, resp, now)
+		e := classifySourceResponse(sourceTaostats, resp, respAt)
 		e.Detail = what + ": " + e.Detail
-		taostatsPublishCooldown(host, e, now)
+		taostatsPublishCooldown(host, e, respAt)
 		sourceTelemetry.record("rest:taostats", sanitizeHost(base), "api", dur, e, now)
 		return nil, e
 	}
@@ -251,9 +267,9 @@ func taostatsGet(client *http.Client, key, base string, q url.Values, what strin
 		sourceTelemetry.record("rest:taostats", sanitizeHost(base), "api", dur, err, now)
 		return nil, err
 	}
-	if e := classifySourceBodyRateLimit(sourceTaostats, resp.Header, raw, now); e != nil {
+	if e := classifySourceBodyRateLimit(sourceTaostats, resp.Header, raw, respAt); e != nil {
 		e.Detail = what + ": " + e.Detail
-		taostatsPublishCooldown(host, e, now)
+		taostatsPublishCooldown(host, e, respAt)
 		sourceTelemetry.record("rest:taostats", sanitizeHost(base), "api", dur, e, now)
 		return nil, e
 	}
@@ -266,12 +282,14 @@ taostatsPublishCooldown shares a rate-limit answer with both history paths.
 
 	The SN25 window read and the TAO/USD history read ask the same endpoint, so
 	the host registry is the one place both check before reserving a request.
+	at is when the answer arrived, so the wait a relative Retry-After asks for
+	starts then and not when the window read did.
 */
-func taostatsPublishCooldown(host string, e *sourceFetchError, now time.Time) {
+func taostatsPublishCooldown(host string, e *sourceFetchError, at time.Time) {
 	if e == nil || e.RetryAfter <= 0 {
 		return
 	}
-	restCooldowns.set(host, now.Add(e.RetryAfter))
+	restCooldowns.set(host, at.Add(e.RetryAfter))
 }
 
 /*
@@ -320,16 +338,18 @@ func fetchTaostatsWindow(client *http.Client, key string, w fillWindow, ask func
 	   and one page holds only taostatsLimit of them: a window of daily samples
 	   spans more points than that, so the pages are read until the points
 	   reach the window end instead of stopping at the first page and leaving
-	   every sample past it pending for good */
+	   every sample past it pending for good. A read the source's allowance cut
+	   short keeps its place, so a later run continues it instead of paying
+	   again for the pages this one bought. */
 	skew := int64(taostatsRateMaxSkew / time.Second)
-	windowEnd := w.To + w.Step - 1 + skew
+	rate := taostatsRateResume(w.TF, w.From-skew, w.To+w.Step-1+skew)
 	r := url.Values{}
 	r.Set("asset", "TAO")
-	r.Set("timestamp_start", strconv.FormatInt(w.From-skew, 10))
-	r.Set("timestamp_end", strconv.FormatInt(windowEnd, 10))
+	r.Set("timestamp_start", strconv.FormatInt(rate.from, 10))
+	r.Set("timestamp_end", strconv.FormatInt(rate.to, 10))
 	r.Set("order_dir", "asc")
 	r.Set("limit", strconv.Itoa(taostatsLimit))
-	rates, err := taostatsRatePages(client, key, r, windowEnd, ask, now)
+	rates, err := taostatsRatePages(client, key, r, w.TF, rate, ask, now)
 	if err != nil {
 		return fillResult{}, err
 	}
@@ -337,27 +357,182 @@ func fetchTaostatsWindow(client *http.Client, key string, w fillWindow, ask func
 }
 
 /*
-taostatsRatePages reads the TAO/USD points of one pool window page by page and
-returns them as one answer, with how far the read got. A page that fills the
-published limit can end before the window does, so the read continues while the
-points are short of the window end, the page carries another page, and the page
-budget lasts. A short page, an explicit terminal page or a point that reaches
-the window end ends the read and marks it complete. A full page with no
-pagination object is not an end: it may be cut before the window does, so the
-next page is asked while the budget lasts, and a read the budget stops short is
-incomplete: a later page may hold a point closer to a sample near the cut, so
-the matcher leaves those samples pending instead of pricing them with the
-nearest point fetched.
+taostatsRatePlace is where a rate read stopped: the bounds its page numbers
+
+	belong to, the page to ask next and the points already read. A window that
+	needs more pages than one run's allowance can buy keeps its place, so the
+	next run continues the read instead of paying again for the same pages.
 */
-func taostatsRatePages(client *http.Client, key string, q url.Values, windowEnd int64, ask func() error, now time.Time) (taostatsRateRead, error) {
-	var rows []json.RawMessage
-	var newest int64
-	var complete bool
-	page := 1
+type taostatsRatePlace struct {
+	from, to int64
+	page     int
+	rows     []json.RawMessage
+	newest   int64
+	gen      uint64
+}
+
+/* the most rate places kept per timeframe: a stalled window keeps its place */
+const taostatsRatePlaceKeep = 3
+
+var taostatsRatePlaces = struct {
+	mu   sync.Mutex
+	byTF map[string]map[int64]*taostatsRatePlace
+	gen  uint64
+}{byTF: map[string]map[int64]*taostatsRatePlace{}}
+
+/* taostatsRateStart is where a rate read begins */
+type taostatsRateStart struct {
+	from, to int64 /* the bounds the page numbers belong to */
+	page     int
+	rows     []json.RawMessage
+	newest   int64
+}
+
+/*
+taostatsRateResume returns the place saved for this read: the page to ask, the
+
+	points already read and the start they were read from. A saved place is
+	resumed while it starts at or before this read and its points reach this
+	read's start: its page numbers belong to that start, the pages are read in
+	ascending time, and page N continues right after the newest point saved, so
+	the read pays for no page twice. A window whose first start was stored by
+	another fill, or whose end moved on, still continues where the read stopped.
+	A read that needs points before the saved ones, or whose start sits past
+	them, cannot use those page numbers and starts from page one over points it
+	never read.
+*/
+func taostatsRateResume(tf string, from, to int64) taostatsRateStart {
+	taostatsRatePlaces.mu.Lock()
+	defer taostatsRatePlaces.mu.Unlock()
+	var best *taostatsRatePlace
+	for _, p := range taostatsRatePlaces.byTF[tf] {
+		if from < p.from || p.newest < from {
+			continue
+		}
+		if best == nil || p.gen > best.gen {
+			best = p
+		}
+	}
+	if best == nil {
+		return taostatsRateStart{from: from, to: to, page: 1}
+	}
+	return taostatsRateStart{from: best.from, to: to, page: best.page,
+		rows: append([]json.RawMessage(nil), best.rows...), newest: best.newest}
+}
+
+/*
+taostatsRateSave keeps where a read stopped, unless a place already saved for
+
+	the same bounds is further along: two fills of one window cannot move the
+	place back
+*/
+func taostatsRateSave(tf string, from, to int64, page int, rows []json.RawMessage, newest int64) {
+	taostatsRatePlaces.mu.Lock()
+	defer taostatsRatePlaces.mu.Unlock()
+	if taostatsRatePlaces.byTF[tf] == nil {
+		taostatsRatePlaces.byTF[tf] = map[int64]*taostatsRatePlace{}
+	}
+	if old, ok := taostatsRatePlaces.byTF[tf][from]; ok && old.to == to && old.page >= page {
+		return
+	}
+	taostatsRatePlaces.gen++
+	taostatsRatePlaces.byTF[tf][from] = &taostatsRatePlace{
+		from: from, to: to, page: page,
+		rows:   append([]json.RawMessage(nil), rows...),
+		newest: newest, gen: taostatsRatePlaces.gen,
+	}
+	/* a stalled window keeps its place, so the kept set must not grow with
+	   every window ever tried: the oldest place goes first */
+	for len(taostatsRatePlaces.byTF[tf]) > taostatsRatePlaceKeep {
+		oldest, oldestGen := int64(0), uint64(0)
+		first := true
+		for w, p := range taostatsRatePlaces.byTF[tf] {
+			if first || p.gen < oldestGen {
+				oldest, oldestGen, first = w, p.gen, false
+			}
+		}
+		delete(taostatsRatePlaces.byTF[tf], oldest)
+	}
+}
+
+/* taostatsRateForget drops the place of a read that reached the window end */
+func taostatsRateForget(tf string, from int64) {
+	taostatsRatePlaces.mu.Lock()
+	delete(taostatsRatePlaces.byTF[tf], from)
+	taostatsRatePlaces.mu.Unlock()
+}
+
+/* taostatsRateForgetAll drops every place: the tests start from none */
+func taostatsRateForgetAll() {
+	taostatsRatePlaces.mu.Lock()
+	taostatsRatePlaces.byTF = map[string]map[int64]*taostatsRatePlace{}
+	taostatsRatePlaces.mu.Unlock()
+}
+
+/* taostatsRateRows assembles the points of a read into one answer */
+func taostatsRateRows(rows []json.RawMessage) []byte {
+	var buf bytes.Buffer
+	buf.WriteString(`{"data":[`)
+	for i, row := range rows {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		buf.Write(row)
+	}
+	buf.WriteString(`]}`)
+	return buf.Bytes()
+}
+
+/*
+taostatsRateNotSent tells whether a page was refused before it was sent: the
+
+	source's gate closed, or the shared host wait stopped it
+*/
+func taostatsRateNotSent(err error) bool {
+	if errors.Is(err, errGateClosed) {
+		return true
+	}
+	var rl *restRateLimitedError
+	return errors.As(err, &rl)
+}
+
+/*
+taostatsRatePages reads the TAO/USD points of one pool window page by page and
+
+	returns them as one answer, with how far the read got. A page that fills the
+	published limit can end before the window does, so the read continues while
+	the points are short of the window end, the page carries another page, and
+	the page budget lasts. A short page, an explicit terminal page or a point
+	that reaches the window end ends the read and marks it complete. A full page
+	with no pagination object is not an end: it may be cut before the window
+	does, so the next page is asked while the budget lasts, and a read the
+	budget stops short is incomplete: a later page may hold a point closer to a
+	sample near the cut, so the matcher leaves those samples pending instead of
+	pricing them with the nearest point fetched.
+
+	The pages a read bought are never thrown away. A page the allowance, a block
+	or the shared wait refused is not a source failure: the points already read
+	still price the samples they reach, so they are returned as an incomplete
+	answer and the samples they cannot price stay pending. The place is saved
+	whenever a read stops before the window end, so the next run resumes at the
+	page it stopped at rather than paying again for the pages already read.
+*/
+func taostatsRatePages(client *http.Client, key string, q url.Values, tf string, start taostatsRateStart, ask func() error, now time.Time) (taostatsRateRead, error) {
+	rows, newest, page := start.rows, start.newest, start.page
+	var complete, dead bool
 	for fetched := 0; fetched < taostatsRateMaxPages; fetched++ {
 		q.Set("page", strconv.Itoa(page))
 		raw, err := taostatsGet(client, key, taostatsPriceURL, q, "tao price", ask, now)
 		if err != nil {
+			/* the pages already paid for are kept for the run that reads the
+			   rest: a refused page is retried from the place, not from the
+			   first page */
+			if len(rows) > 0 {
+				taostatsRateSave(tf, start.from, start.to, page, rows, newest)
+			}
+			if len(rows) > 0 && taostatsRateNotSent(err) {
+				return taostatsRateRead{raw: taostatsRateRows(rows), newest: newest}, nil
+			}
 			return taostatsRateRead{}, err
 		}
 		var body struct {
@@ -367,16 +542,19 @@ func taostatsRatePages(client *http.Client, key string, q url.Values, windowEnd 
 			} `json:"pagination"`
 		}
 		if err := json.Unmarshal(bytes.TrimSpace(raw), &body); err != nil {
+			taostatsRateSave(tf, start.from, start.to, page, rows, newest)
 			return taostatsRateRead{}, fmt.Errorf("taostats tao price: %w", err)
 		}
 		/* a 200 that carries no point list is a failed read, not the end of the
 		   window: a zero-length answer would mark the read complete and the
 		   matcher would price samples from the points of the first page only */
 		if len(body.Data) == 0 || string(bytes.TrimSpace(body.Data)) == "null" {
+			taostatsRateSave(tf, start.from, start.to, page, rows, newest)
 			return taostatsRateRead{}, fmt.Errorf("taostats tao price: response has no point list")
 		}
 		var pageRows []json.RawMessage
 		if err := json.Unmarshal(body.Data, &pageRows); err != nil {
+			taostatsRateSave(tf, start.from, start.to, page, rows, newest)
 			return taostatsRateRead{}, fmt.Errorf("taostats tao price: %w", err)
 		}
 		prevNewest := newest
@@ -388,7 +566,7 @@ func taostatsRatePages(client *http.Client, key string, q url.Values, windowEnd 
 			complete = true /* a short page reaches the end of the window */
 			break
 		}
-		if newest >= windowEnd {
+		if newest >= start.to {
 			complete = true /* the points reach the window end */
 			break
 		}
@@ -399,6 +577,7 @@ func taostatsRatePages(client *http.Client, key string, q url.Values, windowEnd 
 			   move the newest point is the same page again, so no later page
 			   is reachable and the read stays incomplete. */
 			if newest <= prevNewest {
+				dead = true
 				break
 			}
 			page++
@@ -413,20 +592,20 @@ func taostatsRatePages(client *http.Client, key string, q url.Values, windowEnd 
 			   later page is reachable, so the read stays incomplete and a
 			   bucket cut at this page keeps its samples pending instead of
 			   being priced with the nearest point fetched so far */
+			dead = true
 			break
 		}
 		page = *body.Pagination.NextPage
 	}
-	var buf bytes.Buffer
-	buf.WriteString(`{"data":[`)
-	for i, row := range rows {
-		if i > 0 {
-			buf.WriteByte(',')
-		}
-		buf.Write(row)
+	switch {
+	case complete:
+		taostatsRateForget(tf, start.from)
+	case !dead && len(rows) > 0:
+		/* the page budget stopped the read: keep the place so the next run
+		   resumes there instead of paying again for these pages */
+		taostatsRateSave(tf, start.from, start.to, page, rows, newest)
 	}
-	buf.WriteString(`]}`)
-	return taostatsRateRead{raw: buf.Bytes(), complete: complete, newest: newest}, nil
+	return taostatsRateRead{raw: taostatsRateRows(rows), complete: complete, newest: newest}, nil
 }
 
 /* taostatsNewestStamp is the newest timestamp of a page, zero when none parses */
