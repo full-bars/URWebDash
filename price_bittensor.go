@@ -40,14 +40,13 @@ func (f *flexNum) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	v, err := strconv.ParseFloat(s, 64)
-	if !finite(v) {
-		/* "Inf", "NaN" and an out-of-range "1e999" parse without a plain
-		   error; none of them is a price, so the field reads as unset and only
-		   its own row is skipped */
+	if err != nil || !finite(v) {
+		/* "N/A", "Inf", "NaN" and an out-of-range "1e999" are unusable values,
+		   not a broken answer: the field reads as unset and the row classifier
+		   drops only the candle that carries it. Failing the decode here would
+		   discard every usable row of the same response, and a row that cannot
+		   be stored must stay askable rather than be answered for. */
 		return nil
-	}
-	if err != nil {
-		return err
 	}
 	f.v, f.ok = v, true
 	return nil

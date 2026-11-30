@@ -34,13 +34,13 @@ func TestTaoColumnAfterAlterFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	dup := errors.New("duplicate column name: endpoint")
-	if err := taoColumnAfterAlterFailed(db, "endpoint", dup); err == nil {
+	if err := taoColumnAfterAlterFailed(db, "tao_price_candles", "endpoint", dup); err == nil {
 		t.Fatal("a missing column was treated as migrated")
 	}
 	if _, err := db.Exec(`ALTER TABLE tao_price_candles ADD COLUMN endpoint TEXT NOT NULL DEFAULT ''`); err != nil {
 		t.Fatal(err)
 	}
-	if err := taoColumnAfterAlterFailed(db, "endpoint", dup); err != nil {
+	if err := taoColumnAfterAlterFailed(db, "tao_price_candles", "endpoint", dup); err != nil {
 		t.Fatalf("a column the other service added was an error: %v", err)
 	}
 }
