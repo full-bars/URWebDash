@@ -79,7 +79,10 @@ func pageInitialPaint(t *testing.T, page string) string {
 	return sliceBetween(t, page, "const series=", "const payTable=")
 }
 
-func runNode(t *testing.T, node, harness string) {
+// runNode runs a page-logic harness and returns its combined output. A caller
+// that needs proof the harness ran to the end must check a completion marker:
+// an unresolved promise lets Node exit 0 with the last assertions unrun.
+func runNode(t *testing.T, node, harness string) string {
 	t.Helper()
 	script := filepath.Join(t.TempDir(), "page_logic.js")
 	if err := os.WriteFile(script, []byte(harness), 0o600); err != nil {
@@ -94,6 +97,7 @@ func runNode(t *testing.T, node, harness string) {
 	if err != nil || strings.Contains(string(out), "FAIL") {
 		t.Fatalf("page logic failed:\n%s", out)
 	}
+	return string(out)
 }
 
 func readPage(t *testing.T) string {

@@ -50,7 +50,7 @@ func TestMarketsCRPR50FrontendFixes(t *testing.T) {
 	taoJS := sliceBetween(t, indexHTML, "/* ---- tao markets ---- */", "/* ---- end tao markets ---- */")
 	stylesJS := sliceBetween(t, indexHTML, "/* ---- markets styles ---- */", "/* ---- end markets styles ---- */")
 
-	runNode(t, node, escFn+`
+	runNodeOut := runNode(t, node, escFn+`
 const assert = require('node:assert/strict');
 const TZ = 'UTC';
 
@@ -301,8 +301,13 @@ function makeCandles(tf, step, count, baseTs, closeStart, src){
     MK_RANGE = '24h';
     const p7 = mkLoad();
     dArch7.resolve({ok: true, status: 200, json: async () => ({timeframe: '1h', stepSeconds: 3600, candles: []})});
-    /* start p8 only once p7's history request is really in flight */
-    assert.equal(await hist7Seen.promise, '/api/price-history?range=24h', 'p7 must reach the history branch before p8 starts');
+    /* start p8 only once p7's history request is really in flight. Racing the
+       wait against p7 itself fails loudly when the fallback never starts. */
+    const hist7Branch = await Promise.race([
+      hist7Seen.promise,
+      p7.then(() => 'p7 finished without a history request')
+    ]);
+    assert.equal(hist7Branch, '/api/price-history?range=24h', 'p7 must reach the history branch before p8 starts: ' + hist7Branch);
     const p8 = mkLoad();
     fakeNow += 2000;
     const loadedAt8 = fakeNow;
@@ -889,8 +894,153 @@ function makeCandles(tf, step, count, baseTs, closeStart, src){
       'healthy TAO live bar names a failure');
   }
 
+  /* =========================================================================
+     7. Finding 5: a failed hourly summary keeps the range's daily archive
+     ========================================================================= */
+  {
+    const daily = {timeframe: '1d', stepSeconds: 86400, candles: makeCandles('1d', 86400, 30, nowSec, 1.5)};
+    const hourly = {timeframe: '1h', stepSeconds: 3600, candles: makeCandles('1h', 3600, 24, nowSec, 1.6)};
+    const serve = (one, hour) => {
+      const seen = [];
+      fetchHandler = url => {
+        seen.push(url);
+        if (url === '/api/price-archive?timeframe=1d') return one();
+        if (url === '/api/price-archive?timeframe=1h') return hour();
+        throw new Error('unexpected url: ' + url);
+      };
+      return seen;
+    };
+    const ok = d => Promise.resolve({ok: true, status: 200, json: async () => d});
+    const bad = () => Promise.resolve({ok: false, status: 503, json: async () => ({})});
+
+    MK.arch = {}; MK.hist = {}; MK.err = ''; MK.hiloErr = ''; MK.loadedAt = 0;
+    MK.view = null; MK.raw = null; MK.now = nowSec; MK_RANGE = '30d';
+    MS_STYLE = 'terminal'; /* Compare would ask for its own TAO archive on every render */
+    let seen = serve(() => ok(daily), bad);
+    await mkLoad();
+    assert.equal(MK.arch['1d'] && MK.arch['1d'].candles.length, 30, 'a failed hourly summary discarded the daily archive');
+    assert.equal(MK.err, '', 'a failed hourly summary reported an archive error over a valid daily series');
+    assert.equal(MK.hiloErr, 'Could not load the hourly intervals.', 'the hourly failure must be recorded on the 24h strip');
+    assert.ok(MK.view && MK.view.source === 'archive' && MK.view.tf === '1d' && MK.view.rows.length > 0,
+      '30d must keep drawing the stored daily series: ' + JSON.stringify([MK.view && MK.view.source, MK.view && MK.view.tf, MK.view && MK.view.rows.length]));
+    assert.equal(els['mk-hilo-sub'].textContent, 'Could not load the hourly intervals.', 'the strip must name the hourly failure: ' + els['mk-hilo-sub'].textContent);
+    assert.equal(els['mk-hi'].textContent, '—', 'an unavailable hourly read must not invent a 24h high');
+    assert.ok(!seen.includes('/api/price-history?range=30d'), 'the daily archive is served without a cache request');
+
+    /* a later successful hourly read clears the strip error */
+    seen = serve(() => ok(daily), () => ok(hourly));
+    await mkLoad();
+    assert.equal(MK.hiloErr, '', 'a successful hourly read must clear the strip error');
+    assert.equal(MK.arch['1h'].candles.length, 24);
+    assert.equal(els['mk-hilo-sub'].textContent, 'Last 24h, 24 stored hourly intervals', 'the strip recovers: ' + els['mk-hilo-sub'].textContent);
+
+    /* the selected range failing is still an archive error, and the hourly read is kept */
+    MK.arch = {}; MK.err = ''; MK.hiloErr = '';
+    seen = serve(bad, () => ok(hourly));
+    await mkLoad();
+    assert.equal(MK.err, 'Could not load the price archive.', 'a failed range archive must still be reported');
+    assert.equal(MK.arch['1d'], undefined, 'a failed range archive must not fabricate daily rows');
+    assert.equal(MK.arch['1h'].candles.length, 24, 'a failed range archive must not discard the hourly read');
+    assert.ok(!seen.includes('/api/price-history?range=30d'), 'a failed range archive must not spend a cache request');
+  }
+
+  /* =========================================================================
+     8. Finding 4: one in-flight live read per feed, released at a deadline
+     ========================================================================= */
+  {
+    document.hidden = false;
+    const priceLive = () => ({ok: true, status: 200, json: async () => ({
+      points: [{t: nowSec - 60, close: 0.42, source: 'bittensor-rpc (OnFinality)'}],
+      intervalSeconds: 5, pool: {active: 'OnFinality'}
+    })});
+
+    /* price feed: a tick that lands mid-read joins it instead of superseding it */
+    MK.live = []; MK.liveLoaded = false; MK.liveErr = false; MK.liveSeq = 0; MK.liveLoading = false;
+    LIVE_READ_DEADLINE = 15000;
+    const dLive = deferred();
+    let priceCalls = 0;
+    fetchHandler = url => {
+      if (url !== '/api/price-live?watch=1') throw new Error('unexpected url: ' + url);
+      priceCalls++;
+      return dLive.promise;
+    };
+    const lp1 = mkLoadLive();
+    const lp2 = mkLoadLive();
+    assert.equal(priceCalls, 1, 'a second live tick superseded the read already in flight');
+    dLive.resolve(priceLive());
+    await lp1; await lp2;
+    assert.equal(MK.liveLoaded, true, 'the one in-flight answer must be applied');
+    assert.equal(MK.live.length, 1, 'the in-flight answer must not be discarded as superseded');
+
+    /* the slot is free again, so the next tick reads once more */
+    priceCalls = 0;
+    fetchHandler = url => {
+      if (url !== '/api/price-live?watch=1') throw new Error('unexpected url: ' + url);
+      priceCalls++;
+      return Promise.resolve(priceLive());
+    };
+    await mkLoadLive();
+    assert.equal(priceCalls, 1, 'a settled read must release its slot');
+
+    /* a stalled read is abandoned at the deadline so the next tick makes progress */
+    LIVE_READ_DEADLINE = 20;
+    let stalled = true;
+    priceCalls = 0;
+    fetchHandler = url => {
+      if (url !== '/api/price-live?watch=1') throw new Error('unexpected url: ' + url);
+      priceCalls++;
+      return stalled ? new Promise(() => {}) : Promise.resolve(priceLive());
+    };
+    const stalledReq = mkLoadLive();
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(MK.liveLoading, false, 'a stalled live read must release its loading slot at the deadline');
+    assert.equal(MK.liveErr, true, 'a stalled live read must report a failed refresh');
+    stalled = false;
+    await mkLoadLive();
+    assert.equal(priceCalls, 2, 'the tick after the deadline must start a new read');
+    assert.equal(MK.liveErr, false, 'the recovered read must clear the failure');
+    await stalledReq;
+    LIVE_READ_DEADLINE = 15000;
+
+    /* TAO feed: the same one-in-flight rule */
+    TAO.live = []; TAO.liveLoaded = false; TAO.liveErr = false; TAO.liveSeq = 0; TAO.liveLoading = false; TAO.view = null;
+    const dTao = deferred();
+    let taoCalls = 0;
+    fetchHandler = url => {
+      if (url !== '/api/tao-live?watch=1') throw new Error('unexpected url: ' + url);
+      taoCalls++;
+      return dTao.promise;
+    };
+    const ltp1 = taoLoadLive();
+    const ltp2 = taoLoadLive();
+    assert.equal(taoCalls, 1, 'a second TAO live tick superseded the read already in flight');
+    dTao.resolve({ok: true, status: 200, json: async () => ({
+      points: [{t: nowSec - 60, close: 280, source: 'coingecko'}],
+      current: {t: nowSec, close: 280, source: 'coingecko'},
+      intervalSeconds: 5, lastCheckedAt: nowSec, lastChangedAt: nowSec - 60
+    })});
+    await ltp1; await ltp2;
+    assert.equal(TAO.liveLoaded, true, 'the one in-flight TAO answer must be applied');
+    assert.equal(TAO.live.length, 1, 'the in-flight TAO answer must not be discarded as superseded');
+  }
+
   Date.now = origDateNow;
-  console.log('ok');
+  console.log('cr-pr50-ok');
 })().catch(e => { Date.now = origDateNow; console.error(e); process.exitCode = 1; });
 `)
+	if !nodeReachedMarker(runNodeOut, "cr-pr50-ok") {
+		t.Fatalf("the page harness exited before its completion marker:\n%s", runNodeOut)
+	}
+}
+
+// nodeReachedMarker reports whether the harness printed marker on its own line.
+// Without it an unresolved promise lets Node exit 0 with the remaining
+// assertions unrun, which would read as a pass.
+func nodeReachedMarker(out, marker string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) == marker {
+			return true
+		}
+	}
+	return false
 }
