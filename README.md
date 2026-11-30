@@ -27,7 +27,7 @@ Self-hosted wallet and payout stats dashboard for [URnetwork](https://ur.io) pro
 - Dynamic data stats header: live row counts, date ranges, and polling timestamps instead of a hardcoded snapshot
 - Dynamic epoch subtitle showing the live epoch number and completion percentage
 - Synchronized manual Refresh button that refreshes epoch data, dashboard data, and traffic stats together
-- Auto-refresh: data stats every 20s, payout stats every 5m
+- Auto-refresh: dashboard data every 15s, payout stats every 5m
 
 ## Install
 
@@ -208,6 +208,7 @@ Environment variables:
 | `UPDATE_CHECK` | `on` | Set to `off` to disable automatic release checks |
 | `STATS_INTERVAL` | `1h` | Polling interval, minimum 1m. The server reports served bytes about hourly, so a shorter interval mostly repeats the same figure |
 | `JWT_PATH` | `~/.urnetwork/jwt` | URnetwork session token file |
+| `URWEBDASH_HOME` | `~/.urwebdash` | Directory for dashboard-owned state: webhook URL, spike threshold, webhook style, timezone and the payout dedup store. `STATS_DB` overrides the database path inside it |
 | `STATS_DB` | `~/.urwebdash/wallet_stats.db` | SQLite database path |
 | `DISCORD_WEBHOOK_URL` | *(unset)* | Webhook for alerts, or `~/.urwebdash/discord_webhook` file (Docker: `/data/.urwebdash/discord_webhook`). Get one: Server Settings -> Integrations -> Webhooks. Also configurable in the dashboard under 🔔 Webhook; the env var wins if both are set |
 | `SPIKE_THRESHOLD` | `1GB` | Traffic delta per poll window (`STATS_INTERVAL`, one hour by default) that triggers an alert. An interval of another length is scaled to one window before it is compared. Accepts `500M`, `0.5G`, `1.5GB`, plain bytes |
@@ -215,6 +216,9 @@ Environment variables:
 | `PAYOUT_NOTIFY_STORE` | `~/.urwebdash/payout_notified.json` | Notification dedup store |
 | `HOST` | `127.0.0.1` | Listen address. Inside Docker set `0.0.0.0`; exposure is controlled by the port mapping |
 | `EPOCH_FIRST_V2` | `4` | First SN25 epoch that settled under the v2 payout model. Epochs at or after it are labelled `v2`, earlier ones `v1` |
+| `COINGECKO_API_KEY` | *(unset)* | Optional CoinGecko demo key for the TAO/USD history on the Markets page. Unkeyed requests work but share CoinGecko's public rate limit |
+| `PRICE_RPC` | `on` | Set to `off` to skip the live chain quote; Markets then shows the GeckoTerminal pool quote |
+| `BT_RPC_URL` | `https://entrypoint-finney.opentensor.ai:443` | Bittensor RPC endpoint for on-chain wallet and alpha reads |
 
 The dashboard asks GitHub's public releases API for the latest version about every 6 hours. The request carries nothing about the install beyond what any web request carries: GitHub sees the IP address. Set `UPDATE_CHECK=off` to stop it.
 
