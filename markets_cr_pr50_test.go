@@ -290,17 +290,19 @@ function makeCandles(tf, step, count, baseTs, closeStart, src){
 
     /* Superseded /api/price-history fallback must NOT write MK.hist or MK.err */
     const dArch7 = deferred(), dHist7 = deferred(), dArch8 = deferred();
+    const hist7Seen = deferred();
     MK.arch = {}; MK.hist = {}; MK.err = '';
     fetchHandler = url => {
       if (url === '/api/price-archive?timeframe=1h' && !dArch7.used) { dArch7.used = true; return dArch7.promise; }
-      if (url === '/api/price-history?range=24h') return dHist7.promise;
+      if (url === '/api/price-history?range=24h') { hist7Seen.resolve(url); return dHist7.promise; }
       if (url === '/api/price-archive?timeframe=1h') return dArch8.promise;
       throw new Error('unexpected url: ' + url);
     };
     MK_RANGE = '24h';
     const p7 = mkLoad();
     dArch7.resolve({ok: true, status: 200, json: async () => ({timeframe: '1h', stepSeconds: 3600, candles: []})});
-    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    /* start p8 only once p7's history request is really in flight */
+    assert.equal(await hist7Seen.promise, '/api/price-history?range=24h', 'p7 must reach the history branch before p8 starts');
     const p8 = mkLoad();
     fakeNow += 2000;
     const loadedAt8 = fakeNow;
@@ -393,6 +395,9 @@ function makeCandles(tf, step, count, baseTs, closeStart, src){
      ========================================================================= */
   {
     MS_STYLE = 'compare';
+    /* Compare only asks for the TAO archive while the Markets section is on
+       screen, so every Compare case below runs with it active */
+    document.getElementById('section-markets').classList.add('active');
     MS_TAO_ASKED = {};
     MS_TAO_SEQ = {};
     TAO.arch = {};
@@ -495,6 +500,83 @@ function makeCandles(tf, step, count, baseTs, closeStart, src){
     msRender();
     await new Promise(r => setImmediate(r));
     assert.equal(req30m, 1, 'Compare respects TAO.archAt set by taoLoad');
+
+    /* 3e. Compare only asks for the TAO archive while Markets is active; coming
+           back to Markets still refreshes data that went stale while away */
+    const marketsSec = document.getElementById('section-markets');
+    marketsSec.classList.remove('active');
+    let reqGate = 0;
+    fetchHandler = async url => {
+      if (url === '/api/tao-archive?timeframe=30m') {
+        reqGate++;
+        return {ok: true, status: 200, json: async () => ({timeframe: '30m', stepSeconds: 1800, candles: makeCandles('30m', 1800, 4, nowSec, 210, 'coingecko')})};
+      }
+      return {ok: true, status: 200, json: async () => ({})};
+    };
+    TAO.arch = {}; TAO.archAt = {}; TAO_COMMIT_AT = {}; MS_TAO_ASKED = {}; MS_TAO_SEQ = {};
+    MS.key = '';
+    msRender();
+    await new Promise(r => setImmediate(r));
+    assert.equal(reqGate, 0, 'Compare asked for the TAO archive while Markets was not active');
+    assert.equal(TAO.arch['30m'], undefined, 'inactive Compare stored TAO rows');
+
+    marketsSec.classList.add('active');
+    msRender();
+    await new Promise(r => setImmediate(r));
+    assert.equal(reqGate, 1, 'returning to Markets with stale TAO data must refresh it');
+    assert.equal(TAO.arch['30m'].candles.length, 4, 'returning to Markets stored the refreshed TAO rows');
+
+    /* 3f. Both loaders share one commit order per timeframe: a late older
+           answer must not replace newer rows or move the freshness stamp */
+    {
+      const dCmp = deferred(), dCard = deferred();
+      let calls = 0;
+      fetchHandler = url => {
+        if (url !== '/api/tao-archive?timeframe=30m') throw new Error('unexpected url: ' + url);
+        return ++calls === 1 ? dCmp.promise : dCard.promise;
+      };
+      TAO.arch = {}; TAO.archAt = {}; TAO_COMMIT_AT = {}; MS_TAO_ASKED = {}; MS_TAO_SEQ = {}; TAO.err = '';
+      TAO_RANGE = '24h';
+      MK_RANGE = '24h';
+      const cmpRows = {timeframe: '30m', stepSeconds: 1800, candles: makeCandles('30m', 1800, 5, nowSec, 100, 'coingecko')};
+      const cardRows = {timeframe: '30m', stepSeconds: 1800, candles: makeCandles('30m', 1800, 9, nowSec, 200, 'coingecko')};
+      const pCmp = msLoadTao('30m');   /* older request */
+      const pCard = taoLoad();          /* newer request for the same timeframe */
+      fakeNow += 1000;
+      const newerAt = fakeNow;
+      dCard.resolve({ok: true, status: 200, json: async () => cardRows});
+      await pCard;
+      assert.equal(TAO.arch['30m'].candles.length, 9, 'newer TAO card load stored its rows');
+      assert.equal(TAO.archAt['30m'], newerAt);
+      fakeNow += 1000;
+      dCmp.resolve({ok: true, status: 200, json: async () => cmpRows});
+      await pCmp;
+      assert.equal(TAO.arch['30m'].candles.length, 9, 'late older Compare answer overwrote newer TAO rows');
+      assert.equal(TAO.archAt['30m'], newerAt, 'late older Compare answer moved the freshness stamp');
+
+      /* reverse order: an older TAO card answer must not replace newer Compare rows */
+      const dCard2 = deferred(), dCmp2 = deferred();
+      calls = 0;
+      fetchHandler = url => {
+        if (url !== '/api/tao-archive?timeframe=30m') throw new Error('unexpected url: ' + url);
+        return ++calls === 1 ? dCard2.promise : dCmp2.promise;
+      };
+      TAO.arch = {}; TAO.archAt = {}; TAO_COMMIT_AT = {}; MS_TAO_ASKED = {}; MS_TAO_SEQ = {}; TAO.err = '';
+      const pCard2 = taoLoad();          /* older request */
+      const pCmp2 = msLoadTao('30m');    /* newer request for the same timeframe */
+      fakeNow += 1000;
+      const cmpAt = fakeNow;
+      dCmp2.resolve({ok: true, status: 200, json: async () => cmpRows});
+      await pCmp2;
+      assert.equal(TAO.arch['30m'].candles.length, 5, 'newer Compare load stored its rows');
+      assert.equal(TAO.archAt['30m'], cmpAt);
+      fakeNow += 1000;
+      dCard2.resolve({ok: true, status: 200, json: async () => cardRows});
+      await pCard2;
+      assert.equal(TAO.arch['30m'].candles.length, 5, 'late older TAO card answer overwrote newer Compare rows');
+      assert.equal(TAO.archAt['30m'], cmpAt, 'late older TAO card answer moved the freshness stamp');
+      assert.equal(TAO.err, '', 'a late older answer must not set an error over newer rows');
+    }
   }
 
   /* =========================================================================
@@ -585,11 +667,11 @@ function makeCandles(tf, step, count, baseTs, closeStart, src){
     assert.equal(document.activeElement, txWrap._rows[2]._link, 'focus restored to rebuilt extrinsic link inside swap-A');
     assert.deepEqual(LA, {kind: 'tx', key: 'swap-A'});
 
-    /* Focused swap disappears from top 15 -> clear LA, focus list container (.la-tx-list), reset readout */
+    /* Focused swap disappears from top 15 -> clear LA, focus persistent #la-tx-wrap, reset readout */
     TF.data = {...TF.data, trades: [swapNew, swapB]};
     renderLiveActivity();
     assert.deepEqual(LA, {kind: null, key: null}, 'LA cleared when focused swap disappears');
-    assert.equal(document.activeElement, txWrap._list, 'focus moved to list container (.la-tx-list)');
+    assert.equal(document.activeElement, txWrap, 'focus moved to the persistent #la-tx-wrap container');
     assert.ok(els['la-readout'].innerHTML.includes('Hover or focus any rolling window or swap row'), 'readout reset to default');
 
     /* Focus fallback swapB, then trades become empty -> clear LA, focus #la-tx-wrap */
@@ -637,6 +719,54 @@ function makeCandles(tf, step, count, baseTs, closeStart, src){
     renderLiveActivity();
     assert.deepEqual(LA, {kind: null, key: null}, 'LA cleared when focused window disappears');
     assert.equal(document.activeElement, winBox, 'focus moved to #la-windows container');
+
+    /* Two swaps in one transaction: each keeps its own key, highlight and readout */
+    const sharedA = {
+      id: '', t: nowSec - 30, timeIso: mkIso(nowSec - 30), block: 9609060, direction: 'buy',
+      alphaAmount: 5, taoAmount: 0.02, volumeUsd: 3.6, trader: '5TraderSHARED', pool: 'SN25 / TAO (0-25)',
+      txId: '9609060-0003', explorerUrl: 'https://taostats.io/extrinsic/9609060-0003',
+      source: 'geckoterminal pool 0-25/trades'
+    };
+    const sharedB = {...sharedA, direction: 'sell', alphaAmount: 7, taoAmount: 0.03};
+    TF.data = {...TF.data, trades: [sharedA, sharedB]};
+    LA = {kind: null, key: null}; LA_SIG = {win: '', tx: ''};
+    renderLiveActivity();
+    const sRows = txWrap._rows;
+    assert.notEqual(sRows[0].dataset.laTx, sRows[1].dataset.laTx, 'swaps sharing a txId must get distinct keys');
+    assert.equal(sRows[0].dataset.laTx, laSwapSig(sharedA));
+    assert.equal(sRows[1].dataset.laTx, laSwapSig(sharedB));
+    sRows[1].focus();
+    laPickTx(sRows[1].dataset.laTx);
+    assert.deepEqual(LA, {kind: 'tx', key: laSwapSig(sharedB)});
+    assert.equal(sRows[1].classList.contains('on'), true, 'picked swap is highlighted');
+    assert.equal(sRows[0].classList.contains('on'), false, 'the other swap in the same transaction is not highlighted');
+    assert.ok(els['la-readout'].innerHTML.includes('▼ SELL SN25 alpha'), 'readout follows the picked swap direction');
+    assert.ok(els['la-readout'].innerHTML.includes('7 α'), 'readout shows the picked swap amount');
+
+    /* A refresh keeps that swap selected by its own key, not by list position */
+    TF.data = {...TF.data, trades: [swapNew, sharedA, sharedB]};
+    renderLiveActivity();
+    assert.equal(document.activeElement, txWrap._rows[2], 'focus restored to the swap that shared a transaction');
+    assert.deepEqual(LA, {kind: 'tx', key: laSwapSig(sharedB)});
+    assert.equal(txWrap._rows[2].classList.contains('on'), true);
+    assert.equal(txWrap._rows[1].classList.contains('on'), false);
+
+    /* Rows that agree on every field are still distinct while shown, but a
+       rebuild must not guess which twin was selected */
+    const twin = {...sharedA};
+    TF.data = {...TF.data, trades: [twin, {...twin}]};
+    LA = {kind: null, key: null}; LA_SIG = {win: '', tx: ''};
+    renderLiveActivity();
+    assert.notEqual(txWrap._rows[0].dataset.laTx, txWrap._rows[1].dataset.laTx, 'identical twins still need distinct row keys');
+    txWrap._rows[1].focus();
+    laPickTx(txWrap._rows[1].dataset.laTx);
+    assert.equal(txWrap._rows[1].classList.contains('on'), true);
+    assert.equal(txWrap._rows[0].classList.contains('on'), false);
+    assert.ok(els['la-readout'].innerHTML.includes('▲ BUY SN25 alpha'));
+    TF.data = {...TF.data, trades: [swapNew, twin, {...twin}]};
+    renderLiveActivity();
+    assert.deepEqual(LA, {kind: null, key: null}, 'ambiguous twin selection must be dropped, not guessed');
+    assert.equal(document.activeElement, txWrap, 'focus falls back to #la-tx-wrap for indistinguishable swaps');
   }
 
   /* =========================================================================
@@ -662,6 +792,7 @@ function makeCandles(tf, step, count, baseTs, closeStart, src){
     TAO.arch = {}; TAO.archAt = {}; MS_TAO_ASKED = {}; MS_TAO_SEQ = {};
     MK_RANGE = '90d';
     MS_STYLE = 'terminal';
+    document.getElementById('section-markets').classList.add('active');
     await msSelectStyle('compare');
 
     assert.equal(MK_RANGE, '90d', 'Compare keeps 90d instead of falling back to 30d');

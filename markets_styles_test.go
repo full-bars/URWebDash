@@ -70,6 +70,8 @@ let D = {price: {}};
 const assert = (ok, msg) => { if (!ok) throw Error(msg); };
 const now = 1795867200; /* 2026-11-28 12:00 UTC */
 MK.now = now; TAO.now = now;
+/* Compare only asks for the TAO archive while Markets is on screen */
+document.getElementById('section-markets').classList.set.add('active');
 /* 24 hourly SN25 candles with 13:00 and 14:00 hours before now missing */
 const candles = [];
 for (let t = now - 24 * 3600; t < now; t += 3600) {
