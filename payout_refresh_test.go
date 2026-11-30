@@ -172,3 +172,63 @@ if(rows[0].innerHTML.includes('<img')) throw Error('token type reached the DOM a
 if(!rows[0].innerHTML.includes('&lt;img')) throw Error('token type not escaped: '+rows[0].innerHTML);
 `)
 }
+
+// A stalled payout read used to sit in front of the rest of the manual refresh,
+// so the button stayed disabled and the epochs and wallet reads never ran. The
+// read is now abandoned at its deadline, and a later normal read still lands.
+func TestPayoutReadDeadlineDoesNotStallRefresh(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	code := sliceBetween(t, indexHTML, "let payoutPolling=false", "/* balances live beside the coldkey")
+	refresh := funcBody(t, indexHTML, "async function fakeRefresh(")
+	runNode(t, node, `
+const assert=(ok,msg)=>{ if(!ok) throw Error(msg); };
+let PAY=[];
+let renders=0;
+function renderPayoutRows(){ renders++; }
+let dashCalls=0, epCalls=0;
+const refreshDashData=async()=>{ dashCalls++; };
+const epLiveStats=async()=>{ epCalls++; };
+let stall=true, aborts=0;
+const label='<span>Refresh</span>';
+const fetch=async(url,opts)=>{
+  if(url==='/api/refresh'||url==='/api/refresh-epochs') return {ok:true,json:async()=>({})};
+  if(url!=='/api/payout-stats') throw new Error('unexpected fetch '+url);
+  if(!stall) return {ok:true,json:async()=>({payments:[{amount:3,type:'USDC',chain:'SOL',completed:true,create:'2026-02-01'}]})};
+  return new Promise((res,rej)=>{
+    const sig=opts&&opts.signal;
+    if(sig) sig.addEventListener('abort',()=>{ aborts++; rej(new Error('aborted')); });
+  });
+};
+`+code+refresh+`
+
+(async()=>{
+  PAYOUT_READ_DEADLINE=40;
+  const btn={disabled:false,innerHTML:label};
+  /* a hard ceiling so a regression fails the test instead of hanging it */
+  let guardTimer=0;
+  const guard=new Promise(r=>{ guardTimer=setTimeout(()=>r(false),2000); });
+  const t0=Date.now();
+  const done=await Promise.race([fakeRefresh(btn).then(()=>true),guard]);
+  clearTimeout(guardTimer);
+  const took=Date.now()-t0;
+  assert(done,'the stalled payout read held the refresh button');
+  assert(took<2000,'the stalled payout read held the refresh for '+took+'ms');
+  assert(aborts===1,'the stalled read was not aborted: '+aborts);
+  assert(payoutPolling===false,'the stalled read stayed latched');
+  assert(btn.disabled===false,'the button was left disabled');
+  assert(btn.innerHTML===label,'the label was not restored: '+JSON.stringify(btn.innerHTML));
+  assert(dashCalls===1&&epCalls===1,'steps after the payout read were skipped');
+  assert(payoutReadAt===0,'a timed-out read must not count as fresh');
+  assert(payoutDue(Date.now())===true,'a timed-out read must stay due');
+  assert(PAY.length===0&&renders===0,'a timed-out read changed the table');
+
+  /* the read after the stall still updates the table */
+  stall=false;
+  await refreshPayoutData();
+  assert(PAY.length===1&&PAY[0].amount===3&&renders===1,'a normal read must still update the table: '+JSON.stringify(PAY));
+})().catch(e=>{console.error(e);process.exitCode=1});
+`)
+}

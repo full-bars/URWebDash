@@ -2745,6 +2745,10 @@ renderPayoutSummary();
    endpoint is re-read on the five-minute cadence the README documents and from
    the Refresh button, so a new payment appears without a reload. */
 let payoutPolling=false, payoutSig=null, payoutReadAt=0;
+/* A payout read that outlives the deadline is abandoned: a stalled response
+   must not hold the manual Refresh button disabled, nor leave the five-minute
+   cycle latched as in flight so no later read can start. */
+let PAYOUT_READ_DEADLINE=15000;
 /* /api/payout-stats speaks the coordinator's field names; the injected PAY and
    the table speak the page's. Read both, so one endpoint's shape cannot blank
    the table: a missing amount must stay missing, never become $0.00. */
@@ -2777,10 +2781,17 @@ function payoutDue(now){ return !payoutReadAt || (now||Date.now())-payoutReadAt>
 async function refreshPayoutData(){
   if(payoutPolling) return;
   payoutPolling=true;
+  let ctl=null, timer=0;
+  if(typeof AbortController==='function') ctl=new AbortController();
   try{
-    const res=await fetch('/api/payout-stats',{cache:'no-store'});
-    if(!res.ok) throw new Error('payout stats HTTP '+res.status);
-    const d=await res.json();
+    const read=fetch('/api/payout-stats',{cache:'no-store',signal:ctl?ctl.signal:undefined})
+      .then(r=>r.ok?r.json():Promise.reject(new Error('payout stats HTTP '+r.status)));
+    /* the abort covers the body as well as the headers, so a response that
+       stalled mid-body rejects here instead of holding the caller */
+    const late=new Promise((_,reject)=>{
+      timer=setTimeout(()=>{ if(ctl) ctl.abort(); reject(new Error('payout read timed out')); },PAYOUT_READ_DEADLINE);
+    });
+    const d=await Promise.race([read,late]);
     if(!d||!Array.isArray(d.payments)) throw new Error('invalid payout data');
     const rows=payRows(d.payments), sig=paySignature(rows);
     if(payoutSig===null) payoutSig=paySignature(payRows(PAY));
@@ -2790,8 +2801,11 @@ async function refreshPayoutData(){
     payoutSig=sig;
     if(typeof renderPayoutRows==='function') renderPayoutRows();
   }catch(_){
-    /* a failed read leaves the last good rows in place, as before */
-  }finally{ payoutPolling=false; }
+    /* a failed or timed-out read leaves the last good rows in place, as before */
+  }finally{
+    clearTimeout(timer);
+    payoutPolling=false;
+  }
 }
 
 /* balances live beside the coldkey: respect hideBal and use money() so currency
@@ -6075,7 +6089,11 @@ function mkDownload(){
    low. The cache is asked only when the archive has no candle for the range.
    The two archive reads are independent: a failed hourly summary must not
    discard the range's own archive, and a failed range archive must not hide
-   the hourly strip. */
+   the hourly strip. A dashboard tick that lands while a load for the same
+   range is still in flight must not restart it: the restart bumps MK.seq and
+   throws away the answer the first read is about to deliver. A changed range
+   still supersedes. */
+let MK_LOAD_PENDING=null, MK_LOAD_PENDING_RANGE='';
 function mkLoad(){
   const range=MK_RANGE, R=MK_RANGES[range], seq=++MK.seq;
   const get=u=>fetch(u,{cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)));
@@ -6094,7 +6112,7 @@ function mkLoad(){
       if(tf==='1h'&&R.tf!=='1h') MK.hiloErr='Could not load the hourly intervals.';
       return false;
     });
-  return Promise.all(tfs.map(load))
+  const req=Promise.all(tfs.map(load))
     .then(ok=>{
       if(seq!==MK.seq) return;
       if(!ok[0]){
@@ -6115,7 +6133,10 @@ function mkLoad(){
       if(seq!==MK.seq) return;
       MK.loadedAt=Date.now();
       if(seq===MK.seq) mkRender();
-    });
+    })
+    .finally(()=>{ if(MK_LOAD_PENDING===req){ MK_LOAD_PENDING=null; MK_LOAD_PENDING_RANGE=''; } });
+  MK_LOAD_PENDING=req; MK_LOAD_PENDING_RANGE=range;
+  return req;
 }
 /* One live read per feed. A read that outlives the deadline is abandoned so a
    stalled request cannot hold the five-second tick forever; an answer that
@@ -6240,7 +6261,9 @@ function renderMarkets(){
   mkRender();
   if(typeof renderTradeFlow==='function') renderTradeFlow();
   const el=document.getElementById('section-markets');
-  if(el&&el.classList&&el.classList.contains('active')&&Date.now()-MK.loadedAt>300000) mkLoad();
+  /* the tick must not restart the read that is already in flight for this range */
+  if(el&&el.classList&&el.classList.contains('active')&&Date.now()-MK.loadedAt>300000&&
+    !(MK_LOAD_PENDING&&MK_LOAD_PENDING_RANGE===MK_RANGE)) mkLoad();
 }
 /* ---- end markets ---- */
 setInterval(mkLiveTick, 5000);
@@ -6480,9 +6503,13 @@ function tfPointer(e){
   v.rows.forEach((p,i)=>{ if(Math.abs(p.t+v.step/2-t)<Math.abs(v.rows[best].t+v.step/2-t)) best=i; });
   if(best!==TF.idx||TF.gap>=0) tfFocus(best);
 }
+/* The tick may not restart a read that is still in flight for the same window:
+   the restart would be given the newer sequence and the first answer dropped. */
+let TF_LOAD_PENDING=null, TF_LOAD_PENDING_KEY='';
+function tfLoadKey(){ return TF.win+'|'+TF.hours; }
 function tfLoad(){
   const seq=++TF.seq, win=TF.win, hours=TF.hours;
-  return fetch('/api/trade-flow?window='+win+'&hours='+hours,{cache:'no-store'})
+  const req=fetch('/api/trade-flow?window='+win+'&hours='+hours,{cache:'no-store'})
     .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
     .then(d=>{
       /* a throw here must land in the catch below, not skip the render */
@@ -6490,7 +6517,10 @@ function tfLoad(){
       if(seq===TF.seq){ TF.data=d; TF.err=''; }
     })
     .catch(()=>{ if(seq===TF.seq) TF.err='Could not load the trade mix.'; })
-    .then(()=>{ TF.loadedAt=Date.now(); if(seq===TF.seq) tfRender(); });
+    .then(()=>{ TF.loadedAt=Date.now(); if(seq===TF.seq) tfRender(); })
+    .finally(()=>{ if(TF_LOAD_PENDING===req){ TF_LOAD_PENDING=null; TF_LOAD_PENDING_KEY=''; } });
+  TF_LOAD_PENDING=req; TF_LOAD_PENDING_KEY=tfLoadKey();
+  return req;
 }
 function tfWindow(name){
   if(!TF_LABELS[name]) return;
@@ -6510,7 +6540,8 @@ function tfOpen(){ tfRender(); return tfLoad(); }
 function renderTradeFlow(){
   tfRender();
   const el=document.getElementById('section-markets');
-  if(el&&el.classList&&el.classList.contains('active')&&Date.now()-TF.loadedAt>60000) tfLoad();
+  if(el&&el.classList&&el.classList.contains('active')&&Date.now()-TF.loadedAt>60000&&
+    !(TF_LOAD_PENDING&&TF_LOAD_PENDING_KEY===tfLoadKey())) tfLoad();
 }
 /* ---- end trade mix ---- */
 
@@ -7373,11 +7404,13 @@ function taoArchCommit(tf,issue,d){
   TAO.archAt[tf]=Date.now();
   return true;
 }
+/* The tick may not restart a read that is still in flight for the same range. */
+let TAO_LOAD_PENDING=null, TAO_LOAD_PENDING_RANGE='';
 function taoLoad(){
   const R=TAO_RANGES[TAO_RANGE], seq=++TAO.seq;
   if(!R) return Promise.resolve();
   const issue=taoArchIssue();
-  return fetch('/api/tao-archive?timeframe='+R.tf,{cache:'no-store'})
+  const req=fetch('/api/tao-archive?timeframe='+R.tf,{cache:'no-store'})
     .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
     .then(d=>{
       if(seq!==TAO.seq) return;
@@ -7393,7 +7426,10 @@ function taoLoad(){
       if(seq!==TAO.seq) return;
       TAO.loadedAt=Date.now();
       if(seq===TAO.seq) taoRender();
-    });
+    })
+    .finally(()=>{ if(TAO_LOAD_PENDING===req){ TAO_LOAD_PENDING=null; TAO_LOAD_PENDING_RANGE=''; } });
+  TAO_LOAD_PENDING=req; TAO_LOAD_PENDING_RANGE=TAO_RANGE;
+  return req;
 }
 let TAO_LIVE_PENDING=null;
 function taoLoadLive(){
@@ -7497,7 +7533,9 @@ function taoOpen(){ taoRender(); taoLoadLive(); return taoLoad(); }
 function renderTaoMarkets(){
   taoRender();
   const el=document.getElementById('section-markets');
-  if(el&&el.classList&&el.classList.contains('active')&&Date.now()-TAO.loadedAt>300000) taoLoad();
+  /* the tick must not restart the read that is already in flight for this range */
+  if(el&&el.classList&&el.classList.contains('active')&&Date.now()-TAO.loadedAt>300000&&
+    !(TAO_LOAD_PENDING&&TAO_LOAD_PENDING_RANGE===TAO_RANGE)) taoLoad();
 }
 /* ---- end tao markets ---- */
 
