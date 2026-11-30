@@ -261,4 +261,15 @@ func TestServedPendingSurvivesAnUnkeyedNewestSample(t *testing.T) {
 	if payload.Pending == nil || payload.Pending.Epoch != 12 {
 		t.Fatalf("payload pending = %+v, want epoch 12", payload.Pending)
 	}
+
+	/* a block with no epoch of its own still bounds by the open epoch, so an
+	   open epoch is never shown as the finalizing one */
+	openEpoch := int64(13)
+	p, err = servedPendingEpoch(db, servedSample{AsOfMillis: newest.AsOfMillis, BlockNumber: 7, Epoch: &openEpoch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p == nil || p.Epoch != 12 {
+		t.Fatalf("pending with the open epoch known = %+v, want epoch 12", p)
+	}
 }

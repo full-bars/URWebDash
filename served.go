@@ -315,20 +315,25 @@ type servedPending struct {
 // servedPendingEpoch finds the newest sample of an epoch older than the block
 // the newest sample is in, and returns it when that epoch is not finalized.
 // AsOfMillis is the epoch's own as-of time. Rows stored before that was kept
-// fall back to the block's as-of time. A newest sample with no epoch of its own
-// (a reading that omitted it) must not filter every row out: the filter is
-// skipped, so the pending row does not vanish for one poll.
+// fall back to the block's as-of time. A newest sample whose block carries no
+// epoch falls back to the open epoch, and only when both are unknown is the
+// filter dropped: otherwise every row would be filtered out and the pending
+// row would vanish for the poll that carried no epoch.
 func servedPendingEpoch(db *sql.DB, newest servedSample) (*servedPending, error) {
 	var p servedPending
 	var start, end sql.NullInt64
+	bound := newest.BlockEpoch
+	if bound <= 0 && newest.Epoch != nil {
+		bound = *newest.Epoch
+	}
 	query := `SELECT epoch, epoch_bytes, COALESCE(epoch_as_of_millis, as_of_millis),
 		epoch_start_millis, epoch_end_millis
 		FROM block_samples
 		WHERE epoch IS NOT NULL AND epoch_bytes IS NOT NULL`
 	var args []any
-	if newest.BlockEpoch > 0 {
+	if bound > 0 {
 		query += ` AND epoch < ?`
-		args = append(args, newest.BlockEpoch)
+		args = append(args, bound)
 	}
 	query += ` ORDER BY as_of_millis DESC LIMIT 1`
 	err := db.QueryRow(query, args...).
