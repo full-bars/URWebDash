@@ -57,6 +57,7 @@ func TestServedSampleRejectsImplausibleReadings(t *testing.T) {
 	for name, blk := range map[string]servedBlockWire{
 		"no as-of":       blockAt(1, gb, time.Time{}),
 		"no block":       blockAt(0, gb, servedT0),
+		"no start":       {BlockNumber: 1, AsOfMillis: servedT0.UnixMilli(), ServedByteCount: gb},
 		"negative bytes": blockAt(1, -1, servedT0),
 	} {
 		if fresh, err := storeServedSample(db, blk, nil, servedT0); err == nil || fresh {

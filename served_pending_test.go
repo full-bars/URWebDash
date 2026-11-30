@@ -230,3 +230,35 @@ func TestServedPendingLegacyRowFallsBackToBlockAsOf(t *testing.T) {
 		t.Fatalf("legacy block sample = %+v, want no epoch as-of", p.Block)
 	}
 }
+
+// A reading that omits its own epoch must not filter every stored row out: the
+// "finalizing" row would vanish for the one poll that carried no epoch.
+func TestServedPendingSurvivesAnUnkeyedNewestSample(t *testing.T) {
+	db := servedTestDB(t)
+	seedClosedEpoch(t, db)
+
+	/* the newest sample says nothing about the epoch it is in */
+	newest := servedSample{AsOfMillis: pendT0.Add(6 * time.Hour).UnixMilli(), BlockNumber: 7, BlockStartMillis: 1_000}
+	p, err := servedPendingEpoch(db, newest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p == nil || p.Epoch != 12 || p.Bytes != pendLastBytes {
+		t.Fatalf("pending = %+v, want the closed epoch 12", p)
+	}
+
+	/* the same through the payload the page reads */
+	if _, err := db.Exec(`INSERT INTO block_samples
+		(as_of_millis, block_number, block_start_millis, block_end_millis, block_epoch, block_bytes, fetched_at)
+		VALUES (?, 7, 1000, 2000, 0, ?, ?)`,
+		newest.AsOfMillis, 3*gb, pendT0.Add(6*time.Hour).Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := buildServedPayload(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload.Pending == nil || payload.Pending.Epoch != 12 {
+		t.Fatalf("payload pending = %+v, want epoch 12", payload.Pending)
+	}
+}

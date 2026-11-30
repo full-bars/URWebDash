@@ -316,3 +316,107 @@ func TestSchemaBackfillsFinalized(t *testing.T) {
 		t.Errorf("closed epoch not backfilled: %d", rows[0].Finalized)
 	}
 }
+
+// The window of a finalized epoch is final too: a later response that omits it
+// must not zero the geometry the week bars are keyed on, while an epoch that is
+// still open keeps taking a corrected window.
+func TestStoreEpochsKeepsFinalizedWindow(t *testing.T) {
+	db := servedTestDB(t)
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	closed := epochRow{Epoch: 5, Points: 10, ShareBps: 120, Settlement: "v2",
+		StartMillis: 1_700_000_000_000, EndMillis: 1_700_100_000_000}
+	if err := storeEpochs(db, []epochRow{closed}, now); err != nil {
+		t.Fatalf("first store: %v", err)
+	}
+	/* a partial response: the window is gone */
+	if err := storeEpochs(db, []epochRow{{Epoch: 5, Points: 10, ShareBps: 120, Settlement: "v2"}}, now.Add(time.Hour)); err != nil {
+		t.Fatalf("second store: %v", err)
+	}
+	var finalized, start, end int64
+	if err := db.QueryRow(`SELECT finalized, start_millis, end_millis FROM epoch_stats WHERE epoch = 5`).
+		Scan(&finalized, &start, &end); err != nil {
+		t.Fatal(err)
+	}
+	if finalized != 1 {
+		t.Fatalf("epoch not finalized: %d", finalized)
+	}
+	if start != closed.StartMillis || end != closed.EndMillis {
+		t.Fatalf("finalized window = %d..%d, want %d..%d", start, end, closed.StartMillis, closed.EndMillis)
+	}
+
+	/* an open epoch still takes the corrected window */
+	openEnd := now.Add(24 * time.Hour).UnixMilli()
+	if err := storeEpochs(db, []epochRow{{Epoch: 6, Points: 1, StartMillis: 1000, EndMillis: openEnd}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := storeEpochs(db, []epochRow{{Epoch: 6, Points: 2, StartMillis: 2000, EndMillis: openEnd}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT start_millis FROM epoch_stats WHERE epoch = 6`).Scan(&start); err != nil {
+		t.Fatal(err)
+	}
+	if start != 2000 {
+		t.Fatalf("open epoch start = %d, want the corrected 2000", start)
+	}
+}
+
+// epochsPayload reads history and the live geometry in one transaction, so a
+// poll that commits between the two reads cannot pair a new epoch row with the
+// previous epoch's geometry. The snapshot below is what makes that hold.
+func TestEpochsPayloadReadsOneSnapshot(t *testing.T) {
+	db := servedTestDB(t)
+	now := time.Now()
+	if err := storeEpochs(db, []epochRow{{Epoch: 1, Points: 1}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := storeSNEpoch(db, snEpoch{Epoch: 8, StartBlock: 10, EarningEnd: 20, CommitBlock: 30,
+		Finalize: 40, TEpochBlock: 50, ChainID: 964, Netuid: 25}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	beforeEpochs, err := readEpochs(tx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeState, _, err := readSNEpoch(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	/* another connection commits while this read is open */
+	if err := storeEpochs(db, []epochRow{{Epoch: 2, Points: 2}}, now); err != nil {
+		t.Fatalf("concurrent epoch store: %v", err)
+	}
+	if err := storeSNEpoch(db, snEpoch{Epoch: 9, StartBlock: 100, EarningEnd: 200, CommitBlock: 300,
+		Finalize: 400, TEpochBlock: 500, ChainID: 964, Netuid: 25}, now); err != nil {
+		t.Fatalf("concurrent state store: %v", err)
+	}
+
+	afterEpochs, err := readEpochs(tx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterState, _, err := readSNEpoch(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterEpochs) != len(beforeEpochs) || afterState.Epoch != beforeState.Epoch {
+		t.Fatalf("the open transaction saw the commit: %d rows then %d, epoch %d then %d",
+			len(beforeEpochs), len(afterEpochs), beforeState.Epoch, afterState.Epoch)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := readEpochs(db, 10)
+	if err != nil || len(fresh) != 2 {
+		t.Fatalf("after the commit: %d rows, err %v; want both epochs", len(fresh), err)
+	}
+	if payload, err := epochsPayload(db); err != nil || payload["sn_epoch"] == nil {
+		t.Fatalf("payload after the commit: %v %v", payload, err)
+	}
+}
