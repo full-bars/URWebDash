@@ -8,6 +8,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -588,5 +589,67 @@ func TestProvisionalRefreshHonoursAProviderBlock(t *testing.T) {
 				t.Fatalf("state = %+v, want the successful fetch recorded", st)
 			}
 		})
+	}
+}
+
+// A provisional refresh that cannot write its corrected candle is a local
+// failure. The rows the gap fill stored must not hide it: the fill returns the
+// partial count and the write error, and the warmer status names it.
+func TestProvisionalRefreshStorageFailureIsReportedAfterStoredRows(t *testing.T) {
+	tf := "30m"
+	step := taoCandleSteps[tf]
+	now := time.Date(2026, 11, 29, 11, 50, 0, 0, time.UTC)
+	last := (now.Unix()/step)*step - step
+	missingSlot := last - 5*step
+	db := taoTestDB(t)
+	dueSlot := seedProvisionalWindow(t, db, tf, now, missingSlot)
+	calls := 0
+	src := taoHistorySource{
+		ID: "cg:ohlc", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+		Kind: taoKindOHLC, Verified: true, ClosedFinal: true, PerMinLimit: 30, MaxSlotsPerCall: 10,
+		SupportsTF: func(string) bool { return true },
+		Fetch: func(client *http.Client, gotTF string, gotStep int64, missing []int64, at time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+			if err := admit(); err != nil {
+				return nil, 0, err
+			}
+			calls++
+			if calls == 1 {
+				/* the gap fetch's bucket is written before the refresh */
+				return []taoCandle{{
+					T: missing[0], Timeframe: gotTF, Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+					Kind: taoKindOHLC, Open: 100, High: 102, Low: 99, Close: 100.3,
+					FetchedAt: at.Unix(), Granularity: gotStep,
+				}}, 0, nil
+			}
+			/* the archive starts refusing writes before the refresh stores
+			   its corrected close */
+			if _, err := db.Exec(`CREATE TRIGGER deny_candle_writes BEFORE INSERT ON tao_price_candles
+				BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`); err != nil {
+				return nil, 0, err
+			}
+			return []taoCandle{{
+				T: dueSlot, Timeframe: gotTF, Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+				Kind: taoKindOHLC, Open: 100, High: 102, Low: 99, Close: 101.5,
+				FetchedAt: at.Unix(), Granularity: gotStep,
+			}}, 0, nil
+		},
+	}
+	rep, err := fillTaoTimeframe(db, nil, []taoHistorySource{src}, tf, now)
+	if err == nil || !strings.Contains(err.Error(), "disk I/O error") {
+		t.Fatalf("fill err = %v, want the provisional write failure returned", err)
+	}
+	if !errors.Is(err, errTaoStoreFailed) {
+		t.Fatalf("fill err = %v, want it marked as a local store failure", err)
+	}
+	if rep.Stored != 1 {
+		t.Fatalf("stored = %d, want the gap fetch's bucket kept in the partial report", rep.Stored)
+	}
+	/* the warmer status says why the fill is not a clean finish */
+	if _, _, fail := taoHistState.getAttempts(tf); !strings.Contains(fail, "disk I/O error") {
+		t.Fatalf("fill status failure = %q, want the write failure named", fail)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM tao_price_candles WHERE timeframe = ? AND ts = ?`, tf, missingSlot).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("the gap bucket in the archive: %d rows, %v", n, err)
 	}
 }

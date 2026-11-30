@@ -21,55 +21,68 @@ func TestTaostatsCursorCannotMoveBack(t *testing.T) {
 	from := int64(1_700_000_000)
 	to := from + 3600
 
-	page, rows, gotFrom, gotTo, gen := taostatsResume(tf, from, to)
+	page, rows, gotFrom, gotTo, claim := taostatsResume(tf, from, to)
 	if page != 1 || rows != nil || gotFrom != from || gotTo != to {
 		t.Fatalf("fresh resume = page %d, %d rows, window (%d,%d); want page 1 of the asked window",
 			page, len(rows), gotFrom, gotTo)
 	}
 
 	/* this fill reaches page 4 and saves it while the budget runs out */
-	if !taostatsSavePage(tf, gen, taostatsPage{from: from, to: to, page: 4}) {
+	if !taostatsSavePage(tf, claim, taostatsPage{from: from, to: to, page: 4}) {
 		t.Fatal("the first save of a fresh place must apply")
 	}
 
 	/* a slower fill that resumed from the same empty place must not put its
 	   earlier page back */
-	if taostatsSavePage(tf, gen, taostatsPage{from: from, to: to, page: 2}) {
-		t.Fatal("a save from an older generation replaced a newer page")
+	if taostatsSavePage(tf, claim, taostatsPage{from: from, to: to, page: 2}) {
+		t.Fatal("a save from the version the place already moved past replaced a newer page")
 	}
-	page, _, _, _, gen2 := taostatsResume(tf, from, to)
+	page, _, _, _, claim2 := taostatsResume(tf, from, to)
 	if page != 4 {
 		t.Fatalf("resume = page %d, want the page the newer fill saved", page)
 	}
-	if gen2 == gen {
-		t.Fatal("the generation did not move when the place was saved")
+	if claim2.token != claim.token {
+		t.Fatal("saving the place changed the token that owns the window")
+	}
+	if claim2.gen == claim.gen {
+		t.Fatal("the version did not move when the place was saved")
 	}
 
-	/* a read that completed from the stale generation must not clear the place */
-	taostatsForgetPageGen(tf, from, gen)
-	if page, _, _, _, _ := taostatsResume(tf, from, to); page != 4 {
-		t.Fatalf("a stale clear dropped the current place: resume = page %d", page)
-	}
-	/* the owner of the current generation clears it */
-	taostatsForgetPageGen(tf, from, gen2)
-	if page, _, _, _, _ := taostatsResume(tf, from, to); page != 1 {
-		t.Fatalf("the owned clear left page %d behind", page)
-	}
-
-	/* the generation is per timeframe: saving one must not invalidate another */
+	/* the place is per timeframe: saving one must not invalidate another */
 	other := "30m"
 	taostatsForgetPage(other)
 	t.Cleanup(func() { taostatsForgetPage(other) })
-	if _, _, _, _, genOther := taostatsResume(other, from, to); !taostatsSavePage(other, genOther,
-		taostatsPage{from: from, to: to, page: 3}) {
+	_, _, _, _, otherClaim := taostatsResume(other, from, to)
+	if !taostatsSavePage(other, otherClaim, taostatsPage{from: from, to: to, page: 3}) {
 		t.Fatal("a fresh place of another timeframe could not be saved")
 	}
-	_, _, _, _, genTF := taostatsResume(tf, from, to)
-	if !taostatsSavePage(tf, genTF, taostatsPage{from: from, to: to, page: 5}) {
+	if !taostatsSavePage(tf, claim2, taostatsPage{from: from, to: to, page: 5}) {
 		t.Fatal("a save of another timeframe invalidated this timeframe's place")
 	}
 	if page, _, _, _, _ := taostatsResume(tf, from, to); page != 5 {
 		t.Fatalf("resume = page %d, want the 1h save to apply", page)
+	}
+	if page, _, _, _, _ := taostatsResume(other, from, to); page != 3 {
+		t.Fatalf("resume = page %d, want the other timeframe's save kept", page)
+	}
+
+	/* the owner of the window clears it, and the token it held is never
+	   handed out again: it cannot clear the place a later fill starts */
+	_, _, _, _, live := taostatsResume(tf, from, to)
+	taostatsForgetPageGen(tf, from, live)
+	if page, _, _, _, _ := taostatsResume(tf, from, to); page != 1 {
+		t.Fatalf("the owned clear left page %d behind", page)
+	}
+	_, _, _, _, fresh := taostatsResume(tf, from, to)
+	if fresh.token == live.token {
+		t.Fatal("a token was handed out twice")
+	}
+	if !taostatsSavePage(tf, fresh, taostatsPage{from: from, to: to, page: 2}) {
+		t.Fatal("the next fill of the window could not save its place")
+	}
+	taostatsForgetPageGen(tf, from, live)
+	if page, _, _, _, _ := taostatsResume(tf, from, to); page != 2 {
+		t.Fatalf("a claim from the cleared window dropped the next place: resume = page %d", page)
 	}
 }
 
@@ -86,30 +99,30 @@ func TestTaostatsCursorIsOwnedPerWindow(t *testing.T) {
 	bTo := bFrom + 345599
 
 	/* window A reaches page 6 and saves its place */
-	_, _, _, _, genA0 := taostatsResume(tf, aFrom, aTo)
-	if !taostatsSavePage(tf, genA0, taostatsPage{from: aFrom, to: aTo, page: 6}) {
+	_, _, _, _, claimA0 := taostatsResume(tf, aFrom, aTo)
+	if !taostatsSavePage(tf, claimA0, taostatsPage{from: aFrom, to: aTo, page: 6}) {
 		t.Fatal("window A could not save its place")
 	}
-	_, _, _, _, genA := taostatsResume(tf, aFrom, aTo)
+	_, _, _, _, claimA := taostatsResume(tf, aFrom, aTo)
 
-	/* window B starts: page 1 of its own window, and not A's generation */
-	page, rows, gotFrom, _, genB := taostatsResume(tf, bFrom, bTo)
+	/* window B starts: page 1 of its own window, and not A's token */
+	page, rows, gotFrom, _, claimB := taostatsResume(tf, bFrom, bTo)
 	if page != 1 || rows != nil || gotFrom != bFrom {
 		t.Fatalf("window B resumed at page %d, %d rows of (%d); want page 1 of its own window",
 			page, len(rows), gotFrom)
 	}
-	if genB == genA {
-		t.Fatal("window B inherited window A's generation")
+	if claimB.token == claimA.token {
+		t.Fatal("window B inherited window A's token")
 	}
 
 	/* B finishes first: its clear must leave A's place alone */
-	taostatsForgetPageGen(tf, bFrom, genB)
+	taostatsForgetPageGen(tf, bFrom, claimB)
 	if page, _, _, _, _ := taostatsResume(tf, aFrom, aTo); page != 6 {
 		t.Fatalf("window B's clear dropped window A's cursor: resume = page %d", page)
 	}
 
 	/* A's in-flight fill still owns its place and advances it */
-	if !taostatsSavePage(tf, genA, taostatsPage{from: aFrom, to: aTo, page: 7}) {
+	if !taostatsSavePage(tf, claimA, taostatsPage{from: aFrom, to: aTo, page: 7}) {
 		t.Fatal("window A could not save next to window B")
 	}
 	if page, _, _, _, _ := taostatsResume(tf, aFrom, aTo); page != 7 {
@@ -189,5 +202,71 @@ func TestTaostatsResumeKeepsTheWindowAfterStoredBuckets(t *testing.T) {
 		if !seen[slot] {
 			t.Fatalf("second fill returned %+v, missing bucket %d", second, slot)
 		}
+	}
+}
+
+// Two fills that start the same empty window share its token. When one reads
+// the window to its end, the place it clears and the slower fill's in-flight
+// save must not bring a cursor back: a later fill starts from page 1, and a
+// token is never handed out again.
+func TestTaostatsCompletedWindowCannotBeResumedByAStaleFill(t *testing.T) {
+	const tf = "4h"
+	taostatsForgetPage(tf)
+	t.Cleanup(func() { taostatsForgetPage(tf) })
+	from := int64(1_700_200_000)
+	to := from + 14400 - 1
+
+	/* both fills start before either saves: an empty window has no cursor,
+	   so both hold the same token at version 0 */
+	_, _, _, _, slow := taostatsResume(tf, from, to)
+	_, _, _, _, fast := taostatsResume(tf, from, to)
+	if slow.token == 0 || slow.token != fast.token || slow.gen != 0 || fast.gen != 0 {
+		t.Fatalf("fresh claims %+v and %+v, want one shared non-zero token at version 0", slow, fast)
+	}
+
+	/* the fast fill reaches the end of the window: the window has no cursor
+	   to resume, and the slower fill's save must not create one */
+	taostatsForgetPageGen(tf, from, fast)
+	if taostatsSavePage(tf, slow, taostatsPage{from: from, to: to, page: 3}) {
+		t.Fatal("a fill that started before the window completed saved a cursor for it")
+	}
+	if page, _, _, _, _ := taostatsResume(tf, from, to); page != 1 {
+		t.Fatalf("a completed window resumed at page %d, want page 1 with no cursor", page)
+	}
+
+	/* the next fill of the window gets a token of its own and saves it; the
+	   stale fill still cannot move that place */
+	_, _, _, _, next := taostatsResume(tf, from, to)
+	if next.token == slow.token {
+		t.Fatal("a token was handed out twice")
+	}
+	if !taostatsSavePage(tf, next, taostatsPage{from: from, to: to, page: 2}) {
+		t.Fatal("the next fill could not save its place")
+	}
+	if taostatsSavePage(tf, slow, taostatsPage{from: from, to: to, page: 9}) {
+		t.Fatal("a stale fill saved over the next fill's place")
+	}
+	if page, _, _, _, _ := taostatsResume(tf, from, to); page != 2 {
+		t.Fatalf("resume = page %d, want the next fill's page 2", page)
+	}
+}
+
+// A window that ends without saving a place leaves only its token, and the
+// saved places are already bounded: a long backfill must not grow the token
+// set one window at a time.
+func TestTaostatsWindowTokensStayBounded(t *testing.T) {
+	const tf = "4d"
+	taostatsForgetPage(tf)
+	t.Cleanup(func() { taostatsForgetPage(tf) })
+	step := int64(345600)
+	for i := int64(0); i < int64(taostatsTokenKeep)*4; i++ {
+		from := 1_600_000_000 + i*step
+		taostatsResume(tf, from, from+step-1)
+	}
+	taostatsPages.mu.Lock()
+	kept := len(taostatsPages.tokens[tf])
+	taostatsPages.mu.Unlock()
+	if kept > taostatsTokenKeep {
+		t.Fatalf("kept %d window tokens, want at most %d", kept, taostatsTokenKeep)
 	}
 }

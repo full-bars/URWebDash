@@ -118,6 +118,13 @@ errTaoReserveFailed means the local request log could not record a request that
 */
 var errTaoReserveFailed = errors.New("tao request reservation failed")
 
+/*
+errTaoStoreFailed marks a local candle write that failed inside a fetch which
+stores its own rows. It is not the provider's answer, so a fill reports it even
+when other rows of the same fetch, or of its gap fill, were stored.
+*/
+var errTaoStoreFailed = errors.New("tao candle store failed")
+
 var taoCandleSteps = map[string]int64{
 	"30m": 1800,
 	"4h":  14400,
@@ -1238,6 +1245,40 @@ func setTaoSourceStateIfNotOlder(db *sql.DB, s sourceState) {
 		s.Source, s.State, s.Detail, s.Until, s.UpdatedAt, taoStateStampNS(s))
 }
 
+/*
+setTaoSourceStateUnlessRefused records a state only while no live refusal for
+the same key is stored, and the check is part of the write.
+
+	A refusal says the provider will not answer this key for hours; a later
+	non-blocking failure, or the shorter wait of a rate limit from another
+	request still in flight, must not lift it and let ranking retry the refused
+	key. Reading the row first and writing after would leave room for a refusal
+	recorded between the two steps to be replaced, so the guarded upsert reads
+	and writes as one statement: a refusal that lands first always stands. A
+	refusal is stored with the fingerprint of the key it refused, appended to
+	its detail; a row with no fingerprint refuses every key. An expired
+	refusal, a refusal for another key, or no row at all leaves the write free.
+*/
+func setTaoSourceStateUnlessRefused(db *sql.DB, s sourceState, key string, now time.Time) bool {
+	if db == nil {
+		return false
+	}
+	marker := "[key " + keyFingerprint(key) + "]"
+	res, err := db.Exec(`INSERT INTO tao_source_state (source, state, detail, until, updated_at, updated_ns) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(source) DO UPDATE SET state = excluded.state, detail = excluded.detail,
+		until = excluded.until, updated_at = excluded.updated_at, updated_ns = excluded.updated_ns
+		WHERE NOT (tao_source_state.state = ? AND tao_source_state.until > ?
+			AND (instr(tao_source_state.detail, '[key ') = 0
+				OR substr(tao_source_state.detail, -length(?)) = ?))`,
+		s.Source, s.State, s.Detail, s.Until, s.UpdatedAt, taoStateStampNS(s),
+		stateUnavailable, now.Unix(), marker, marker)
+	if err != nil {
+		return false
+	}
+	n, err := res.RowsAffected()
+	return err == nil && n > 0
+}
+
 func getTaoSourceState(db *sql.DB, source string) (sourceState, bool) {
 	if db == nil {
 		return sourceState{}, false
@@ -1795,8 +1836,8 @@ taostatsPage is a paged Taostats read kept between fills. One bucket can span
 more pages than the shared minute budget pays for, and a fill that restarted at
 page 1 every time would never reach the end of the bucket, so it would never
 store anything. The window is pinned with the page number so the pages keep
-meaning the same rows. gen is the generation that owns the place: a save or a
-clear only applies while its window and generation still match.
+meaning the same rows. gen is the version of the saved place: a save only
+applies while the version the fill started from is still the newest.
 */
 type taostatsPage struct {
 	from, to int64
@@ -1805,43 +1846,98 @@ type taostatsPage struct {
 	gen      uint64
 }
 
+/*
+taostatsClaim is what one fill holds while it reads a window: the token that
+owns the window's place, and the version of the place it started from. A save
+applies only while both still match, so a fill that fetched fewer pages cannot
+move the cursor back. A read that reaches the window's end invalidates the
+token, so a slower fill cannot save a cursor after the window completed.
+*/
+type taostatsClaim struct {
+	token uint64
+	gen   uint64
+}
+
 /* the most windows of one timeframe whose saved place is kept */
 const taostatsPageKeep = 3
 
-/*
-taostatsPages holds the saved place of each window of a timeframe, and a
-generation per window that changes whenever that window's place is replaced or
-cleared. The warmer and the gap filler can read the same place before either
-writes it; without the generation a fill that is behind could save an earlier
-page over a newer one, or clear another fill's place, and the next fill would
-pay again for pages already fetched.
+/* the most window tokens of one timeframe kept, saved places included */
+const taostatsTokenKeep = taostatsPageKeep * 2
 
-The generation and the place are kept per window: two fills reading different
+/*
+taostatsWindowTokenLocked returns the token that owns a window's place and
+hands out a fresh one when the window has none: two fills that start the same
+window share one token, so either reaching the window's end invalidates the
+other's save. A window that ends without storing a place leaves only its token
+behind, so the oldest token without a place goes first when the kept set is
+full; that keeps the state bounded and never orphans a saved place.
+*/
+func taostatsWindowTokenLocked(tf string, from int64) uint64 {
+	if taostatsPages.tokens == nil {
+		taostatsPages.tokens = map[string]map[int64]uint64{}
+	}
+	if taostatsPages.tokens[tf] == nil {
+		taostatsPages.tokens[tf] = map[int64]uint64{}
+	}
+	if tok, ok := taostatsPages.tokens[tf][from]; ok {
+		return tok
+	}
+	taostatsPages.next++
+	tok := taostatsPages.next
+	taostatsPages.tokens[tf][from] = tok
+	for len(taostatsPages.tokens[tf]) > taostatsTokenKeep {
+		oldest, oldestTok, found := int64(0), uint64(0), false
+		for w, t := range taostatsPages.tokens[tf] {
+			if _, has := taostatsPages.byTF[tf][w]; has {
+				continue
+			}
+			if !found || t < oldestTok {
+				oldest, oldestTok, found = w, t, true
+			}
+		}
+		if !found {
+			break
+		}
+		delete(taostatsPages.tokens[tf], oldest)
+	}
+	return tok
+}
+
+/*
+taostatsPages holds the saved place of each window of a timeframe, the token
+that owns each window's place, and a counter that hands out tokens. The warmer
+and the gap filler can read the same place before either writes it; without a
+claim a fill that is behind could save an earlier page over a newer one, or
+clear another fill's place, and the next fill would pay again for pages already
+fetched.
+
+The token and the place are kept per window: two fills reading different
 windows of one timeframe each own their own place, so a fill that finishes
-window B cannot clear the cursor window A is still filling, and a fill that
-starts window B does not inherit A's generation. They are kept per timeframe
-too, so a save of one timeframe must not invalidate another timeframe's place.
+window B cannot clear the cursor window A is still filling. They are kept per
+timeframe too, so a save of one timeframe must not invalidate another
+timeframe's place. A token is never handed out twice: a fill that started
+before a window completed or its place was replaced can neither save over the
+place a later fill starts nor clear it.
 */
 var taostatsPages = struct {
-	mu    sync.Mutex
-	gens  map[string]map[int64]uint64
-	byTF  map[string]map[int64]*taostatsPage
-	saved uint64
-}{gens: map[string]map[int64]uint64{}, byTF: map[string]map[int64]*taostatsPage{}}
+	mu     sync.Mutex
+	tokens map[string]map[int64]uint64
+	byTF   map[string]map[int64]*taostatsPage
+	saved  uint64 /* the version of the last saved place */
+	next   uint64 /* the last token handed out: never reused */
+}{tokens: map[string]map[int64]uint64{}, byTF: map[string]map[int64]*taostatsPage{}}
 
 /*
 taostatsResume returns the page to ask and the rows already fetched for a
-
-	window that has a place; otherwise it starts at page 1. A saved place only
-	means the same rows under the bounds it was saved for, so it is resumed
-	while its window still covers the first missing slot: a fill that stored
-	some of the window's buckets starts where the saved read stopped instead of
-	paying again for the pages that produced them. The generation identifies
-	the place this read started from: a save or a clear only applies while it
-	still matches, and it is per window so one window's fills never touch
-	another window's place.
+window that has a place; otherwise it starts at page 1. A saved place only
+means the same rows under the bounds it was saved for, so it is resumed while
+its window still covers the first missing slot: a fill that stored some of the
+window's buckets starts where the saved read stopped instead of paying again
+for the pages that produced them. The claim identifies the place this read
+started from: a save or a clear only applies while it still matches, and it is
+per window so one window's fills never touch another window's place.
 */
-func taostatsResume(tf string, from, to int64) (int, []taostatsPriceRow, int64, int64, uint64) {
+func taostatsResume(tf string, from, to int64) (int, []taostatsPriceRow, int64, int64, taostatsClaim) {
 	taostatsPages.mu.Lock()
 	defer taostatsPages.mu.Unlock()
 	var best *taostatsPage
@@ -1856,41 +1952,50 @@ func taostatsResume(tf string, from, to int64) (int, []taostatsPriceRow, int64, 
 		}
 	}
 	if best != nil {
-		return best.page, append([]taostatsPriceRow(nil), best.rows...), best.from, best.to, best.gen
+		claim := taostatsClaim{token: taostatsPages.tokens[tf][best.from], gen: best.gen}
+		if claim.token == 0 {
+			/* a place is always saved with its token; repair one written
+			   before the token was kept */
+			claim.token = taostatsWindowTokenLocked(tf, best.from)
+		}
+		return best.page, append([]taostatsPriceRow(nil), best.rows...), best.from, best.to, claim
 	}
-	return 1, nil, from, to, taostatsPages.gens[tf][from]
+	return 1, nil, from, to, taostatsClaim{token: taostatsWindowTokenLocked(tf, from)}
 }
 
 /*
-taostatsSavePage keeps the place this fill advanced from, when its window and
-generation are still the current ones. It reports whether the save applied.
+taostatsSavePage keeps the place this fill advanced from, while the window is
+still owned by the same token and the place is still the version this fill
+started from. It reports whether the save applied.
 */
-func taostatsSavePage(tf string, gen uint64, p taostatsPage) bool {
+func taostatsSavePage(tf string, claim taostatsClaim, p taostatsPage) bool {
 	p.rows = append([]taostatsPriceRow(nil), p.rows...)
 	taostatsPages.mu.Lock()
 	defer taostatsPages.mu.Unlock()
-	if gen != taostatsPages.gens[tf][p.from] {
-		/* another fill replaced or cleared this window's place while this one
-		   worked: its page is further along, and this one must not move the
-		   cursor back */
+	if claim.token == 0 || claim.token != taostatsPages.tokens[tf][p.from] {
+		/* another fill replaced or cleared this window's place, or the
+		   window completed: this page is behind, and this fill must not
+		   move the cursor back */
+		return false
+	}
+	var saved uint64
+	if cur := taostatsPages.byTF[tf][p.from]; cur != nil {
+		saved = cur.gen
+	}
+	if claim.gen != saved {
+		/* another fill advanced this window's place after this one read it:
+		   this fill fetched fewer pages and must not move the cursor back */
 		return false
 	}
 	if taostatsPages.byTF == nil {
 		taostatsPages.byTF = map[string]map[int64]*taostatsPage{}
 	}
-	if taostatsPages.gens == nil {
-		taostatsPages.gens = map[string]map[int64]uint64{}
-	}
 	if taostatsPages.byTF[tf] == nil {
 		taostatsPages.byTF[tf] = map[int64]*taostatsPage{}
-	}
-	if taostatsPages.gens[tf] == nil {
-		taostatsPages.gens[tf] = map[int64]uint64{}
 	}
 	taostatsPages.saved++
 	p.gen = taostatsPages.saved
 	taostatsPages.byTF[tf][p.from] = &p
-	taostatsPages.gens[tf][p.from] = p.gen
 	/* a stalled window keeps its place, so the kept set must not grow with every
 	   window ever tried: the oldest place goes first */
 	for len(taostatsPages.byTF[tf]) > taostatsPageKeep {
@@ -1902,7 +2007,7 @@ func taostatsSavePage(tf string, gen uint64, p taostatsPage) bool {
 			}
 		}
 		delete(taostatsPages.byTF[tf], oldest)
-		delete(taostatsPages.gens[tf], oldest)
+		delete(taostatsPages.tokens[tf], oldest)
 	}
 	return true
 }
@@ -1915,20 +2020,22 @@ first page.
 func taostatsForgetPage(tf string) {
 	taostatsPages.mu.Lock()
 	delete(taostatsPages.byTF, tf)
-	delete(taostatsPages.gens, tf)
+	delete(taostatsPages.tokens, tf)
 	taostatsPages.mu.Unlock()
 }
 
 /*
-taostatsForgetPageGen clears one window's place only while the generation that
-read it is still current, so a completed read cannot drop another window's
-place.
+taostatsForgetPageGen clears one window's place when the read that reached the
+window's end still owns it. The token is the claim, not the saved version: a
+read that completes the window finishes it for every fill that started it, so
+the place and the token go together and a slower fill's save can no longer
+apply.
 */
-func taostatsForgetPageGen(tf string, from int64, gen uint64) {
+func taostatsForgetPageGen(tf string, from int64, claim taostatsClaim) {
 	taostatsPages.mu.Lock()
-	if gen == taostatsPages.gens[tf][from] {
+	if claim.token != 0 && claim.token == taostatsPages.tokens[tf][from] {
 		delete(taostatsPages.byTF[tf], from)
-		delete(taostatsPages.gens[tf], from)
+		delete(taostatsPages.tokens[tf], from)
 	}
 	taostatsPages.mu.Unlock()
 }
@@ -1953,7 +2060,7 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 	}
 	start := time.Now()
 	from, to := missing[0], missing[len(missing)-1]+step-1
-	page, rows, from, to, gen := taostatsResume(tf, from, to)
+	page, rows, from, to, claim := taostatsResume(tf, from, to)
 	complete := false
 	for fetched := 0; fetched < taostatsMaxHistoryPages; fetched++ {
 		q := url.Values{}
@@ -1970,7 +2077,7 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 			   next fill. A full page ended before this one can still hold a
 			   bucket cut mid-slot, so the newest bucket stays out. */
 			if len(rows) > 0 {
-				taostatsSavePage(tf, gen, taostatsPage{from: from, to: to, page: page, rows: rows})
+				taostatsSavePage(tf, claim, taostatsPage{from: from, to: to, page: page, rows: rows})
 			}
 			candles := taostatsPriceCandles(rows, tf, step, now, false)
 			if errors.Is(err, errTaoBudgetExhausted) && len(rows) > 0 {
@@ -1990,7 +2097,7 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 			if len(rows) > 0 {
 				/* keep the pages already paid for: the same page is asked
 				   again by the next fill */
-				taostatsSavePage(tf, gen, taostatsPage{from: from, to: to, page: page, rows: rows})
+				taostatsSavePage(tf, claim, taostatsPage{from: from, to: to, page: page, rows: rows})
 			}
 			return taostatsPriceCandles(rows, tf, step, now, false), time.Since(start), fmt.Errorf("taostats tao price history: %w", err)
 		}
@@ -2010,7 +2117,7 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 			   are trusted: they are kept with the place, and the cut bucket
 			   stays out so a later fill can retry it. */
 			kept := rows[:len(rows)-len(body.Data)]
-			taostatsSavePage(tf, gen, taostatsPage{from: from, to: to, page: page, rows: kept})
+			taostatsSavePage(tf, claim, taostatsPage{from: from, to: to, page: page, rows: kept})
 			return taostatsPriceCandles(kept, tf, step, now, false), time.Since(start),
 				fmt.Errorf("taostats tao price history: page %d does not advance past next_page %d", page, *next)
 		}
@@ -2032,13 +2139,13 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 	if complete {
 		/* this read reached the window end: only its own window's place is
 		   cleared, not the place another window of this timeframe holds */
-		taostatsForgetPageGen(tf, from, gen)
+		taostatsForgetPageGen(tf, from, claim)
 		return taostatsPriceCandles(rows, tf, step, now, true), time.Since(start), nil
 	}
 	/* stopped before the window end: keep the place and the rows. The newest
 	   bucket is out of the archive until a later fill sees the end of it. */
 	if len(rows) > 0 {
-		taostatsSavePage(tf, gen, taostatsPage{from: from, to: to, page: page, rows: rows})
+		taostatsSavePage(tf, claim, taostatsPage{from: from, to: to, page: page, rows: rows})
 	}
 	return taostatsPriceCandles(rows, tf, step, now, false), time.Since(start), nil
 }
@@ -2257,33 +2364,27 @@ func (s *taoHistStatus) getAttempts(tf string) ([]taoSourceAttempt, int64, strin
 }
 
 /*
-taoRefusalApplies reports whether a stored refusal still applies to the key a
-failed request used. A generic failure writes an error state with no expiry,
-which lifts the block entirely: a request that returns 401 while another is in
-flight must not have its six-hour refusal erased by the other request's
-non-blocking 4xx. A passed expiry, a changed key or an explicit refresh lifts
-the block through the ranking path instead.
-*/
-func taoRefusalApplies(db *sql.DB, source, key string, now time.Time) bool {
-	st, ok := getTaoSourceState(db, source)
-	if !ok || st.State != stateUnavailable || st.Until == 0 || now.Unix() >= st.Until {
-		return false
-	}
-	stored := taoKeyFingerprintIn(st.Detail)
-	return stored == "" || stored == keyFingerprint(key)
-}
+noteTaoSourceError stores what a failed call means; now is when its answer
+arrived.
 
-/* noteTaoSourceError stores what a failed call means; now is when its answer arrived */
+	Every state written here goes through the guarded upsert: a live refusal of
+	the key this request used always stands. A 401 and a 429 can arrive from
+	overlapping requests with the same key, and the shorter rate-limit wait must
+	not replace the six-hour refusal and let ranking retry that key; the host
+	cooldown is recorded separately by the caller. A non-blocking 4xx or a
+	generic failure must not replace it either. An expired refusal, a refusal
+	for a different key, or an explicit refresh still lets the new state land.
+*/
 func noteTaoSourceError(db *sql.DB, source, key string, err error, now time.Time) string {
 	/* the answer time is kept down to the nanosecond: a refusal must order
 	   against a success stamped earlier in the same second */
 	stampAt, stampNS := now.Unix(), now.UnixNano()
 	var rl *restRateLimitedError
 	if errors.As(err, &rl) {
-		setTaoSourceState(db, sourceState{
+		setTaoSourceStateUnlessRefused(db, sourceState{
 			Source: source, State: stateRateLimited, Detail: rl.Error(),
 			Until: rl.Until.Unix(), UpdatedAt: stampAt, UpdatedNS: stampNS,
-		})
+		}, key, now)
 		return "rate limited (cooldown until " + rl.Until.UTC().Format(time.RFC3339) + ")"
 	}
 	var fe *sourceFetchError
@@ -2291,10 +2392,10 @@ func noteTaoSourceError(db *sql.DB, source, key string, err error, now time.Time
 		switch {
 		case fe.RetryAfter > 0 || fe.Status == http.StatusTooManyRequests:
 			until := now.Add(fe.RetryAfter)
-			setTaoSourceState(db, sourceState{
+			setTaoSourceStateUnlessRefused(db, sourceState{
 				Source: source, State: stateRateLimited, Detail: fe.Detail,
 				Until: until.Unix(), UpdatedAt: stampAt, UpdatedNS: stampNS,
-			})
+			}, key, now)
 			return fe.Detail
 		case fe.Blocked:
 			/* a keyed block lifts after taoBlockedCooldown or when the key changes */
@@ -2307,12 +2408,10 @@ func noteTaoSourceError(db *sql.DB, source, key string, err error, now time.Time
 		default:
 			/* a non-blocking 4xx must not replace an active refusal for the
 			   same key: the other request in flight may have been refused */
-			if !taoRefusalApplies(db, source, key, now) {
-				setTaoSourceState(db, sourceState{
-					Source: source, State: stateError, Detail: fe.Detail,
-					UpdatedAt: stampAt, UpdatedNS: stampNS,
-				})
-			}
+			setTaoSourceStateUnlessRefused(db, sourceState{
+				Source: source, State: stateError, Detail: fe.Detail,
+				UpdatedAt: stampAt, UpdatedNS: stampNS,
+			}, key, now)
 			return fe.Detail
 		}
 	}
@@ -2321,18 +2420,16 @@ func noteTaoSourceError(db *sql.DB, source, key string, err error, now time.Time
 		if until.IsZero() {
 			until = now.Add(restRateLimitCooldown)
 		}
-		setTaoSourceState(db, sourceState{
+		setTaoSourceStateUnlessRefused(db, sourceState{
 			Source: source, State: stateRateLimited, Detail: cls,
 			Until: until.Unix(), UpdatedAt: stampAt, UpdatedNS: stampNS,
-		})
+		}, key, now)
 		return "rate limited"
 	}
-	if !taoRefusalApplies(db, source, key, now) {
-		setTaoSourceState(db, sourceState{
-			Source: source, State: stateError, Detail: cls,
-			UpdatedAt: stampAt, UpdatedNS: stampNS,
-		})
-	}
+	setTaoSourceStateUnlessRefused(db, sourceState{
+		Source: source, State: stateError, Detail: cls,
+		UpdatedAt: stampAt, UpdatedNS: stampNS,
+	}, key, now)
 	return cls
 }
 
@@ -2626,7 +2723,9 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 	out, rerr := refreshTaoProvisional(db, client, sources, tf, now, rep)
 	rep = out
 	if rerr != nil {
-		if errors.Is(rerr, errTaoReserveFailed) {
+		if errors.Is(rerr, errTaoReserveFailed) || errors.Is(rerr, errTaoStoreFailed) {
+			/* a local read or write failed: the provider did not answer
+			   this, so the fill reports it even with rows stored */
 			localErr = rerr
 		} else {
 			lastErr = rerr
@@ -2754,7 +2853,10 @@ func refreshTaoProvisional(db *sql.DB, client *http.Client, sources []taoHistory
 	if serr != nil {
 		attempt.Outcome, attempt.Reason = "failed", "storage error"
 		rep.Attempted = append(rep.Attempted, attempt)
-		return rep, serr
+		/* a local write, not the provider's answer: the fill carries it
+		   apart from the provider errors, so the rows the gap fill stored
+		   do not hide it */
+		return rep, fmt.Errorf("%w: %w", errTaoStoreFailed, serr)
 	}
 	rep.Stored += added
 	setTaoSourceStateIfNotOlder(db, sourceState{Source: cg.Source, State: stateOK,

@@ -6,6 +6,7 @@ package main
 // reservation write is a database error, not a spent provider budget.
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -513,5 +514,178 @@ func TestTaoFillReportsAnUnreadableRequestLog(t *testing.T) {
 	/* the shared gate reads the same log: it stays closed */
 	if ok, why := sourceGate(db, sourceTaostats, false, now); ok {
 		t.Fatalf("the gate opened with the request log unreadable: %s", why)
+	}
+}
+
+// A 401 refusal holds the key for six hours. A 429, or a generic rate-limited
+// failure, from another request in flight with the same key must not replace
+// that refusal with a one-minute wait: ranking would retry the refused key a
+// minute later. The host cooldown is carried separately by the failure itself.
+func TestRateLimitDoesNotReplaceAnActiveProviderRefusal(t *testing.T) {
+	now := time.Unix(1_700_100_000, 0)
+	blockedAt := now.Add(-time.Minute)
+	refusal := sourceState{
+		Source: sourceCoinGecko, State: stateUnavailable,
+		Detail:    "HTTP 401 (access refused) [key " + keyFingerprint("refused-key") + "]",
+		Until:     now.Add(taoBlockedCooldown).Unix(),
+		UpdatedAt: blockedAt.Unix(), UpdatedNS: blockedAt.UnixNano(),
+	}
+	hostLimit := &restRateLimitedError{Host: "api.coingecko.com", Until: now.Add(time.Minute), Fresh: true}
+	for _, tc := range []struct {
+		name         string
+		err          error
+		hostCooldown bool
+	}{
+		{"a 429 with a retry-after", &sourceFetchError{Source: sourceCoinGecko, Status: http.StatusTooManyRequests, Detail: "HTTP 429", RetryAfter: time.Minute}, true},
+		{"a host cooldown rate limit", hostLimit, true},
+		{"a generic rate-limited failure", errors.New("provider said too many requests"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := taoTestDB(t)
+			setTaoSourceState(db, refusal)
+			if reason := noteTaoSourceError(db, sourceCoinGecko, "refused-key", tc.err, now); reason == "" {
+				t.Fatal("the failure is not reported")
+			}
+			st, ok := getTaoSourceState(db, sourceCoinGecko)
+			if !ok || st.State != stateUnavailable {
+				t.Fatalf("state = %+v, want the refusal kept", st)
+			}
+			if st.Until != refusal.Until {
+				t.Fatalf("refusal expiry = %d, want it kept at %d", st.Until, refusal.Until)
+			}
+			if stored := taoKeyFingerprintIn(st.Detail); stored != keyFingerprint("refused-key") {
+				t.Fatalf("refusal fingerprint = %q, want the refused key kept", stored)
+			}
+			/* the host cooldown is kept apart from the refusal, and applies */
+			if tc.hostCooldown {
+				if until, ok := taoFailureCooldown(tc.err, now); !ok || !until.After(now) {
+					t.Fatalf("the failure carries no host cooldown: until %v, ok %v", until, ok)
+				}
+			}
+			/* ranking still refuses the key the provider refused */
+			ranked, _, _ := rankTaoCandidates(db, []taoHistorySource{{
+				ID: "cg:ohlc", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+				Kind: taoKindOHLC, Verified: true, Key: "refused-key",
+				SupportsTF: func(string) bool { return true },
+			}}, "30m", 1800, []int64{now.Unix() - 1800}, now)
+			if len(ranked) != 0 {
+				t.Fatalf("ranking handed out a key whose refusal is still in force: %+v", ranked)
+			}
+		})
+	}
+}
+
+// A rate limit is still recorded when no refusal stands: an expired refusal or
+// one for a different key can be replaced, so the shorter wait is kept and
+// ranking waits it out instead of retrying the key at once.
+func TestRateLimitRecordsWithoutAnActiveRefusal(t *testing.T) {
+	now := time.Unix(1_700_100_000, 0)
+	blockedAt := now.Add(-time.Hour)
+	refusal := func(until time.Time, key string) sourceState {
+		return sourceState{
+			Source: sourceCoinGecko, State: stateUnavailable,
+			Detail:    "HTTP 401 (access refused) [key " + keyFingerprint(key) + "]",
+			Until:     until.Unix(),
+			UpdatedAt: blockedAt.Unix(), UpdatedNS: blockedAt.UnixNano(),
+		}
+	}
+	limited := &sourceFetchError{Source: sourceCoinGecko, Status: http.StatusTooManyRequests, Detail: "HTTP 429", RetryAfter: time.Minute}
+	for _, tc := range []struct {
+		name string
+		key  string
+		prep func(db *sql.DB)
+	}{
+		{"no stored state", "refused-key", nil},
+		{"an expired refusal", "refused-key", func(db *sql.DB) {
+			setTaoSourceState(db, refusal(now.Add(-time.Second), "refused-key"))
+		}},
+		{"a refusal for another key", "new-key", func(db *sql.DB) {
+			setTaoSourceState(db, refusal(now.Add(taoBlockedCooldown), "old-key"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := taoTestDB(t)
+			if tc.prep != nil {
+				tc.prep(db)
+			}
+			noteTaoSourceError(db, sourceCoinGecko, tc.key, limited, now)
+			st, ok := getTaoSourceState(db, sourceCoinGecko)
+			if !ok || st.State != stateRateLimited {
+				t.Fatalf("state = %+v, want the rate limit recorded", st)
+			}
+			if want := now.Add(time.Minute).Unix(); st.Until != want {
+				t.Fatalf("rate-limit expiry = %d, want %d", st.Until, want)
+			}
+		})
+	}
+}
+
+/*
+taoBusyTestDB opens a database whose pool waits on a held write lock instead
+
+	of failing at once, so a test can order another writer into the middle of a
+	state write.
+*/
+func taoBusyTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "tao_busy.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := ensureTaoPriceSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureSourceStateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+// The refusal check is part of the state write, not a read before it: a 401
+// that lands while a generic failure already decided to write must survive that
+// write. The failure holds its write behind a lock until the refusal lands, so
+// a read-then-write would replace the refusal and let ranking retry the key.
+func TestRefusalLandedDuringTheStateWriteSurvivesIt(t *testing.T) {
+	db := taoBusyTestDB(t)
+	now := time.Unix(1_700_100_000, 0)
+	ctx := context.Background()
+	lock, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if _, err := lock.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		noteTaoSourceError(db, sourceCoinGecko, "refused-key", errors.New("synthetic fetch fault"), now)
+	}()
+	/* let the failure read the state and reach its blocked write */
+	time.Sleep(300 * time.Millisecond)
+	/* the other request's 401 lands while the failure waits to write */
+	if _, err := lock.ExecContext(ctx, `INSERT INTO tao_source_state (source, state, detail, until, updated_at, updated_ns) VALUES (?, ?, ?, ?, ?, ?)`,
+		sourceCoinGecko, stateUnavailable,
+		"HTTP 401 (access refused) [key "+keyFingerprint("refused-key")+"]",
+		now.Add(taoBlockedCooldown).Unix(), now.Add(-time.Second).Unix(), now.Add(-time.Second).UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lock.ExecContext(ctx, "COMMIT"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the failure's state write did not finish")
+	}
+	st, ok := getTaoSourceState(db, sourceCoinGecko)
+	if !ok || st.State != stateUnavailable {
+		t.Fatalf("state = %+v, want the 401 refusal that landed during the write", st)
+	}
+	if st.Until != now.Add(taoBlockedCooldown).Unix() {
+		t.Fatalf("refusal expiry = %d, want the 401's expiry kept", st.Until)
 	}
 }
