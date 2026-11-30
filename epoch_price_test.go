@@ -232,8 +232,9 @@ func TestReportedPrice_IgnoresZeroClose(t *testing.T) {
 // No candle means no price, and the epoch is still stored.
 func TestReportedPrice_NoCandleLeavesNull(t *testing.T) {
 	db := servedTestDB(t)
-	/* an open candle only: not closed, so not a price */
-	seedCandle(t, db, "1h", priceNow.Unix()-60, 1.0)
+	/* an open candle only: not closed, so not a price. It is fetched now, so
+	   the close-time check is the only reason the lookup skips it */
+	seedCandleAt(t, db, "1h", priceNow.Unix()-60, 1.0, priceNow.Unix())
 	mustStore(t, db, priceNow, priceEpoch(3, nil))
 	mustStore(t, db, priceNow, priceEpoch(3, rao(5)))
 	if got := priceEvents(t, db); len(got) != 0 {

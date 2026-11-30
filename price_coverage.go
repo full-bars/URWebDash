@@ -388,12 +388,18 @@ fillOne asks one source for one window and stores what it returns inside
 */
 func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep func(time.Duration), run *gapFillRun) (map[int64]bool, error) {
 	ask := func() error {
+		/* the spacing sleep stays outside the lock, so a slow run does not hold
+		   the shared Taostats budget against the TAO/USD fills */
+		if run.Requests > 0 {
+			sleep(gapFillSpacing)
+		}
+		/* the gate reads the shared Taostats minute budget, so the check and the
+		   record must be one step with the TAO/USD path's reservation */
+		taoBudgetMu.Lock()
+		defer taoBudgetMu.Unlock()
 		if allowed, why := sourceGate(db, s.name, s.refresh, now()); !allowed {
 			run.Disabled[s.name] = why
 			return errGateClosed
-		}
-		if run.Requests > 0 {
-			sleep(gapFillSpacing)
 		}
 		if err := recordSourceRequest(db, s.name, now()); err != nil {
 			run.Disabled[s.name] = "request log not writable"
@@ -423,10 +429,13 @@ func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep 
 		got[c.T] = true
 		in = append(in, c)
 	}
-	if _, err := storeSourceCandles(db, s.name, w.TF, w.Step, in, now()); err != nil {
+	/* the store keeps a row this source already has, so only the rows it really
+	   wrote count as stored; the rest are coverage the cache already held */
+	added, err := storeSourceCandles(db, s.name, w.TF, w.Step, in, now())
+	if err != nil {
 		return nil, fmt.Errorf("%s %s store: %w", s.name, w.TF, err)
 	}
-	run.Stored[s.name+" "+w.TF] += len(in)
+	run.Stored[s.name+" "+w.TF] += added
 	at := now().Unix()
 	pending := map[int64]bool{}
 	for _, ts := range res.Pending {

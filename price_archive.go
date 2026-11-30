@@ -239,7 +239,10 @@ ended by the cutoff, and fetched_at says when the answer was stored. The caller
 passes the request start as the cutoff, so a response that lands after a
 boundary does not archive a candle that was still open when it was asked for.
 A row of another source for the same interval is never touched, and a row this
-source already stored is kept as it is.
+source already stored is kept as it is, unless its price is unusable (zero,
+negative or infinite): a gap the filler is asked to fill again must be
+replaceable, or the stored row would block its own repair. Such a row otherwise
+stays missing from findGaps until a source answers it with a real price.
 */
 func storeSourceCandlesAt(db *sql.DB, source, timeframe string, step int64, candles []priceCandle, cutoff, fetchedAt time.Time) (int, error) {
 	if db == nil || source == "" || timeframe == "" || step <= 0 || len(candles) == 0 {
@@ -250,9 +253,17 @@ func storeSourceCandlesAt(db *sql.DB, source, timeframe string, step int64, cand
 		return 0, err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.Prepare(`INSERT OR IGNORE INTO price_candles
+	stmt, err := tx.Prepare(`INSERT INTO price_candles
 		(timeframe, ts, source, open, high, low, close, volume, fetched_at, trades, carried)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(timeframe, ts, source) DO UPDATE SET
+			open = excluded.open, high = excluded.high, low = excluded.low,
+			close = excluded.close, volume = excluded.volume,
+			fetched_at = excluded.fetched_at, trades = excluded.trades,
+			carried = excluded.carried
+		WHERE price_candles.close <= 0 OR abs(price_candles.close) > 1e308
+		   OR price_candles.open < 0 OR price_candles.low < 0 OR price_candles.high < 0
+		   OR price_candles.high < price_candles.low`)
 	if err != nil {
 		return 0, err
 	}

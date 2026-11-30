@@ -90,6 +90,12 @@ func (s *liveTailStore) add(doc priceDoc, at time.Time) bool {
 	}
 	if n := len(s.points); n > 0 {
 		last := s.points[n-1]
+		/* a held quote is the last accepted block served again: a changed USD
+		   close there is the FX rate moving, not a trade, so only the check
+		   time above advances and the stored point keeps its price */
+		if doc.heldQuote && p.Block > 0 && p.Block == last.Block {
+			return false
+		}
 		/* an unchanged close and an older quote never append */
 		if last.Close == p.Close || last.T > p.T {
 			return false

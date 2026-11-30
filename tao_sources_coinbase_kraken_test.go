@@ -83,16 +83,19 @@ func TestParseCoinbaseTaoCandles(t *testing.T) {
 }
 
 // Kraken rows are [time, open, high, low, close, vwap, volume, count] as
-// strings; the pair key is not assumed and the final row is still open.
+// strings, oldest first; the pair key is not assumed. The current, not-yet
+// committed frame is always the last element and is dropped by position, so a
+// local clock behind the exchange cannot read it as closed.
 func TestParseKrakenTaoOHLC(t *testing.T) {
 	now := taoTestNow()
 	gran := int64(1800)
 	closed := now.Unix() - gran
+	old := closed - gran
 	body := fmt.Sprintf(`{"error":[],"result":{"TAOUSD":[
-		[%d,"100.0","102.0","99.0","101.0","100.5","12.5",44],
+		[%d,"0","0","0","0","0","0",0],
 		[%d,"99.0","101.0","98.0","100.5","99.8","9.5",31],
-		[%d,"0","0","0","0","0","0",0]
-	],"last":%d}}`, now.Unix(), closed, closed-gran, closed)
+		[%d,"98.0","103.0","97.0","999.0","100.9","1.0",3]
+	],"last":%d}}`, old, closed, now.Unix(), now.Unix())
 	got, err := parseKrakenTaoOHLC([]byte(body), "30m", 1800, gran, now)
 	if err != nil {
 		t.Fatal(err)
@@ -109,6 +112,22 @@ func TestParseKrakenTaoOHLC(t *testing.T) {
 	}
 	if c.Granularity != gran {
 		t.Fatalf("granularity = %d, want %d", c.Granularity, gran)
+	}
+
+	/* a local clock one full frame ahead of the exchange: the open frame's end
+	   looks reached, so the clock check alone would keep it and only the
+	   positional drop takes its moving close out of the archive */
+	ahead := now.Add(time.Duration(gran) * time.Second)
+	skewed := fmt.Sprintf(`{"error":[],"result":{"TAOUSD":[
+		[%d,"99.0","101.0","98.0","100.5","99.8","9.5",31],
+		[%d,"98.0","103.0","97.0","999.0","100.9","1.0",3]
+	],"last":%d}}`, closed, now.Unix(), now.Unix())
+	got, err = parseKrakenTaoOHLC([]byte(skewed), "30m", 1800, gran, ahead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Close != 100.5 {
+		t.Fatalf("the open frame was stored under a leading clock: %+v", got)
 	}
 
 	/* a rate-limit answer carries Retry-After even with HTTP 200 */
@@ -204,12 +223,20 @@ func TestFetchCoinbaseTaoWindowPaginates(t *testing.T) {
 	t.Cleanup(func() { taoCoinbaseBaseURL = old })
 
 	missing := taoWindowSlots(t, "4h", now)
-	got, dur, err := fetchCoinbaseTaoWindow(srv.Client(), "4h", 14400, missing, now)
+	var admitted atomic.Int32
+	got, dur, err := fetchCoinbaseTaoWindow(srv.Client(), "4h", 14400, missing, now, func() error {
+		admitted.Add(1)
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if pages.Load() < 3 {
 		t.Fatalf("made %d Coinbase requests for %d hourly rows, want at least 3 pages", pages.Load(), len(missing)*4)
+	}
+	/* the published minute budget is spent per page, not once per fill */
+	if admitted.Load() != pages.Load() {
+		t.Fatalf("reserved %d requests for %d pages", admitted.Load(), pages.Load())
 	}
 	if len(got) != len(missing) {
 		t.Fatalf("aggregated %d candles, want %d", len(got), len(missing))
@@ -227,9 +254,11 @@ func TestFetchCoinbaseTaoWindowPaginates(t *testing.T) {
 	}
 }
 
-// Kraken pages forward with since when a full answer does not reach the end;
-// the test lowers the published row cap to force two pages.
-func TestFetchKrakenTaoWindowPaginates(t *testing.T) {
+// Kraken serves only the newest 720 rows, whatever since says: one request is
+// all it makes, recent slots are filled, and slots older than that rolling
+// window stay missing for another source. The test lowers the published row cap
+// to 10 so the window is small enough to check.
+func TestFetchKrakenTaoWindowKeepsNewestRowsWithinWindow(t *testing.T) {
 	taoResetGlobals(t)
 	now := taoTestNow()
 	oldMax := taoKrakenMaxRows
@@ -245,12 +274,12 @@ func TestFetchKrakenTaoWindowPaginates(t *testing.T) {
 		t.Fatal("no 4d window")
 	}
 	step := taoCandleSteps["4d"]
-	from := last - 2*step
-	to := last + step
-	all := []int64{}
-	for ts := from; ts < to; ts += 86400 {
-		all = append(all, ts)
+	const days = 12
+	hist := make([]int64, 0, days)
+	for i := 0; i < days; i++ {
+		hist = append(hist, last-int64(days-1-i)*86400)
 	}
+	open := now.Unix()
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -260,39 +289,47 @@ func TestFetchKrakenTaoWindowPaginates(t *testing.T) {
 			http.Error(w, "pair/interval", http.StatusBadRequest)
 			return
 		}
+		/* the newest taoKrakenMaxRows rows, whichever since was asked for: an
+		   older since cannot reach further back */
 		rows := make([]any, 0, taoKrakenMaxRows)
-		for _, ts := range all {
-			if len(rows) >= taoKrakenMaxRows {
-				break
+		for _, ts := range hist[len(hist)-(taoKrakenMaxRows-1):] {
+			if ts >= since {
+				rows = append(rows, []any{ts, "100", "101", "99", "100.5", "100.2", "5", 9})
 			}
-			if ts < since {
-				continue
-			}
-			rows = append(rows, []any{ts, "100", "101", "99", "100.5", "100.2", "5", 9})
 		}
-		lastT := since
-		if len(rows) > 0 {
-			lastT = rows[len(rows)-1].([]any)[0].(int64)
-		}
-		res := map[string]any{"TAOUSD": rows, "last": lastT}
+		/* the current, not-yet-committed frame is always last */
+		rows = append(rows, []any{open, "100", "102", "99", "101", "100.5", "1", 2})
+		res := map[string]any{"TAOUSD": rows, "last": open}
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": []string{}, "result": res})
 	}))
 	defer srv.Close()
 	taoKrakenBaseURL = srv.URL + taoEndpointKrakenOHLC
 
-	got, _, err := fetchKrakenTaoWindow(srv.Client(), "4d", step, []int64{from, from + step, last}, now)
+	var admitted atomic.Int32
+	got, _, err := fetchKrakenTaoWindow(srv.Client(), "4d", step, hist, now, func() error {
+		admitted.Add(1)
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if requests.Load() != 2 {
-		t.Fatalf("made %d Kraken requests, want 2 pages", requests.Load())
+	if requests.Load() != 1 || admitted.Load() != 1 {
+		t.Fatalf("made %d Kraken requests / %d reservations, want 1 and 1", requests.Load(), admitted.Load())
 	}
-	if len(got) != 3 {
-		t.Fatalf("aggregated %d candles, want 3: %+v", len(got), got)
+	/* the newest 4-day buckets fold from the rows Kraken still serves */
+	if len(got) != 2 {
+		t.Fatalf("aggregated %d candles, want 2: %+v", len(got), got)
 	}
 	for i, c := range got {
-		if c.T != from+int64(i)*step || c.Granularity != 86400 || c.Source != sourceKraken {
-			t.Fatalf("candle %d = %+v", i, c)
+		want := last - int64(days-4-i*4)*86400
+		if c.T != want || c.Granularity != 86400 || c.Source != sourceKraken {
+			t.Fatalf("candle %d = %+v, want start %d", i, c, want)
+		}
+	}
+	/* the oldest requested slot is outside the rolling window: still missing */
+	for _, c := range got {
+		if c.T == hist[0] {
+			t.Fatalf("a slot older than the rolling window was filled: %+v", c)
 		}
 	}
 }
@@ -318,8 +355,18 @@ func TestTaoCoinbaseKrakenSourceLabels(t *testing.T) {
 	if cb.PerMinLimit != 600 || kr.PerMinLimit != 60 {
 		t.Fatalf("published per-minute limits = %d, %d; want 600, 60", cb.PerMinLimit, kr.PerMinLimit)
 	}
-	if !cb.Paginated || !kr.Paginated {
-		t.Fatal("both keyless sources page into the past")
+	if !cb.Paginated || kr.Paginated {
+		t.Fatalf("Coinbase pages into the past; Kraken serves one rolling window: cb=%v kr=%v", cb.Paginated, kr.Paginated)
+	}
+	if kr.MaxRows != taoKrakenMaxRows {
+		t.Fatalf("kraken row cap = %d, want %d", kr.MaxRows, taoKrakenMaxRows)
+	}
+	/* a slot older than the 719 closed rows Kraken keeps is not coverable */
+	krakenNow := taoTestNow()
+	aligned := (krakenNow.Unix() / 1800) * 1800
+	recent, older := aligned-1800, aligned-720*1800
+	if n := kr.coverableCount("30m", 1800, []int64{older, recent}, krakenNow); n != 1 {
+		t.Fatalf("kraken coverable count = %d, want the recent slot only", n)
 	}
 	cases := []struct {
 		source string
@@ -354,7 +401,10 @@ func TestTaoRoundRobinFairnessPersists(t *testing.T) {
 			Kind: taoKindOHLC, Verified: true, TrueOHLC: true, ClosedFinal: true,
 			TimestampAligned: true, FreshnessLag: time.Minute, PerMinLimit: 10000,
 			SupportsTF: func(string) bool { return true },
-			Fetch: func(client *http.Client, tf string, step int64, missing []int64, at time.Time) ([]taoCandle, time.Duration, error) {
+			Fetch: func(client *http.Client, tf string, step int64, missing []int64, at time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+				if err := admit(); err != nil {
+					return nil, 0, err
+				}
 				if len(missing) == 0 {
 					return nil, 0, nil
 				}
@@ -425,7 +475,10 @@ func TestTaoCooldownSkipsAndFeedsRegistry(t *testing.T) {
 		TimestampAligned: true, FreshnessLag: time.Minute, PerMinLimit: 100,
 		Host:       func() string { return host },
 		SupportsTF: func(string) bool { return true },
-		Fetch: func(client *http.Client, tf string, step int64, missing []int64, at time.Time) ([]taoCandle, time.Duration, error) {
+		Fetch: func(client *http.Client, tf string, step int64, missing []int64, at time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+			if err := admit(); err != nil {
+				return nil, 0, err
+			}
 			calls.Add(1)
 			return nil, 5 * time.Millisecond, &sourceFetchError{
 				Source: "synth", Status: http.StatusTooManyRequests,
@@ -509,16 +562,16 @@ func TestTaoOverlapValidationWithNewSources(t *testing.T) {
 		t.Fatalf("outlier summary = %+v", sum)
 	}
 
-	/* CoinGecko's 4-day rows start one day off the epoch grid; a 1-day fold
-	   from Coinbase starts on the grid. Both are the same interval. */
+	/* both sources report the same 4-day interval start, and the merge compares
+	   them as one interval */
 	slot := (now.Unix() / 345600) * 345600
 	phase := []taoCandle{
 		{T: slot, Timeframe: "4d", Source: sourceCoinbase, Endpoint: taoEndpointCoinbaseCandles, Kind: taoKindOHLC, Open: 280, High: 282, Low: 279, Close: 281, FetchedAt: 100},
-		{T: slot + 86400, Timeframe: "4d", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC, Kind: taoKindOHLC, Open: 279, High: 282, Low: 278, Close: 280, FetchedAt: 100},
+		{T: slot, Timeframe: "4d", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC, Kind: taoKindOHLC, Open: 279, High: 282, Low: 278, Close: 280, FetchedAt: 100},
 	}
 	_, merged4d, _ := validateTaoRows(phase)
 	if len(merged4d) != 1 || merged4d[0].Compared != 2 || merged4d[0].Agreed != 2 || merged4d[0].Disputed {
-		t.Fatalf("4-day phase grouping = %+v", merged4d)
+		t.Fatalf("4-day interval grouping = %+v", merged4d)
 	}
 }
 

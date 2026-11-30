@@ -52,7 +52,7 @@ func TestParseTaostatsTaoHistoryDropsCutOffNewestSlot(t *testing.T) {
 		t.Fatalf("mid-slot sample lost from a short page: %+v", candles)
 	}
 
-	candles, err = parseTaostatsTaoHistory(build(taostatsLimit), "30m", step, now)
+	candles, err = parseTaostatsTaoHistory(build(taostatsLimit-1), "30m", step, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,10 @@ func TestTaoBudgetCheckAndRecordAreAtomic(t *testing.T) {
 		Kind: taoKindOHLC, Verified: true, TrueOHLC: true, ClosedFinal: true,
 		TimestampAligned: true, PerMinLimit: 5, MaxSlotsPerCall: 10,
 		SupportsTF: func(string) bool { return true },
-		Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time) ([]taoCandle, time.Duration, error) {
+		Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+			if err := admit(); err != nil {
+				return nil, 0, err
+			}
 			time.Sleep(20 * time.Millisecond)
 			return nil, 0, errors.New("synthetic failure")
 		},
@@ -224,7 +227,10 @@ func TestTaoFillReportsCoverageRecheckError(t *testing.T) {
 		Kind: taoKindPriceSample, Verified: true, ClosedFinal: true,
 		PerMinLimit: 30, MaxSlotsPerCall: 10,
 		SupportsTF: func(string) bool { return true },
-		Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time) ([]taoCandle, time.Duration, error) {
+		Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+			if err := admit(); err != nil {
+				return nil, 0, err
+			}
 			return []taoCandle{{
 				T: missing[0], Timeframe: tf, Source: "fixture", Endpoint: "/fixture",
 				Kind: taoKindPriceSample, Open: 1, High: 1, Low: 1, Close: 1, FetchedAt: now.Unix(),
