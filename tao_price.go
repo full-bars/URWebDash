@@ -1351,7 +1351,13 @@ func rankTaoCandidates(db *sql.DB, sources []taoHistorySource, tf string, step i
 			continue
 		}
 		limit := s.PerMinLimit
-		used := taoRequestsUsedSince(db, s.Source, now.Add(-time.Minute))
+		/*
+			the published per-minute window runs on the wall clock, not on the
+			fill's start time. A fill that paginates for over a minute would
+			otherwise stamp its later requests in the past, and the next fill
+			would not see them at all.
+		*/
+		used := taoRequestsUsedSince(db, s.Source, time.Now().Add(-time.Minute))
 		rem := limit - used
 		headroom := 1.0
 		if limit > 0 {
@@ -1439,6 +1445,9 @@ func taoCoinGeckoGet(client *http.Client, rawURL, apiKey, what string, now time.
 	start := time.Now()
 	resp, err := client.Do(req)
 	dur := time.Since(start)
+	/* the cooldown starts when the answer arrived: a 429 that took 40 seconds
+	   to land must not spend 40 of its own Retry-After seconds on the wire */
+	recv := time.Now()
 	if err != nil {
 		terr := fmt.Errorf("%s: transport failed", what)
 		sourceTelemetry.record("rest:coingecko", sanitizeHost(rawURL), "api", dur, terr, now)
@@ -1451,8 +1460,8 @@ func taoCoinGeckoGet(client *http.Client, rawURL, apiKey, what string, now time.
 		return nil, dur, err
 	}
 	if resp.StatusCode != http.StatusOK || bodyHasErrorKey(raw) {
-		if limited, cool := restRateLimit(resp.StatusCode, resp.Header, raw, now); limited {
-			until := now.Add(cool)
+		if limited, cool := restRateLimit(resp.StatusCode, resp.Header, raw, recv); limited {
+			until := recv.Add(cool)
 			restCooldowns.set(host, until)
 			rerr := &restRateLimitedError{Host: host, Until: until, Fresh: true}
 			sourceTelemetry.record("rest:coingecko", sanitizeHost(rawURL), "api", dur, rerr, now)
@@ -1741,6 +1750,7 @@ func (s *taoHistStatus) getAttempts(tf string) ([]taoSourceAttempt, int64, strin
 	return append([]taoSourceAttempt(nil), rec.Attempts...), at, rec.Fail
 }
 
+/* noteTaoSourceError stores what a failed call means; now is when its answer arrived */
 func noteTaoSourceError(db *sql.DB, source, key string, err error, now time.Time) string {
 	var rl *restRateLimitedError
 	if errors.As(err, &rl) {
@@ -1796,7 +1806,9 @@ func noteTaoSourceError(db *sql.DB, source, key string, err error, now time.Time
 
 /*
 taoFailureCooldown turns a failed call into a host cooldown, so the shared
-registry skips the endpoint at once on the next run. A 429 uses its
+registry skips the endpoint at once on the next run. now is the moment the
+answer arrived, so a Retry-After is a wait from that moment rather than from
+the start of the fill that asked. A 429 uses its
 Retry-After, and a 5xx or transport failure parks the host briefly. A block
 is not host-wide: it is stored per source with the key fingerprint, so a
 changed key or the block expiry can recover the same host. A 4xx that is not
@@ -1894,16 +1906,20 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 		recordTaoRotation(db, best.ID, now)
 		taoBudgetMu.Unlock()
 		/* each HTTP request is reserved as it is made, so a paged source spends
-		   the published minute budget it really uses, not one unit per fill */
+		   the published minute budget it really uses, not one unit per fill.
+		   The reservation instant is when this request goes out: the fill's
+		   start can be minutes earlier after pagination, and a request stamped
+		   that far back is invisible to the next fill's window. */
 		admit := func() error {
 			taoBudgetMu.Lock()
 			defer taoBudgetMu.Unlock()
+			at := time.Now()
 			if best.PerMinLimit > 0 {
-				if used := taoRequestsUsedSince(db, best.Source, now.Add(-time.Minute)); used >= best.PerMinLimit {
+				if used := taoRequestsUsedSince(db, best.Source, at.Add(-time.Minute)); used >= best.PerMinLimit {
 					return errTaoBudgetExhausted
 				}
 			}
-			if err := recordTaoSourceRequest(db, best.Source, now); err != nil {
+			if err := recordTaoSourceRequest(db, best.Source, at); err != nil {
 				return errTaoBudgetExhausted
 			}
 			rep.Requests++
@@ -1930,10 +1946,13 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 		}
 		if ferr != nil {
 			lastErr = ferr
-			reason := noteTaoSourceError(db, best.Source, best.Key, ferr, now)
+			/* the error is classified on the clock of the answer that carried
+			   it: a Retry-After is a wait from now, not from the fill's start */
+			at := time.Now()
+			reason := noteTaoSourceError(db, best.Source, best.Key, ferr, at)
 			/* the host-level cooldown stops the next run before it dials this
 			   endpoint again, and the next candidate is tried with no sleep */
-			if until, ok := taoFailureCooldown(ferr, now); ok && best.Host != nil {
+			if until, ok := taoFailureCooldown(ferr, at); ok && best.Host != nil {
 				if h := best.Host(); h != "" {
 					restCooldowns.set(h, until)
 				}

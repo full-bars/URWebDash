@@ -540,6 +540,8 @@ func fetchPoolTrades(now time.Time) error {
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	dur := time.Since(start)
+	/* the cooldown starts when the answer arrived, not when the request left */
+	recv := time.Now()
 	if err != nil {
 		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowTradesURL), "api", dur, err, now)
 		livePoolTrades.noteError(now, err)
@@ -553,8 +555,8 @@ func fetchPoolTrades(now time.Time) error {
 		return err
 	}
 	if resp.StatusCode != http.StatusOK || bodyHasErrorKey(raw) {
-		if limited, cool := restRateLimit(resp.StatusCode, resp.Header, raw, now); limited {
-			until := now.Add(cool)
+		if limited, cool := restRateLimit(resp.StatusCode, resp.Header, raw, recv); limited {
+			until := recv.Add(cool)
 			restCooldowns.set(host, until)
 			rerr := &restRateLimitedError{Host: host, Until: until, Fresh: true}
 			sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowTradesURL), "api", dur, rerr, now)
@@ -595,6 +597,8 @@ func fetchTradeFlow(db *sql.DB, now time.Time) (bool, error) {
 		req.Header.Set("Accept", "application/json")
 		resp, err := client.Do(req)
 		dur := time.Since(start)
+		/* the cooldown starts when the answer arrived, not when the request left */
+		recv := time.Now()
 		if err != nil {
 			sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowURL), "api", dur, err, now)
 			return false, err
@@ -606,8 +610,8 @@ func fetchTradeFlow(db *sql.DB, now time.Time) (bool, error) {
 			return false, err
 		}
 		if resp.StatusCode != http.StatusOK || bodyHasErrorKey(raw) {
-			if limited, cool := restRateLimit(resp.StatusCode, resp.Header, raw, now); limited {
-				until := now.Add(cool)
+			if limited, cool := restRateLimit(resp.StatusCode, resp.Header, raw, recv); limited {
+				until := recv.Add(cool)
 				restCooldowns.set(host, until)
 				rerr := &restRateLimitedError{Host: host, Until: until, Fresh: true}
 				sourceTelemetry.record("rest:geckoterminal", sanitizeHost(tradeFlowURL), "api", dur, rerr, now)

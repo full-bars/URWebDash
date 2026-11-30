@@ -25,7 +25,7 @@ const epochReportedPriceSchema = `CREATE TABLE IF NOT EXISTS epoch_reported_pric
 )`
 
 /* the candle sizes to look in; a tie on close time prefers the coarser one */
-var reportedPriceTimeframes = []string{"5m", "1h", "1d"}
+var reportedPriceTimeframes = []string{"5m", "1h", "4h", "1d"}
 
 /* the oldest close that still counts as the newest completed interval */
 const reportedPriceMaxAge = 2 * time.Hour
@@ -39,6 +39,7 @@ type reportedPrice struct {
 
 type queryRower interface {
 	QueryRow(query string, args ...any) *sql.Row
+	Query(query string, args ...any) (*sql.Rows, error)
 }
 
 /*
@@ -49,9 +50,12 @@ newestClosedCandle returns the newest candle that had closed by now, across the
 	stored epoch price is never revisited. A zero close is not used either. A
 	close older than reportedPriceMaxAge no longer is the newest completed
 	interval and is skipped, so the price stays unknown instead of hours out of
-	date. Two closes at the same instant prefer the coarser interval. ok is
-	false when the archive holds no such candle (or no archive table exists
-	yet): the price then stays unknown.
+	date. Two closes at the same instant prefer the coarser interval. The rows
+	of the winning interval go through the archive's own cross-source check, so
+	an outlier never becomes the price an epoch is recorded at for good; an
+	interval the check refuses to serve is skipped. ok is false when the archive
+	holds no such candle (or no archive table exists yet): the price then stays
+	unknown.
 */
 func newestClosedCandle(q queryRower, now time.Time) (reportedPrice, bool) {
 	cutoff := now.Add(-reportedPriceMaxAge).Unix()
@@ -59,20 +63,33 @@ func newestClosedCandle(q queryRower, now time.Time) (reportedPrice, bool) {
 	var bestClose int64
 	found := false
 	for _, tf := range reportedPriceTimeframes {
-		p := reportedPrice{Timeframe: tf}
-		err := q.QueryRow(`SELECT close, ts, fetched_at FROM price_candles
-			WHERE timeframe = ? AND ts + ? <= ? AND carried = 0 AND close > 0 AND fetched_at <= ?
-			ORDER BY ts DESC, CASE source WHEN 'bittensor.ai' THEN 0 WHEN 'taostats' THEN 1 ELSE 2 END LIMIT 1`,
-			tf, candleSteps[tf], now.Unix(), now.Unix()).Scan(&p.Close, &p.CandleTs, &p.FetchedAt)
+		step := candleSteps[tf]
+		var ts int64
+		err := q.QueryRow(`SELECT COALESCE(MAX(ts), 0) FROM price_candles
+			WHERE timeframe = ? AND ts + ? <= ? AND carried = 0 AND close > 0 AND fetched_at <= ?`,
+			tf, step, now.Unix(), now.Unix()).Scan(&ts)
 		if err != nil {
-			if !errors.Is(err, sql.ErrNoRows) {
-				/* a read failure must not block the epoch itself from being stored */
-				log.Printf("epoch price: read %s candle: %v", tf, err)
-				return reportedPrice{}, false
-			}
+			/* a read failure must not block the epoch itself from being stored */
+			log.Printf("epoch price: read %s candle: %v", tf, err)
+			return reportedPrice{}, false
+		}
+		if ts <= 0 {
 			continue
 		}
-		closed := p.CandleTs + candleSteps[tf]
+		rows, err := candleRowsAt(q, tf, ts, now)
+		if err != nil {
+			log.Printf("epoch price: read %s interval %d: %v", tf, ts, err)
+			return reportedPrice{}, false
+		}
+		/* the served row is the best-ranked one the archive will actually
+		   show: a stale, carried or outlier row is never this epoch's price */
+		_, chosen, ok := validateSlot(rows, tf, now)
+		if !ok || chosen < 0 || chosen >= len(rows) {
+			continue
+		}
+		p := reportedPrice{Close: rows[chosen].Close, Timeframe: tf, CandleTs: ts,
+			FetchedAt: rows[chosen].FetchedAt}
+		closed := p.CandleTs + step
 		if closed < cutoff {
 			continue
 		}
@@ -82,6 +99,31 @@ func newestClosedCandle(q queryRower, now time.Time) (reportedPrice, bool) {
 		}
 	}
 	return best, found
+}
+
+/*
+candleRowsAt reads every usable row of one closed interval, in source order.
+
+	A carried row and a zero close are left out, so the cell can only be served
+	from a real traded close.
+*/
+func candleRowsAt(q queryRower, tf string, ts int64, now time.Time) ([]priceCandle, error) {
+	rows, err := q.Query(`SELECT source, close, fetched_at FROM price_candles
+		WHERE timeframe = ? AND ts = ? AND carried = 0 AND close > 0 AND fetched_at <= ?
+		ORDER BY source ASC`, tf, ts, now.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []priceCandle{}
+	for rows.Next() {
+		c := priceCandle{Timeframe: tf, T: ts}
+		if err := rows.Scan(&c.Source, &c.Close, &c.FetchedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 /*

@@ -206,3 +206,41 @@ func TestTaostatsLimitsKeepKeyOutOfLogs(t *testing.T) {
 		}
 	}
 }
+
+// A code or message that merely contains the digits of 429 is not a rate
+// limit: a block height or a tx id must not park a healthy host for five
+// minutes, and the WebSocket path must not mislabel it either.
+func TestRateLimitTokenDoesNotMatchBareDigits(t *testing.T) {
+	for _, s := range []string{"429", "http 429", "HTTP 429 Too Many Requests", "code:429", "code429"} {
+		if !textIsRateLimit(s) {
+			t.Errorf("%q is not recognised as a rate limit", s)
+		}
+	}
+	for _, s := range []string{"4291837", "tx 4291837 not found", "block height 42900000", "orders 4291 sealed", "epoch 142900"} {
+		if textIsRateLimit(s) {
+			t.Errorf("%q was read as a rate limit", s)
+		}
+	}
+
+	/* the body classifier reads the same tokens */
+	if limited, _, _ := jsonRateLimit([]byte(`{"error":{"message":"tx 4291837 not found"}}`)); limited {
+		t.Error("a JSON body naming a tx id was classified as rate limited")
+	}
+	if limited, _, _ := jsonRateLimit([]byte(`{"errors":[{"status":"429"}]}`)); !limited {
+		t.Error("a body carrying status 429 is not rate limited")
+	}
+	if limited, _, _ := jsonRateLimit([]byte(`{"code":429}`)); !limited {
+		t.Error("a numeric 429 code is not rate limited")
+	}
+	if limited, _, _ := jsonRateLimit([]byte(`{"message":"429 Too Many Requests"}`)); !limited {
+		t.Error("a body carrying a 429 message is not rate limited")
+	}
+
+	/* and so does the JSON-RPC path */
+	if limited, _ := rpcErrorRateLimit(&rpcError{Code: -32000, Message: "block 42900000 is not in the chain"}); limited {
+		t.Error("an RPC error naming a block height was classified as rate limited")
+	}
+	if limited, _ := rpcErrorRateLimit(&rpcError{Code: -32005, Message: "429 Too Many Requests"}); !limited {
+		t.Error("an RPC 429 message is not rate limited")
+	}
+}

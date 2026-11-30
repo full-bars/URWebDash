@@ -120,3 +120,72 @@ func TestFetchOHLCVSuccessSetsNoCooldown(t *testing.T) {
 		t.Fatalf("telemetry: %+v ok=%v", rec, ok)
 	}
 }
+
+// The cooldown starts when the answer arrived: a slow 429 must not spend its
+// own Retry-After seconds on the wire.
+func TestFetchOHLCVCooldownStartsAtAnswerArrival(t *testing.T) {
+	restCooldowns.reset()
+	t.Cleanup(restCooldowns.reset)
+	const delay = 400 * time.Millisecond
+	ohlcvRateLimitServer(t, func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(delay)
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	start := time.Now()
+	_, err := fetchOHLCV(nil, ohlcvRanges["24h"])
+	var rl *restRateLimitedError
+	if !errors.As(err, &rl) || !rl.Fresh {
+		t.Fatalf("err = %v, want a fresh rate limit", err)
+	}
+	if d := rl.Until.Sub(start); d < 60*time.Second+delay/2 {
+		t.Fatalf("cooldown starts %v after the request, before the %v answer", d, delay)
+	}
+}
+
+// The gap filler's GeckoTerminal read joins the one cooldown registry in both
+// directions: a host the live poller parked is not dialled, and a 429 seen here
+// parks the live poller too. A skipped request is a closed gate, not a failure
+// of the source.
+func TestFetchGeckoWindowJoinsSharedCooldown(t *testing.T) {
+	restCooldowns.reset()
+	t.Cleanup(restCooldowns.reset)
+	window := fillWindow{TF: "1h", Step: 3600, From: 1800000000 - 3*3600, To: 1800000000 - 3*3600}
+
+	calls := ohlcvRateLimitServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"attributes":{"ohlcv_list":[]}}}`))
+	})
+	var asked int32
+	ask := func() error { atomic.AddInt32(&asked, 1); return nil }
+
+	host := restHost(ohlcvBaseURL)
+	restCooldowns.set(host, time.Now().Add(5*time.Minute))
+	_, err := fetchGeckoWindow(&http.Client{Timeout: 5 * time.Second}, window, ask, time.Now())
+	if !errors.Is(err, errGateClosed) {
+		t.Fatalf("err = %v, want a closed gate for a cooling host", err)
+	}
+	if atomic.LoadInt32(calls) != 0 || atomic.LoadInt32(&asked) != 0 {
+		t.Fatalf("cooling host dialled: calls=%d ask=%d", atomic.LoadInt32(calls), asked)
+	}
+
+	restCooldowns.reset()
+	const delay = 400 * time.Millisecond
+	rlCalls := ohlcvRateLimitServer(t, func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(delay)
+		w.Header().Set("Retry-After", "90")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	start := time.Now()
+	_, err = fetchGeckoWindow(&http.Client{Timeout: 5 * time.Second}, window, func() error { return nil }, time.Now())
+	var fe *sourceFetchError
+	if !errors.As(err, &fe) || fe.RetryAfter <= 0 {
+		t.Fatalf("err = %v, want the 429 as a source fetch error", err)
+	}
+	if atomic.LoadInt32(rlCalls) != 1 {
+		t.Fatalf("calls = %d, want 1", atomic.LoadInt32(rlCalls))
+	}
+	until, blocked := restCooldowns.blocked(restHost(ohlcvBaseURL), time.Now())
+	if !blocked || until.Sub(start) < 90*time.Second+delay/2 {
+		t.Fatalf("cooldown %v blocked=%v, want 90s from the %v answer", until, blocked, delay)
+	}
+}

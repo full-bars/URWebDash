@@ -125,6 +125,9 @@ func (b servedBlockWire) plausible() error {
 		return fmt.Errorf("current_block: no as_of_millis")
 	case b.BlockNumber <= 0:
 		return fmt.Errorf("current_block: no block_number")
+	case b.StartMillis <= 0:
+		/* a block with no window would key the partial week at 0 */
+		return fmt.Errorf("current_block: no start_millis")
 	case b.ServedByteCount < 0:
 		return fmt.Errorf("current_block: negative served_byte_count %d", b.ServedByteCount)
 	}
@@ -312,15 +315,28 @@ type servedPending struct {
 // servedPendingEpoch finds the newest sample of an epoch older than the block
 // the newest sample is in, and returns it when that epoch is not finalized.
 // AsOfMillis is the epoch's own as-of time. Rows stored before that was kept
-// fall back to the block's as-of time.
+// fall back to the block's as-of time. A newest sample whose block carries no
+// epoch falls back to the open epoch, and only when both are unknown is the
+// filter dropped: otherwise every row would be filtered out and the pending
+// row would vanish for the poll that carried no epoch.
 func servedPendingEpoch(db *sql.DB, newest servedSample) (*servedPending, error) {
 	var p servedPending
 	var start, end sql.NullInt64
-	err := db.QueryRow(`SELECT epoch, epoch_bytes, COALESCE(epoch_as_of_millis, as_of_millis),
+	bound := newest.BlockEpoch
+	if bound <= 0 && newest.Epoch != nil {
+		bound = *newest.Epoch
+	}
+	query := `SELECT epoch, epoch_bytes, COALESCE(epoch_as_of_millis, as_of_millis),
 		epoch_start_millis, epoch_end_millis
 		FROM block_samples
-		WHERE epoch IS NOT NULL AND epoch < ? AND epoch_bytes IS NOT NULL
-		ORDER BY as_of_millis DESC LIMIT 1`, newest.BlockEpoch).
+		WHERE epoch IS NOT NULL AND epoch_bytes IS NOT NULL`
+	var args []any
+	if bound > 0 {
+		query += ` AND epoch < ?`
+		args = append(args, bound)
+	}
+	query += ` ORDER BY as_of_millis DESC LIMIT 1`
+	err := db.QueryRow(query, args...).
 		Scan(&p.Epoch, &p.Bytes, &p.AsOfMillis, &start, &end)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

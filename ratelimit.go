@@ -43,8 +43,33 @@ func restCooldown(d time.Duration) time.Duration {
 	return d
 }
 
-/* rateLimitWords are matched case-insensitively in codes and messages */
-var rateLimitWords = []string{"rate limit", "rate-limit", "ratelimit", "rate_limit", "too many requests", "429"}
+/*
+rateLimitWords are matched case-insensitively in codes and messages; a bare
+
+	429 is handled by rateLimitCodeToken, so a block height or a tx id that
+	happens to contain those digits is not a rate limit
+*/
+var rateLimitWords = []string{"rate limit", "rate-limit", "ratelimit", "rate_limit", "too many requests"}
+
+/*
+rateLimitCodeToken tells whether s carries 429 as its own token: "429",
+
+	"HTTP 429", "code:429", " 429 " and "code429" do, while "4291837" or
+	"tx4290000" are one number and do not
+*/
+func rateLimitCodeToken(s string) bool {
+	for i := 0; i+3 <= len(s); i++ {
+		if s[i:i+3] != "429" {
+			continue
+		}
+		beforeDigit := i > 0 && s[i-1] >= '0' && s[i-1] <= '9'
+		afterDigit := i+3 < len(s) && s[i+3] >= '0' && s[i+3] <= '9'
+		if !beforeDigit && !afterDigit {
+			return true
+		}
+	}
+	return false
+}
 
 /* textIsRateLimit tells whether a code or message names a rate limit */
 func textIsRateLimit(s string) bool {
@@ -54,7 +79,7 @@ func textIsRateLimit(s string) bool {
 			return true
 		}
 	}
-	return false
+	return rateLimitCodeToken(s)
 }
 
 /*

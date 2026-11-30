@@ -96,12 +96,15 @@ var (
 	Version   = "dev"
 	startTime = time.Now()
 
-	payoutCache      []payoutRecord
-	payoutCacheMu    sync.RWMutex
-	payoutCacheTime  time.Time
-	payoutLastError  string
-	payoutLastUpdate string
-	payoutLastPoints float64
+	payoutCache     []payoutRecord
+	payoutCacheMu   sync.RWMutex
+	payoutCacheTime time.Time
+	/* when the fetch that produced payoutCache began: an older fetch that
+	   lands later must not replace it */
+	payoutCacheFetchAt time.Time
+	payoutLastError    string
+	payoutLastUpdate   string
+	payoutLastPoints   float64
 
 	httpClient = &http.Client{Timeout: statsFetchTimeout}
 	cachedJWT  string
@@ -1350,39 +1353,12 @@ func handlePayoutStats(token string) http.HandlerFunc {
 		payoutCacheMu.RUnlock()
 
 		if needsRefresh {
-			/* payoutSource can report a failure as a field rather than a Go error;
-			   treating that as success caches an empty list and clears the last
-			   error, so the page reads as "no payouts" instead of "fetch failed" */
-			if resp, err := payoutSource(token); err == nil && resp.Error == nil {
-				pointEntries, _ := fetchPoints(token)
-				pointsByPayment := make(map[string]float64)
-				reliabilityByPayment := make(map[string]float64)
-				var totalPoints float64
-				var totalReliability float64
-				for _, pe := range pointEntries {
-					pointsByPayment[pe.AccountPaymentID] += float64(pe.PointValue) / 1e6
-					totalPoints += float64(pe.PointValue) / 1e6
-					if pe.Event == "payout_reliability" {
-						reliabilityByPayment[pe.AccountPaymentID] += float64(pe.PointValue) / 1e6
-						totalReliability += float64(pe.PointValue) / 1e6
-					}
-				}
-				for i := range resp.AccountPayments {
-					resp.AccountPayments[i].PointsEarned = pointsByPayment[resp.AccountPayments[i].PaymentID]
-					resp.AccountPayments[i].ReliabilityPts = reliabilityByPayment[resp.AccountPayments[i].PaymentID]
-				}
-				payoutCacheMu.Lock()
-				payoutCache = resp.AccountPayments
-				payoutCacheTime = time.Now()
-				payoutLastUpdate = time.Now().UTC().Format(time.RFC3339)
-				payoutLastError = ""
-				payoutLastPoints = totalPoints
-				payoutCacheMu.Unlock()
-
-				// Seed the notification baseline on cold start; never
-				// announce from the lazy page-load path.
-				syncPayoutNotifyStore(resp.AccountPayments, false)
-			}
+			/* the same gate the startup primer uses: one fetch at a time and a
+			   30-second floor, so a burst of page loads or a failing upstream
+			   cannot run a fetch per request. A failure is recorded in
+			   payoutLastError and reported below, and the section keeps the
+			   figures it already had. */
+			_, _ = primePayoutCache(token)
 		}
 
 		payoutCacheMu.RLock()
@@ -1475,6 +1451,7 @@ func handleRefreshPayout(token string) http.HandlerFunc {
 			return
 		}
 
+		started := time.Now()
 		resp, err := payoutSource(token)
 		if err != nil {
 			payoutCacheMu.Lock()
@@ -1492,44 +1469,30 @@ func handleRefreshPayout(token string) http.HandlerFunc {
 			return
 		}
 
-		pointEntries, _ := fetchPoints(token)
-		pointsByPayment := make(map[string]float64)
-		reliabilityByPayment := make(map[string]float64)
-		var totalPoints float64
-		var totalReliability float64
-		for _, pe := range pointEntries {
-			pointsByPayment[pe.AccountPaymentID] += float64(pe.PointValue) / 1e6
-			totalPoints += float64(pe.PointValue) / 1e6
-			if pe.Event == "payout_reliability" {
-				reliabilityByPayment[pe.AccountPaymentID] += float64(pe.PointValue) / 1e6
-				totalReliability += float64(pe.PointValue) / 1e6
-			}
-		}
-		for i := range resp.AccountPayments {
-			resp.AccountPayments[i].PointsEarned = pointsByPayment[resp.AccountPayments[i].PaymentID]
-			resp.AccountPayments[i].ReliabilityPts = reliabilityByPayment[resp.AccountPayments[i].PaymentID]
+		entries, perr := fetchPoints(token)
+		points := applyPoints(resp.AccountPayments, entries, perr == nil)
+		payments := resp.AccountPayments
+		if storePayoutCache(payments, points, started) {
+			syncPayoutNotifyStore(resp.AccountPayments, true)
+		} else {
+			/* a fetch that began earlier landed after a newer one: answer with
+			   the newer list rather than replacing it with older payments */
+			payoutCacheMu.RLock()
+			payments = append([]payoutRecord(nil), payoutCache...)
+			points = payoutLastPoints
+			payoutCacheMu.RUnlock()
 		}
 
-		payoutCacheMu.Lock()
-		payoutCache = resp.AccountPayments
-		payoutCacheTime = time.Now()
-		payoutLastError = ""
-		payoutLastUpdate = time.Now().UTC().Format(time.RFC3339)
-		payoutLastPoints = totalPoints
-		payoutCacheMu.Unlock()
-
-		syncPayoutNotifyStore(resp.AccountPayments, true)
-
-		respPayments := make([]payoutRecord, len(resp.AccountPayments))
-		copy(respPayments, resp.AccountPayments)
+		respPayments := make([]payoutRecord, len(payments))
+		copy(respPayments, payments)
 		estimatedPending := enrichPayoutEstimates(respPayments)
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"success":           true,
-			"count":             len(resp.AccountPayments),
+			"count":             len(payments),
 			"payments":          respPayments,
-			"points":            totalPoints,
+			"points":            points,
 			"estimated_pending": estimatedPending,
 		})
 	}

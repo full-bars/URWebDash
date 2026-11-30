@@ -505,9 +505,12 @@ func TestTaoCooldownSkipsAndFeedsRegistry(t *testing.T) {
 	if calls.Load() != 1 || rep.Requests != 1 {
 		t.Fatalf("calls=%d requests=%d, want 1 and 1", calls.Load(), rep.Requests)
 	}
-	until, blocked := restCooldowns.blocked(host, now)
-	if !blocked || until.Unix() != now.Add(30*time.Second).Unix() {
-		t.Fatalf("shared cooldown = %v blocked=%v, want now+30s", until, blocked)
+	/* the cooldown starts at the moment the answer arrived, not at the fill's
+	   start: a slow 429 must not spend its own Retry-After on the wire */
+	at := time.Now()
+	until, blocked := restCooldowns.blocked(host, at)
+	if !blocked || until.Before(at.Add(29*time.Second)) || until.After(at.Add(31*time.Second)) {
+		t.Fatalf("shared cooldown = %v blocked=%v, want 30s from the answer", until, blocked)
 	}
 
 	/* the next run skips the cooling source without a second call or a sleep */

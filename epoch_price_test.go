@@ -315,3 +315,52 @@ func TestIndexHTML_ReportedPriceNote(t *testing.T) {
 		t.Error("the stored price must not be called a payout price")
 	}
 }
+
+// A four-hour candle is a reported-price candidate like the other sizes: it was
+// missing from the list, so a 4h interval could never be the price. A tie on
+// close time still prefers the coarser interval.
+func TestReportedPrice_CoarseFourHourTies(t *testing.T) {
+	db := servedTestDB(t)
+	now := priceNow.Unix()
+	seedCandle(t, db, "1h", now-3600, 0.45)
+	seedCandle(t, db, "4h", now-4*3600, 0.44)
+	mustStore(t, db, priceNow, priceEpoch(11, nil))
+	mustStore(t, db, priceNow, priceEpoch(11, rao(1)))
+	got := priceEvents(t, db)
+	want := reportedPrice{Close: 0.44, Timeframe: "4h", CandleTs: now - 4*3600, FetchedAt: now}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("want %+v, got %+v", want, got)
+	}
+}
+
+// The interval's cross-source check decides the price. A top-priority row more
+// than 5% off the other sources is an outlier, so the epoch records the row the
+// archive serves, with that row's own fetch time.
+func TestReportedPrice_UsesTheServedRowNotTheTopSource(t *testing.T) {
+	db := servedTestDB(t)
+	at := time.Unix(hourTs(10), 0)
+	for _, row := range []struct {
+		source string
+		close  float64
+		fetch  int64
+	}{
+		{sourceBittensorAI, 1.50, at.Unix()},
+		{sourceTaostats, 0.80, at.Unix() - 30},
+		{sourceGecko, 0.81, at.Unix() - 60},
+	} {
+		if _, err := db.Exec(`INSERT INTO price_candles
+			(timeframe, ts, source, open, high, low, close, volume, fetched_at)
+			VALUES ('1h', ?, ?, 1, 1, 1, ?, 1, ?)`,
+			hourTs(9), row.source, row.close, row.fetch); err != nil {
+			t.Fatalf("seed %s: %v", row.source, err)
+		}
+	}
+	p, ok := newestClosedCandle(db, at)
+	if !ok {
+		t.Fatal("no price chosen")
+	}
+	want := reportedPrice{Close: 0.80, Timeframe: "1h", CandleTs: hourTs(9), FetchedAt: at.Unix() - 30}
+	if p != want {
+		t.Fatalf("chose %+v, want the served taostats row %+v", p, want)
+	}
+}

@@ -324,6 +324,9 @@ type rpcQuote struct {
 	/* the pool served its last accepted block again: the values above are that
 	   earlier quote, not a new read */
 	Held bool
+	/* when the quote was read. A held quote keeps the time of the read it
+	   repeats, so the age a reader sees is the quote's own age */
+	At time.Time
 }
 
 var blockHashRe = regexp.MustCompile(`^0x[0-9a-fA-F]{64}$`)

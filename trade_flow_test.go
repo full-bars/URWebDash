@@ -422,3 +422,45 @@ func TestStoreTradeFlowRetryWaitsOutConcurrentWriter(t *testing.T) {
 		t.Fatalf("stored %d snapshots %d rows, want 1 and %d", snaps, rows, len(tradeFlowWindows))
 	}
 }
+
+// Both trade-flow callers start their cooldown when the answer arrived: a slow
+// 429 must not shorten its own Retry-After by the response time.
+func TestTradeFlowCooldownsStartAtAnswerArrival(t *testing.T) {
+	restCooldowns.reset()
+	t.Cleanup(restCooldowns.reset)
+	const delay = 300 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(delay)
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":"rate limited"}`))
+	}))
+	t.Cleanup(srv.Close)
+	oldFlow, oldTrades := tradeFlowURL, tradeFlowTradesURL
+	tradeFlowURL = srv.URL + "/flow"
+	tradeFlowTradesURL = srv.URL + "/trades"
+	t.Cleanup(func() { tradeFlowURL, tradeFlowTradesURL = oldFlow, oldTrades })
+
+	fillStart := time.Unix(1_700_100_000, 0)
+
+	start := time.Now()
+	err := fetchPoolTrades(fillStart)
+	var rl *restRateLimitedError
+	if !errors.As(err, &rl) || !rl.Fresh {
+		t.Fatalf("pool trades: err = %v, want a fresh rate limit", err)
+	}
+	if d := rl.Until.Sub(start); d < 60*time.Second+delay/2 {
+		t.Fatalf("pool trades cooldown starts %v after the request, before the %v answer", d, delay)
+	}
+
+	restCooldowns.reset()
+	db := tradeFlowDB(t)
+	start = time.Now()
+	var rl2 *restRateLimitedError
+	if _, err := fetchTradeFlow(db, fillStart); !errors.As(err, &rl2) || !rl2.Fresh {
+		t.Fatalf("trade flow: err = %v, want a fresh rate limit", err)
+	}
+	if d := rl2.Until.Sub(start); d < 60*time.Second+delay/2 {
+		t.Fatalf("trade flow cooldown starts %v after the request, before the %v answer", d, delay)
+	}
+}

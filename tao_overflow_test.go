@@ -97,16 +97,17 @@ func TestTaostatsMinuteBudgetIsSharedAcrossPaths(t *testing.T) {
 	db := taoTestDB(t)
 	now := time.Unix(1_700_100_000, 0)
 
-	/* the SN25 archive path logged 3 requests, the TAO path 2 */
+	/* the SN25 archive path logged 3 requests, the TAO path 2, both on the
+	   wall clock the shared minute window reads */
 	for i := 0; i < 3; i++ {
-		if err := recordSourceRequest(db, sourceTaostats, now.Add(-10*time.Second)); err != nil {
+		if err := recordSourceRequest(db, sourceTaostats, time.Now().Add(-10*time.Second)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for i := 0; i < 2; i++ {
-		recordTaoSourceRequest(db, sourceTaostats, now.Add(-10*time.Second))
+		recordTaoSourceRequest(db, sourceTaostats, time.Now().Add(-10*time.Second))
 	}
-	if got := taoRequestsUsedSince(db, sourceTaostats, now.Add(-time.Minute)); got != 5 {
+	if got := taoRequestsUsedSince(db, sourceTaostats, time.Now().Add(-time.Minute)); got != 5 {
 		t.Fatalf("shared per-minute count = %d, want 5", got)
 	}
 	if ok, why := sourceGate(db, sourceTaostats, false, now); ok {
@@ -250,5 +251,133 @@ func TestTaoFillReportsCoverageRecheckError(t *testing.T) {
 	_, _, fail := taoHistState.getAttempts("30m")
 	if !strings.Contains(fail, "Scan error") {
 		t.Fatalf("status does not explain the stopped fill: %q", fail)
+	}
+}
+
+// The published per-minute window is the physical last minute at the moment of
+// the check, not "everything since the fill started": a request older than a
+// minute no longer holds a source back just because the fill began later.
+func TestTaoBudgetWindowUsesReservationClock(t *testing.T) {
+	taoResetGlobals(t)
+	db := taoTestDB(t)
+	fillStart := time.Now().Add(-10 * time.Minute)
+	src := taoHistorySource{
+		ID: "one:ohlc", Source: "one", Endpoint: "/one",
+		Kind: taoKindOHLC, Verified: true, TrueOHLC: true, ClosedFinal: true,
+		TimestampAligned: true, FreshnessLag: time.Minute, PerMinLimit: 1,
+		SupportsTF: func(string) bool { return true },
+	}
+	/* a request over ten minutes old: outside any last-minute window */
+	recordTaoSourceRequest(db, "one", fillStart.Add(-30*time.Second))
+
+	ranked, skipped := rankTaoCandidates(db, []taoHistorySource{src}, "30m", 1800,
+		[]int64{fillStart.Add(-time.Hour).Unix()}, fillStart)
+	if len(ranked) != 1 {
+		t.Fatalf("a request older than the minute still spent the budget: skipped %+v", skipped)
+	}
+	if ranked[0].BudgetRemaining != 1 {
+		t.Fatalf("budget remaining = %d, want the full 1", ranked[0].BudgetRemaining)
+	}
+}
+
+// Each request is reserved at the instant it is sent. A fill that started
+// minutes earlier, as a paginated source does, must not stamp its later
+// requests in the past where the next fill's window cannot see them.
+func TestTaoReservationIsStampedAtRequestTime(t *testing.T) {
+	taoResetGlobals(t)
+	db := taoTestDB(t)
+	fillStart := time.Unix(1_700_100_000, 0)
+	src := taoHistorySource{
+		ID: "fixture:ohlc", Source: "fixture", Endpoint: "/fixture",
+		Kind: taoKindPriceSample, Verified: true, ClosedFinal: true,
+		PerMinLimit: 30, MaxSlotsPerCall: 10,
+		SupportsTF: func(string) bool { return true },
+		Fetch: func(client *http.Client, tf string, step int64, missing []int64, at time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+			if err := admit(); err != nil {
+				return nil, 0, err
+			}
+			return []taoCandle{{
+				T: missing[0], Timeframe: tf, Source: "fixture", Endpoint: "/fixture",
+				Kind: taoKindPriceSample, Open: 1, High: 1, Low: 1, Close: 1, FetchedAt: at.Unix(),
+			}}, 0, nil
+		},
+	}
+	before := time.Now()
+	rep, err := fillTaoTimeframe(db, nil, []taoHistorySource{src}, "30m", fillStart)
+	if err != nil || rep.Requests != 1 {
+		t.Fatalf("fill: requests %d err %v", rep.Requests, err)
+	}
+	var at int64
+	if err := db.QueryRow(`SELECT MAX(at) FROM tao_source_requests WHERE source = ?`, "fixture").Scan(&at); err != nil {
+		t.Fatalf("reservation row: %v", err)
+	}
+	if at < before.Unix() {
+		t.Fatalf("reservation stamped at %d, before the request at %d: it carries the fill's start", at, before.Unix())
+	}
+}
+
+// A failed call's cooldown starts when its answer arrived. On the fill's own
+// clock the Retry-After floor could end before the host was told to wait, and
+// the next fill re-dials it while it is still limiting.
+func TestTaoFailureCooldownStartsAtAnswerArrival(t *testing.T) {
+	taoResetGlobals(t)
+	db := taoTestDB(t)
+	fillStart := time.Unix(1_700_100_000, 0)
+	const host = "slow.example"
+	const delay = 400 * time.Millisecond
+	src := taoHistorySource{
+		ID: "slow:ohlc", Source: "slow", Endpoint: "/slow", TelemetryID: "rest:slow",
+		Kind: taoKindOHLC, Verified: true, TrueOHLC: true, ClosedFinal: true,
+		TimestampAligned: true, FreshnessLag: time.Minute, PerMinLimit: 60,
+		Host:       func() string { return host },
+		SupportsTF: func(string) bool { return true },
+		Fetch: func(client *http.Client, tf string, step int64, missing []int64, at time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+			if err := admit(); err != nil {
+				return nil, 0, err
+			}
+			time.Sleep(delay)
+			return nil, delay, &sourceFetchError{Source: "slow", Status: http.StatusTooManyRequests,
+				Detail: "HTTP 429", RetryAfter: 45 * time.Second}
+		},
+	}
+	start := time.Now()
+	if _, err := fillTaoTimeframe(db, nil, []taoHistorySource{src}, "30m", fillStart); err == nil {
+		t.Fatal("a 429 must fail the fill")
+	}
+	until, blocked := restCooldowns.blocked(host, time.Now())
+	if !blocked || until.Sub(start) < 45*time.Second+delay/2 {
+		t.Fatalf("shared cooldown %v blocked=%v, want 45s from the %v answer", until, blocked, delay)
+	}
+	st, ok := getTaoSourceState(db, "slow")
+	if !ok || st.Until < start.Add(45*time.Second).Unix() {
+		t.Fatalf("source state = %+v, want a wait ending at least 45s after the answer", st)
+	}
+}
+
+// The CoinGecko TAO fetch starts its host cooldown when the 429 arrived.
+func TestTaoCoinGeckoCooldownStartsAtAnswerArrival(t *testing.T) {
+	restCooldowns.reset()
+	t.Cleanup(restCooldowns.reset)
+	const delay = 300 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(delay)
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":"rate limited"}`))
+	}))
+	t.Cleanup(srv.Close)
+	start := time.Now()
+	_, _, err := taoCoinGeckoGet(&http.Client{Timeout: 5 * time.Second}, srv.URL+"/ohlc", "",
+		"coingecko tao ohlc", time.Unix(1_700_100_000, 0))
+	var rl *restRateLimitedError
+	if !errors.As(err, &rl) || !rl.Fresh {
+		t.Fatalf("err = %v, want a fresh rate limit", err)
+	}
+	if d := rl.Until.Sub(start); d < 60*time.Second+delay/2 {
+		t.Fatalf("cooldown starts %v after the request, before the %v answer", d, delay)
+	}
+	until, blocked := restCooldowns.blocked(restHost(srv.URL+"/ohlc"), time.Now())
+	if !blocked || !until.Equal(rl.Until) {
+		t.Fatalf("host cooldown = %v %v, want %v", until, blocked, rl.Until)
 	}
 }

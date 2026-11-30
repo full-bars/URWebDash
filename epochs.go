@@ -210,8 +210,12 @@ func storeEpochs(db *sql.DB, rows []epochRow, now time.Time) error {
 			share_bps=CASE WHEN epoch_stats.finalized=1 THEN epoch_stats.share_bps ELSE excluded.share_bps END,
 			alpha_rao=COALESCE(excluded.alpha_rao, epoch_stats.alpha_rao),
 			settlement=excluded.settlement,
-			start_millis=excluded.start_millis,
-			end_millis=excluded.end_millis,
+			/* the window is final too: a response that omits it must not zero a
+			   finalized row's geometry and drop it out of the week bars */
+			start_millis=CASE WHEN epoch_stats.finalized=1 AND excluded.start_millis=0
+				THEN epoch_stats.start_millis ELSE excluded.start_millis END,
+			end_millis=CASE WHEN epoch_stats.finalized=1 AND excluded.end_millis=0
+				THEN epoch_stats.end_millis ELSE excluded.end_millis END,
 			finalized=MAX(epoch_stats.finalized, excluded.finalized),
 			updated_at=excluded.updated_at`)
 	if err != nil {
@@ -293,19 +297,19 @@ func storeEpochAttempt(db *sql.DB, at time.Time, err error) {
 		at.UTC().Format(time.RFC3339), msg)
 }
 
-func readEpochAttempt(db *sql.DB) (time.Time, string) {
+func readEpochAttempt(q queryRower) (time.Time, string) {
 	var at, msg string
-	if err := db.QueryRow(`SELECT last_attempt, last_error FROM epoch_poll_state WHERE id = 1`).Scan(&at, &msg); err != nil {
+	if err := q.QueryRow(`SELECT last_attempt, last_error FROM epoch_poll_state WHERE id = 1`).Scan(&at, &msg); err != nil {
 		return time.Time{}, ""
 	}
 	ts, _ := time.Parse(time.RFC3339, at)
 	return ts, msg
 }
 
-func readSNEpoch(db *sql.DB) (snEpoch, time.Time, error) {
+func readSNEpoch(q queryRower) (snEpoch, time.Time, error) {
 	var e snEpoch
 	var fetched string
-	err := db.QueryRow(`SELECT epoch, start_block, earning_end_block, commit_block,
+	err := q.QueryRow(`SELECT epoch, start_block, earning_end_block, commit_block,
 		finalize_block, t_epoch_blocks, chain_id, netuid, fetched_at
 		FROM sn_epoch_state WHERE id = 1`).
 		Scan(&e.Epoch, &e.StartBlock, &e.EarningEnd, &e.CommitBlock, &e.Finalize,
@@ -317,11 +321,11 @@ func readSNEpoch(db *sql.DB) (snEpoch, time.Time, error) {
 	return e, ts, nil
 }
 
-func readEpochs(db *sql.DB, limit int) ([]epochView, error) {
+func readEpochs(q queryRower, limit int) ([]epochView, error) {
 	if limit <= 0 {
 		limit = 104
 	}
-	rows, err := db.Query(`SELECT s.epoch, s.points, s.share_bps, s.alpha_rao, s.settlement,
+	rows, err := q.Query(`SELECT s.epoch, s.points, s.share_bps, s.alpha_rao, s.settlement,
 		s.start_millis, s.end_millis, s.finalized, s.served_bytes,
 		p.close, p.candle_ts, p.fetched_at
 		FROM epoch_stats s LEFT JOIN epoch_reported_price p ON p.epoch = s.epoch
@@ -503,18 +507,26 @@ func fetchSNEpoch(token string) (snEpoch, error) {
 }
 
 // epochsPayload is the one document both endpoints serve, so a client cannot
-// see different shapes from the read and the refresh.
+// see different shapes from the read and the refresh. One read transaction
+// holds the three tables together: history, the poll state and the live
+// geometry are committed separately, so a read without it can pair a new epoch
+// row with the previous epoch's geometry.
 func epochsPayload(db *sql.DB) (map[string]interface{}, error) {
-	epochs, err := readEpochs(db, 104)
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	epochs, err := readEpochs(tx, 104)
 	if err != nil {
 		return nil, err
 	}
 	payload := map[string]interface{}{"epochs": epochs}
-	if at, msg := readEpochAttempt(db); !at.IsZero() {
+	if at, msg := readEpochAttempt(tx); !at.IsZero() {
 		payload["last_attempt"] = at.UTC().Format(time.RFC3339)
 		payload["last_error"] = msg
 	}
-	state, fetchedAt, stateErr := readSNEpoch(db)
+	state, fetchedAt, stateErr := readSNEpoch(tx)
 	switch {
 	case stateErr == nil:
 		payload["sn_epoch"] = state
@@ -524,6 +536,9 @@ func epochsPayload(db *sql.DB) (map[string]interface{}, error) {
 	default:
 		/* anything else is a real read failure and must not be hidden */
 		return nil, stateErr
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	return payload, nil
 }
