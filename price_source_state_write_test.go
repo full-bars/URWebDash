@@ -168,6 +168,49 @@ func TestGapFillReportsAStateWriteFailure(t *testing.T) {
 	}
 }
 
+// A successful fill clears the pending block of the install database that
+// stored the success only. One process can open two install databases: another
+// database's block that failed to land still makes no request, so this write
+// must leave its retry in force.
+func TestGapFillSuccessClearsOnlyItsOwnPendingBlock(t *testing.T) {
+	clearPendingSourceStates(t)
+	hourlyWindow(t)
+	dbThis := priceArchiveDB(t)
+	dbOther := priceArchiveDB(t)
+	now := keysNow
+	failSourceStateWrites(t, dbOther)
+	blocked := &sourceFetchError{Source: sourceBittensorAI, Status: http.StatusUnauthorized,
+		Blocked: true, Detail: "HTTP 401 (key refused)"}
+	if _, err := noteSourceFailure(dbOther, sourceBittensorAI, blocked, now); err == nil {
+		t.Fatal("the failed state write was not reported")
+	}
+	if _, pending := pendingSourceStateFor(dbOther, sourceBittensorAI); !pending {
+		t.Fatal("the block that failed to land is not pending")
+	}
+	/* a fill stores its success in the first database at the same stamp */
+	storeHours(t, dbThis, allButHours(3)...)
+	src := gapSource{name: sourceBittensorAI, refresh: true, maxSlots: 10,
+		timeframes: map[string]bool{"1h": true},
+		fetch: func(w fillWindow, ask func() error) (fillResult, error) {
+			if err := ask(); err != nil {
+				return fillResult{}, err
+			}
+			return fillResult{Candles: []priceCandle{{T: w.From, Open: 2, High: 3, Low: 1, Close: 2}}}, nil
+		}}
+	if _, err := runGapFill(dbThis, []gapSource{src}, func() time.Time { return keysNow }, noSleep); err != nil {
+		t.Fatalf("fill: %v", err)
+	}
+	if st := stateOf(t, dbThis, sourceBittensorAI); st.State != stateOK {
+		t.Fatalf("the storing database's state = %q, want the stored success", st.State)
+	}
+	if _, pending := pendingSourceStateFor(dbOther, sourceBittensorAI); !pending {
+		t.Fatal("another install database's success cleared this database's pending block")
+	}
+	if allowed, _ := sourceGate(dbOther, sourceBittensorAI, false, keysNow); allowed {
+		t.Fatal("the pending block no longer keeps its own database closed")
+	}
+}
+
 // A pending block belongs to the install database whose write failed. One
 // process can open two install databases: the block must not close the source
 // in the other one, and the other's successful write must not clear it.

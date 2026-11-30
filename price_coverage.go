@@ -439,26 +439,36 @@ type fillResult struct {
 	Rejected []int64
 }
 
+/*
+askedSlot is one interval start a request was sent for in this run. A daily
+candle and an hourly candle can start at the same timestamp, so the start
+alone does not say what was asked: the source and the timeframe do.
+*/
+type askedSlot struct {
+	source string
+	tf     string
+	ts     int64
+}
+
 /* gapFillRun is the outcome of one run, for logs and tests */
 type gapFillRun struct {
 	Requests int
 	Stored   map[string]int
 	/* per source: why it was skipped for the rest of the run */
 	Disabled map[string]string
-	/* per source: the starts a request was sent for in this run, so a plan
-	   rebuilt after another fill changes a window does not ask them again */
-	Asked map[string]map[int64]bool
+	/* the starts a request was sent for in this run, by source and timeframe,
+	   so a plan rebuilt after another fill changes a window does not ask them
+	   again. The timeframe is part of the key: a daily request must not
+	   suppress the hourly candle that shares its midnight. */
+	Asked map[askedSlot]bool
 }
 
-/* askedFor is the starts this run sent a request for to one source */
-func (r *gapFillRun) askedFor(source string) map[int64]bool {
+/* askedStarts is the set of starts this run sent a request for */
+func (r *gapFillRun) askedStarts() map[askedSlot]bool {
 	if r.Asked == nil {
-		r.Asked = map[string]map[int64]bool{}
+		r.Asked = map[askedSlot]bool{}
 	}
-	if r.Asked[source] == nil {
-		r.Asked[source] = map[int64]bool{}
-	}
-	return r.Asked[source]
+	return r.Asked
 }
 
 /*
@@ -519,11 +529,13 @@ rankSourceWindows ranks one source's work across all of its timeframes. Each
 	window behind it. A window holding a start the source has never rejected
 	comes first, then the windows it rejected longest ago, whatever the
 	timeframe; coarse-first breaks a tie between two windows of the same
-	priority. A start the source already sent a request for in this run is not
-	work again, even when another fill changed the window it belongs to: the
-	remaining allowance must reach the windows this run has not tried yet.
+	priority. A start the source already sent a request for in this timeframe in
+	this run is not work again, even when another fill changed the window it
+	belongs to: the remaining allowance must reach the windows this run has not
+	tried yet. The timeframe belongs to that key, so a daily request leaves the
+	hourly candle that starts at the same midnight askable.
 */
-func rankSourceWindows(db *sql.DB, s gapSource, gaps map[string][]gapRun, asked map[int64]bool) []gapWork {
+func rankSourceWindows(db *sql.DB, s gapSource, gaps map[string][]gapRun, asked map[askedSlot]bool) []gapWork {
 	var work []gapWork
 	for i, tf := range coverageOrder {
 		if !s.timeframes[tf] {
@@ -538,7 +550,7 @@ func rankSourceWindows(db *sql.DB, s gapSource, gaps map[string][]gapRun, asked 
 		for _, g := range gaps[tf] {
 			starts := make(map[int64]bool)
 			for ts := g.From; ts <= g.To; ts += step {
-				if asked[ts] {
+				if asked[askedSlot{source: s.name, tf: tf, ts: ts}] {
 					continue /* a request for it was already sent in this run */
 				}
 				starts[ts] = true
@@ -602,7 +614,7 @@ fillSourceGaps spends one source's allowance in the ranked order. When another
 */
 func fillSourceGaps(db *sql.DB, s gapSource, now func() time.Time, sleep func(time.Duration), run *gapFillRun) error {
 	var errs []error
-	asked := run.askedFor(s.name)
+	asked := run.askedStarts()
 	for pass := 0; pass < gapRerankPasses; pass++ {
 		gaps, gerrs := liveGaps(db, s, now())
 		errs = append(errs, gerrs...)
@@ -715,10 +727,11 @@ func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep 
 		run.Requests++
 		/* the request is sent: its starts are asked for in this run, so a
 		   plan rebuilt after another fill changes this window must not
-		   spend the allowance on them again */
-		asked := run.askedFor(s.name)
+		   spend the allowance on them again. The timeframe is part of the
+		   key: the daily candle at this midnight is a different ask */
+		asked := run.askedStarts()
 		for ts := w.From; ts <= w.To; ts += w.Step {
-			asked[ts] = true
+			asked[askedSlot{source: s.name, tf: w.TF, ts: ts}] = true
 		}
 		return nil
 	}
@@ -815,10 +828,11 @@ func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep 
 	   the starts it has never rejected: a small daily allowance must not
 	   be spent retrying the same rows ahead of a new gap */
 	noteSlotRejections(db, s.name, w.TF, rejectedStarts, now())
-	/* a stored success supersedes a state write that is still pending; a
-	   failed one must leave the pending block in force */
+	/* a stored success supersedes a state write that is still pending in this
+	   install database; a failed one must leave the pending block in force,
+	   and another install database's block is not this write's to clear */
 	if err := setSourceState(db, sourceState{Source: s.name, State: stateOK, UpdatedAt: at}); err == nil {
-		clearPendingSourceState(s.name, at)
+		clearPendingSourceStateFor(db, s.name, at)
 	}
 	noteCoverageSuccess(db, s.name, w.TF, now())
 	return got, nil

@@ -297,22 +297,6 @@ func pendingSourceState(source string) (sourceState, bool) {
 }
 
 /*
-clearPendingSourceState forgets a pending state of a source in every install
-
-	database a write at or after its stamp has superseded. Only a caller that
-	does not carry its database handle uses it.
-*/
-func clearPendingSourceState(source string, at int64) {
-	pendingSourceStates.mu.Lock()
-	defer pendingSourceStates.mu.Unlock()
-	for k, st := range pendingSourceStates.m {
-		if k.source == source && st.UpdatedAt <= at {
-			delete(pendingSourceStates.m, k)
-		}
-	}
-}
-
-/*
 getSourceState reads one source's stored state. ok is false when no row is
 
 	stored, which is a source never asked; err is a read failure, and a caller
