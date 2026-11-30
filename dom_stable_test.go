@@ -67,6 +67,33 @@ focused=[];
 setHTML(focusedRoot,'<button>y</button>');
 assert(focused.length===0,'focus outside the container was stolen');
 
+/* --- a chart mark whose own figure changed still gets focus back --- */
+/* data-tip carries the figure, so the exact key changes every refresh; the
+   structural slot plus the mark's ordinal must put focus on the same mark. */
+const mark=tip=>el({tag:'DIV',class:'srvd-bar2','data-tip':tip});
+const oldMark=mark('old a'), oldMark2=mark('old b');
+const newMark=mark('new a'), newMark2=mark('new b');
+let chartKids=[oldMark,oldMark2];
+const chartRoot=el({},chartKids);
+let chh='';
+Object.defineProperty(chartRoot,'innerHTML',{get(){return chh},set(v){chh=v;chartKids=[newMark,newMark2];}});
+chartRoot.querySelectorAll=sel=>sel==='*'?chartKids:[];
+document={activeElement:oldMark2};
+focused=[];
+assert(setHTML(chartRoot,'rebuilt')===true,'forced mark rebuild');
+assert(focused.length===1 && focused[0]===newMark2,'focus did not follow the changed mark: '+focused.length);
+/* the same control still wins over the structural fallback */
+const keepBtn=el({tag:'BUTTON',class:'sv-win',onclick:"svSetWin('24h')"});
+const ring=el({tag:'BUTTON',class:'sv-win',onclick:"svSetWin('24h')"});
+let ctlKids=[keepBtn,ring];
+const ctlRoot=el({},ctlKids);
+Object.defineProperty(ctlRoot,'innerHTML',{get(){return ''},set(){ctlKids=[ring];}});
+ctlRoot.querySelectorAll=sel=>sel==='*'?ctlKids:[];
+document={activeElement:keepBtn};
+focused=[];
+setHTML(ctlRoot,'x');
+assert(focused.length===1 && focused[0]===ring,'exact-key restore stopped matching a stable control');
+
 /* --- pageVisible: first paint always, then only while the section is open --- */
 const active={classList:{contains:c=>c==='active'}};
 const hidden={classList:{contains:c=>false}};
@@ -184,5 +211,20 @@ renderMountedTheme();
 assert(mw===4,'the epoch warning did not rebuild the mount');
 assert(mh.indexOf('No epoch data yet')>=0 && mh.indexOf('No epoch data yet')<mh.indexOf('<div>3</div>'),'missing epoch warning must come first: '+mh);
 assert(mh.indexOf('<div data-srvd-slot></div>')>=0,'served slot missing from the mount');
+
+/* --- focus inside the refilled slot survives a mount rebuild --- */
+/* the rebuild empties the served slot before svFill fills it again, so the
+   restore has to happen after the fill, not inside setHTML */
+const mkMark=tip=>el({tag:'DIV',class:'srvd-bar2','data-tip':tip});
+const oldSlotMark=mkMark('old');
+let newSlotMark=null;
+mount.children=[oldSlotMark];
+mount.querySelectorAll=sel=>sel==='*'?(mount.children||[]):[];
+svFill=()=>{ fills++; newSlotMark=mkMark('new'); mount.children=[newSlotMark]; };
+document={getElementById:id=>id==='theme-mount'?mount:null, activeElement:oldSlotMark};
+focused=[];
+D={n:5,epoch:{known:true}};
+renderMountedTheme();
+assert(focused.length>=1 && focused[focused.length-1]===newSlotMark,'focus inside the refilled slot was not restored: '+focused.length);
 `)
 }
