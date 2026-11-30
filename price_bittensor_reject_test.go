@@ -35,6 +35,41 @@ func TestParseBittensorAIRejectedRowStaysAskable(t *testing.T) {
 	}
 }
 
+// A non-numeric field is an unusable value, not a broken answer: only the row
+// that carries it is dropped, so the usable rows of the same window are stored
+// and the bad start stays askable instead of the whole response being lost.
+func TestParseBittensorAIUnusableNumericFieldKeepsTheWindow(t *testing.T) {
+	badClose := time.Unix(hourTs(4), 0).UTC().Format(time.RFC3339)
+	badVolume := time.Unix(hourTs(5), 0).UTC().Format(time.RFC3339)
+	raw := []byte(fmt.Sprintf(`{"data":[%s,%s]}`,
+		btcRow(badClose, `"0.7"`, `"0.8"`, `"0.6"`, `"N/A"`, `"1"`),
+		btcRow(badVolume, `"0.7"`, `"0.8"`, `"0.6"`, `"0.75"`, `"N/A"`)))
+	p, err := parseBittensorAICandles(raw, 3600, srcNow)
+	if err != nil {
+		t.Fatalf("one unusable field must not fail the payload: %v", err)
+	}
+	if len(p.Candles) != 1 || p.Candles[0].T != hourTs(5) || p.Candles[0].Close != 0.75 {
+		t.Fatalf("candles = %+v, want the usable row of the window kept", p.Candles)
+	}
+	if p.Candles[0].Volume != 0 || p.Candles[0].Trades == nil {
+		t.Fatalf("row with an unusable volume = %+v, want the volume unset and the rest kept", p.Candles[0])
+	}
+	if len(p.Rejected) != 1 || p.Rejected[0] != hourTs(4) {
+		t.Fatalf("rejected = %v, want the bad-price start %d", p.Rejected, hourTs(4))
+	}
+	if len(p.Pending) != 0 {
+		t.Fatalf("pending = %v, want the bad-price row rejected, not pending", p.Pending)
+	}
+	/* a broken envelope and a row without an interval start are still failed
+	   reads: the row classifier only handles field values */
+	if _, err := parseBittensorAICandles([]byte(`{"data":"nope"}`), 3600, srcNow); err == nil {
+		t.Error("a broken envelope must be an error")
+	}
+	if _, err := parseBittensorAICandles([]byte(`{"data":[{"close_price_usd":"N/A"}]}`), 3600, srcNow); err == nil {
+		t.Error("a row with no interval start must be an error")
+	}
+}
+
 // The window fetch carries the rejected starts out with the result, so the gap
 // filler can tell them apart from starts the source did not mention at all.
 func TestFetchBittensorAIWindowReportsRejectedStarts(t *testing.T) {

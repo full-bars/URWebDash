@@ -56,7 +56,7 @@ func TestParseBittensorAICandles(t *testing.T) {
 		}
 	}
 	if _, err := parseBittensorAICandles([]byte(`{"data":[{"open_at":"x","close_price_usd":"abc"}]}`), 3600, srcNow); err == nil {
-		t.Error("a non-numeric price must be an error")
+		t.Error("a row with no interval start must be an error")
 	}
 }
 

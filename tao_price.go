@@ -269,7 +269,8 @@ func ensureTaoPriceSchema(db *sql.DB) error {
 			state TEXT NOT NULL,
 			detail TEXT NOT NULL,
 			until INTEGER NOT NULL DEFAULT 0,
-			updated_at INTEGER NOT NULL
+			updated_at INTEGER NOT NULL,
+			updated_ns INTEGER NOT NULL DEFAULT 0
 		)`,
 		/* persisted round-robin: the least recently used near-equal source is
 		   picked first, so no provider is chosen run after run */
@@ -285,6 +286,17 @@ func ensureTaoPriceSchema(db *sql.DB) error {
 	}
 	if err := ensureTaoRequestLog(db); err != nil {
 		return err
+	}
+	/* Migrate a tao_source_state table from an earlier build: the sub-second
+	   part of a stamp orders two writes made in the same second. */
+	if has, err := tableHasColumn(db, "tao_source_state", "updated_ns"); err != nil {
+		return fmt.Errorf("tao price schema inspect updated_ns: %w", err)
+	} else if !has {
+		if _, err := db.Exec(`ALTER TABLE tao_source_state ADD COLUMN updated_ns INTEGER NOT NULL DEFAULT 0`); err != nil {
+			if aerr := taoColumnAfterAlterFailed(db, "tao_source_state", "updated_ns", err); aerr != nil {
+				return aerr
+			}
+		}
 	}
 	/* Migrate pre-existing tao_price_candles tables in place. */
 	for _, col := range []struct {
@@ -302,7 +314,7 @@ func ensureTaoPriceSchema(db *sql.DB) error {
 		}
 		if !has {
 			if _, err := db.Exec(col.ddl); err != nil {
-				if aerr := taoColumnAfterAlterFailed(db, col.name, err); aerr != nil {
+				if aerr := taoColumnAfterAlterFailed(db, "tao_price_candles", col.name, err); aerr != nil {
 					return aerr
 				}
 			}
@@ -318,11 +330,11 @@ taoColumnAfterAlterFailed decides whether a failed ALTER is harmless. run and
 	it the other's ALTER fails with a duplicate column. The schema is read
 	again and the error is dropped only when the column is really there now.
 */
-func taoColumnAfterAlterFailed(db *sql.DB, name string, alterErr error) error {
-	if has, err := tableHasColumn(db, "tao_price_candles", name); err == nil && has {
+func taoColumnAfterAlterFailed(db *sql.DB, table, name string, alterErr error) error {
+	if has, err := tableHasColumn(db, table, name); err == nil && has {
 		return nil
 	}
-	return fmt.Errorf("tao price schema migrate %s: %w", name, alterErr)
+	return fmt.Errorf("tao price schema migrate %s.%s: %w", table, name, alterErr)
 }
 
 /*
@@ -1074,14 +1086,27 @@ func recordTaoSourceRequest(db *sql.DB, source string, at time.Time) error {
 	return nil
 }
 
+/*
+taoStateStampNS is the sub-second part of a state stamp, for ordering two
+writes that land in the same second. A caller that carries only whole seconds
+is placed at the start of its second, so a refusal stamped with the moment its
+answer arrived still wins over a success whose fill saw that same second.
+*/
+func taoStateStampNS(s sourceState) int64 {
+	if s.UpdatedNS != 0 || s.UpdatedAt == 0 {
+		return s.UpdatedNS
+	}
+	return s.UpdatedAt * int64(time.Second)
+}
+
 func setTaoSourceState(db *sql.DB, s sourceState) {
 	if db == nil {
 		return
 	}
-	_, _ = db.Exec(`INSERT INTO tao_source_state (source, state, detail, until, updated_at) VALUES (?, ?, ?, ?, ?)
+	_, _ = db.Exec(`INSERT INTO tao_source_state (source, state, detail, until, updated_at, updated_ns) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(source) DO UPDATE SET state = excluded.state, detail = excluded.detail,
-		until = excluded.until, updated_at = excluded.updated_at`,
-		s.Source, s.State, s.Detail, s.Until, s.UpdatedAt)
+		until = excluded.until, updated_at = excluded.updated_at, updated_ns = excluded.updated_ns`,
+		s.Source, s.State, s.Detail, s.Until, s.UpdatedAt, taoStateStampNS(s))
 }
 
 /*
@@ -1090,18 +1115,23 @@ setTaoSourceStateIfNotOlder records a state that may not replace a newer one.
 	A success is stamped with the moment its request went out, and a refusal with
 	the moment its answer arrived, so the stamps order requests: a success from a
 	request that started before another fill's refusal must not clear the block
-	that refusal wrote. A success that is not older, such as a retry after a key
-	change or an expired block, still replaces the stored state.
+	that refusal wrote. The stamps are compared down to the nanosecond, because
+	two requests overlap inside one second: on whole seconds alone the earlier
+	success and the later refusal tie, and `>=` would let the success win. A
+	success that is not older, such as a retry that started after the refusal,
+	still replaces the stored state.
 */
 func setTaoSourceStateIfNotOlder(db *sql.DB, s sourceState) {
 	if db == nil {
 		return
 	}
-	_, _ = db.Exec(`INSERT INTO tao_source_state (source, state, detail, until, updated_at) VALUES (?, ?, ?, ?, ?)
+	_, _ = db.Exec(`INSERT INTO tao_source_state (source, state, detail, until, updated_at, updated_ns) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(source) DO UPDATE SET state = excluded.state, detail = excluded.detail,
-		until = excluded.until, updated_at = excluded.updated_at
-		WHERE excluded.updated_at >= tao_source_state.updated_at`,
-		s.Source, s.State, s.Detail, s.Until, s.UpdatedAt)
+		until = excluded.until, updated_at = excluded.updated_at, updated_ns = excluded.updated_ns
+		WHERE excluded.updated_at > tao_source_state.updated_at
+			OR (excluded.updated_at = tao_source_state.updated_at
+				AND excluded.updated_ns >= tao_source_state.updated_ns)`,
+		s.Source, s.State, s.Detail, s.Until, s.UpdatedAt, taoStateStampNS(s))
 }
 
 func getTaoSourceState(db *sql.DB, source string) (sourceState, bool) {
@@ -1109,16 +1139,32 @@ func getTaoSourceState(db *sql.DB, source string) (sourceState, bool) {
 		return sourceState{}, false
 	}
 	s := sourceState{Source: source}
-	err := db.QueryRow(`SELECT state, detail, until, updated_at FROM tao_source_state WHERE source = ?`, source).
-		Scan(&s.State, &s.Detail, &s.Until, &s.UpdatedAt)
+	err := db.QueryRow(`SELECT state, detail, until, updated_at, updated_ns FROM tao_source_state WHERE source = ?`, source).
+		Scan(&s.State, &s.Detail, &s.Until, &s.UpdatedAt, &s.UpdatedNS)
 	return s, err == nil
 }
 
-func clearTaoSourceState(db *sql.DB, source string) {
+/*
+clearTaoSourceStateIfVersion clears a stored block only while it is still the
+one the caller read.
+
+	Ranking can read a block and another fill can record a new refusal before the
+	delete lands. Deleting by source alone would then drop that newer refusal, and
+	the next fill would retry a key the provider just refused. The delete carries
+	the version that was read, so a changed row survives; the caller re-reads it
+	and ranks the provider with the state now stored.
+*/
+func clearTaoSourceStateIfVersion(db *sql.DB, st sourceState) bool {
 	if db == nil {
-		return
+		return false
 	}
-	_, _ = db.Exec(`DELETE FROM tao_source_state WHERE source = ?`, source)
+	res, err := db.Exec(`DELETE FROM tao_source_state WHERE source = ? AND updated_at = ? AND updated_ns = ?`,
+		st.Source, st.UpdatedAt, st.UpdatedNS)
+	if err != nil {
+		return false
+	}
+	n, err := res.RowsAffected()
+	return err == nil && n > 0
 }
 
 /* keyFingerprint is a short, non-reversible fingerprint of a source key */
@@ -1441,9 +1487,15 @@ func rankTaoCandidates(db *sql.DB, sources []taoHistorySource, tf string, step i
 		}
 		st, hasSt := getTaoSourceState(db, s.Source)
 		if hasSt && st.State == stateUnavailable && (s.Refresh || taoBlockCanClear(st, s, now)) {
-			/* an explicit refresh, a passed expiry or a changed key clears the block */
-			clearTaoSourceState(db, s.Source)
-			st, hasSt = sourceState{}, false
+			/* an explicit refresh, a passed expiry or a changed key clears the
+			   block, but only the row ranking read: another fill can record a
+			   new refusal between that read and this delete, and that refusal
+			   must stand, so the changed state is re-read and used as stored */
+			if clearTaoSourceStateIfVersion(db, st) {
+				st, hasSt = sourceState{}, false
+			} else {
+				st, hasSt = getTaoSourceState(db, s.Source)
+			}
 		}
 		var hostUntil time.Time
 		if s.Host != nil {
@@ -2054,11 +2106,14 @@ func (s *taoHistStatus) getAttempts(tf string) ([]taoSourceAttempt, int64, strin
 
 /* noteTaoSourceError stores what a failed call means; now is when its answer arrived */
 func noteTaoSourceError(db *sql.DB, source, key string, err error, now time.Time) string {
+	/* the answer time is kept down to the nanosecond: a refusal must order
+	   against a success stamped earlier in the same second */
+	stampAt, stampNS := now.Unix(), now.UnixNano()
 	var rl *restRateLimitedError
 	if errors.As(err, &rl) {
 		setTaoSourceState(db, sourceState{
 			Source: source, State: stateRateLimited, Detail: rl.Error(),
-			Until: rl.Until.Unix(), UpdatedAt: now.Unix(),
+			Until: rl.Until.Unix(), UpdatedAt: stampAt, UpdatedNS: stampNS,
 		})
 		return "rate limited (cooldown until " + rl.Until.UTC().Format(time.RFC3339) + ")"
 	}
@@ -2069,7 +2124,7 @@ func noteTaoSourceError(db *sql.DB, source, key string, err error, now time.Time
 			until := now.Add(fe.RetryAfter)
 			setTaoSourceState(db, sourceState{
 				Source: source, State: stateRateLimited, Detail: fe.Detail,
-				Until: until.Unix(), UpdatedAt: now.Unix(),
+				Until: until.Unix(), UpdatedAt: stampAt, UpdatedNS: stampNS,
 			})
 			return fe.Detail
 		case fe.Blocked:
@@ -2077,13 +2132,13 @@ func noteTaoSourceError(db *sql.DB, source, key string, err error, now time.Time
 			detail := fe.Detail + " [key " + keyFingerprint(key) + "]"
 			setTaoSourceState(db, sourceState{
 				Source: source, State: stateUnavailable, Detail: detail,
-				Until: now.Add(taoBlockedCooldown).Unix(), UpdatedAt: now.Unix(),
+				Until: now.Add(taoBlockedCooldown).Unix(), UpdatedAt: stampAt, UpdatedNS: stampNS,
 			})
 			return fe.Detail
 		default:
 			setTaoSourceState(db, sourceState{
 				Source: source, State: stateError, Detail: fe.Detail,
-				UpdatedAt: now.Unix(),
+				UpdatedAt: stampAt, UpdatedNS: stampNS,
 			})
 			return fe.Detail
 		}
@@ -2095,13 +2150,13 @@ func noteTaoSourceError(db *sql.DB, source, key string, err error, now time.Time
 		}
 		setTaoSourceState(db, sourceState{
 			Source: source, State: stateRateLimited, Detail: cls,
-			Until: until.Unix(), UpdatedAt: now.Unix(),
+			Until: until.Unix(), UpdatedAt: stampAt, UpdatedNS: stampNS,
 		})
 		return "rate limited"
 	}
 	setTaoSourceState(db, sourceState{
 		Source: source, State: stateError, Detail: cls,
-		UpdatedAt: now.Unix(),
+		UpdatedAt: stampAt, UpdatedNS: stampNS,
 	})
 	return cls
 }
@@ -2327,7 +2382,11 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 			})
 			continue
 		}
-		setTaoSourceStateIfNotOlder(db, sourceState{Source: best.Source, State: stateOK, UpdatedAt: now.Unix()})
+		/* the success carries the fill's start, never later than the request
+		   that carried it, down to the nanosecond, so it orders against a
+		   refusal stamped in the same second rather than tying with it */
+		setTaoSourceStateIfNotOlder(db, sourceState{Source: best.Source, State: stateOK,
+			UpdatedAt: now.Unix(), UpdatedNS: now.UnixNano()})
 		rep.Attempted = append(rep.Attempted, taoSourceAttempt{
 			Source: best.Source, Endpoint: best.Endpoint, Kind: best.Kind,
 			Granularity: taoAttemptGranularity(best, tf),

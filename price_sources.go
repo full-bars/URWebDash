@@ -166,6 +166,10 @@ type sourceState struct {
 	/* unix seconds: the end of a Retry-After wait, else 0 */
 	Until     int64 `json:"until,omitempty"`
 	UpdatedAt int64 `json:"updatedAt,omitempty"`
+	/* the sub-second part of a TAO provider state stamp, so two writes made in
+	   one second still keep their order; whole-second stamps leave it 0. It is
+	   plumbing for the TAO fill, not part of the source status JSON. */
+	UpdatedNS int64 `json:"-"`
 }
 
 func setSourceState(db *sql.DB, s sourceState) {

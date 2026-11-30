@@ -1,11 +1,14 @@
 package main
 
-// Regression tests for two PR 50 CodeRabbit findings on the TAO/USD fill: an
-// older success must not clear a newer provider block, and a failed reservation
-// write is a database error, not a spent provider budget.
+// Regression tests for PR 50 CodeRabbit findings on the TAO/USD fill: an older
+// success must not clear a newer provider block, two writes in one second keep
+// their real order, and ranking clears only the block it read. A failed
+// reservation write is a database error, not a spent provider budget.
 
 import (
+	"database/sql"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -79,6 +82,212 @@ func TestTaoFillSuccessKeepsAConcurrentBlock(t *testing.T) {
 	st, ok := getTaoSourceState(db, sourceCoinGecko)
 	if !ok || st.State != stateUnavailable {
 		t.Fatalf("state = %+v, want the concurrent block kept", st)
+	}
+}
+
+// Two fills can overlap inside one second: the success carries the fill's
+// start and the refusal the moment its answer arrived, so the nanosecond order
+// must keep the refusal that arrived after the request started, and let a retry
+// that started after the refusal replace it.
+func TestSameSecondRefusalSurvivesAnEarlierSuccess(t *testing.T) {
+	db := taoTestDB(t)
+	base := time.Unix(1_700_100_000, 0)
+	refusedAt := base.Add(600 * time.Millisecond)
+	setTaoSourceState(db, sourceState{
+		Source: sourceCoinGecko, State: stateUnavailable, Detail: "HTTP 401 (access refused)",
+		Until: refusedAt.Add(taoBlockedCooldown).Unix(), UpdatedAt: refusedAt.Unix(), UpdatedNS: refusedAt.UnixNano(),
+	})
+	/* the other fill started 500ms before the refusal and succeeded */
+	startedAt := base.Add(100 * time.Millisecond)
+	setTaoSourceStateIfNotOlder(db, sourceState{
+		Source: sourceCoinGecko, State: stateOK, UpdatedAt: startedAt.Unix(), UpdatedNS: startedAt.UnixNano(),
+	})
+	st, ok := getTaoSourceState(db, sourceCoinGecko)
+	if !ok || st.State != stateUnavailable || st.Detail != "HTTP 401 (access refused)" {
+		t.Fatalf("state = %+v, want the same-second refusal kept", st)
+	}
+	/* a retry that starts 200ms after the refusal may still replace it */
+	retryAt := base.Add(800 * time.Millisecond)
+	setTaoSourceStateIfNotOlder(db, sourceState{
+		Source: sourceCoinGecko, State: stateOK, UpdatedAt: retryAt.Unix(), UpdatedNS: retryAt.UnixNano(),
+	})
+	st, ok = getTaoSourceState(db, sourceCoinGecko)
+	if !ok || st.State != stateOK {
+		t.Fatalf("state = %+v, want the later retry recorded", st)
+	}
+}
+
+// The fill's own success write goes through the same ordering: a refusal
+// recorded by another fill while this request was in flight keeps the block
+// even when both stamps land in the same second.
+func TestTaoFillKeepsASameSecondConcurrentBlock(t *testing.T) {
+	taoResetGlobals(t)
+	db := taoTestDB(t)
+	now := time.Unix(1_700_100_000, 100_000_000)
+	slot, _, ok := taoExpectedWindow("30m", now)
+	if !ok {
+		t.Fatal("no 30m window")
+	}
+	src := taoHistorySource{
+		ID: "cg:ohlc", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+		Kind: taoKindOHLC, Verified: true, ClosedFinal: true, PerMinLimit: 30, MaxSlotsPerCall: 10,
+		SupportsTF: func(string) bool { return true },
+		Fetch: func(client *http.Client, tf string, step int64, missing []int64, at time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+			if err := admit(); err != nil {
+				return nil, 0, err
+			}
+			/* the refusal arrives 400ms after this fill started, in its second */
+			refusedAt := now.Add(500 * time.Millisecond)
+			setTaoSourceState(db, sourceState{
+				Source: sourceCoinGecko, State: stateUnavailable, Detail: "HTTP 401 (access refused)",
+				Until: refusedAt.Add(taoBlockedCooldown).Unix(), UpdatedAt: refusedAt.Unix(), UpdatedNS: refusedAt.UnixNano(),
+			})
+			return []taoCandle{{
+				T: slot, Timeframe: tf, Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+				Kind: taoKindOHLC, Open: 1, High: 1, Low: 1, Close: 1, FetchedAt: at.Unix(),
+			}}, 0, nil
+		},
+	}
+	rep, err := fillTaoTimeframe(db, nil, []taoHistorySource{src}, "30m", now)
+	if err != nil {
+		t.Fatalf("fill: %v", err)
+	}
+	if rep.Stored != 1 {
+		t.Fatalf("stored = %d, want 1", rep.Stored)
+	}
+	if st, ok := getTaoSourceState(db, sourceCoinGecko); !ok || st.State != stateUnavailable {
+		t.Fatalf("state = %+v, want the same-second refusal kept", st)
+	}
+}
+
+// Ranking clears a block only when the row is still the one it read. A refusal
+// another fill wrote after that read must survive, and ranking must use the
+// state now stored instead of ranking a provider whose new block it deleted.
+func TestClearTaoSourceStateOnlyClearsTheVersionItRead(t *testing.T) {
+	db := taoTestDB(t)
+	now := time.Unix(1_700_100_000, 0)
+	setTaoSourceState(db, sourceState{
+		Source: sourceCoinGecko, State: stateUnavailable, Detail: "HTTP 401 (access refused)",
+		Until: now.Unix(), UpdatedAt: now.Unix(), UpdatedNS: now.UnixNano(),
+	})
+	read, ok := getTaoSourceState(db, sourceCoinGecko)
+	if !ok {
+		t.Fatal("no state to read")
+	}
+	later := now.Add(200 * time.Millisecond)
+	setTaoSourceState(db, sourceState{
+		Source: sourceCoinGecko, State: stateUnavailable, Detail: "HTTP 403 (access refused)",
+		Until: later.Add(taoBlockedCooldown).Unix(), UpdatedAt: later.Unix(), UpdatedNS: later.UnixNano(),
+	})
+	if clearTaoSourceStateIfVersion(db, read) {
+		t.Fatal("the clear matched a state ranking had not read")
+	}
+	if st, ok := getTaoSourceState(db, sourceCoinGecko); !ok || st.Detail != "HTTP 403 (access refused)" {
+		t.Fatalf("state = %+v, want the newer refusal kept", st)
+	}
+	/* the row that was read is cleared while it is still the stored one */
+	fresh, ok := getTaoSourceState(db, sourceCoinGecko)
+	if !ok || !clearTaoSourceStateIfVersion(db, fresh) {
+		t.Fatal("the row ranking read was not cleared")
+	}
+	if _, ok := getTaoSourceState(db, sourceCoinGecko); ok {
+		t.Fatal("the cleared row is still stored")
+	}
+}
+
+// When the delete cannot land, ranking keeps the stored block: a provider whose
+// block could not be cleared is not handed to the fill as if it were free.
+func TestRankingKeepsABlockItCouldNotClear(t *testing.T) {
+	db := taoTestDB(t)
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	step := taoCandleSteps["30m"]
+	env := func(k string) string {
+		if k == "COINGECKO_API_KEY" {
+			return "same-key"
+		}
+		return ""
+	}
+	setTaoSourceState(db, sourceState{
+		Source: sourceCoinGecko, State: stateUnavailable,
+		Detail:    "HTTP 401 (access refused) [key " + keyFingerprint("same-key") + "]",
+		Until:     now.Add(-time.Second).Unix(),
+		UpdatedAt: now.Add(-taoBlockedCooldown).Unix(),
+		UpdatedNS: now.Add(-taoBlockedCooldown).UnixNano(),
+	})
+	/* the row changes under ranking: the delete it issues must not match it */
+	if _, err := db.Exec(`CREATE TRIGGER hold_source_state BEFORE DELETE ON tao_source_state
+		BEGIN SELECT RAISE(ABORT, 'held'); END`); err != nil {
+		t.Fatal(err)
+	}
+	missing := []int64{now.Unix() - step}
+	ranked, skipped := rankTaoCandidates(db, defaultTaoHistorySources(env), "30m", step, missing, now)
+	for _, c := range ranked {
+		if c.Source.Source == sourceCoinGecko {
+			t.Fatalf("a blocked provider was ranked after its clear failed: %+v", c)
+		}
+	}
+	blocked := false
+	for _, sk := range skipped {
+		if sk.Source == sourceCoinGecko && strings.HasPrefix(sk.Reason, "blocked") {
+			blocked = true
+		}
+	}
+	if !blocked {
+		t.Fatalf("the stored block is not reported: %+v", skipped)
+	}
+	if _, ok := getTaoSourceState(db, sourceCoinGecko); !ok {
+		t.Fatal("the block a fill wrote was deleted unseen")
+	}
+
+	/* once the clear can land, the expired block lifts and the source ranks */
+	if _, err := db.Exec(`DROP TRIGGER hold_source_state`); err != nil {
+		t.Fatal(err)
+	}
+	ranked, _ = rankTaoCandidates(db, defaultTaoHistorySources(env), "30m", step, missing, now)
+	found := false
+	for _, c := range ranked {
+		if c.Source.Source == sourceCoinGecko {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("an expired block kept the provider out after it could be cleared")
+	}
+	if _, ok := getTaoSourceState(db, sourceCoinGecko); ok {
+		t.Fatal("the cleared block is still stored")
+	}
+}
+
+// A database written before updated_ns existed migrates on open, and a legacy
+// row keeps whole-second precision: it still reads and clears.
+func TestTaoSourceStateGainsTheSubSecondStamp(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "legacy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	const legacy = `CREATE TABLE tao_source_state (
+		source TEXT PRIMARY KEY, state TEXT NOT NULL, detail TEXT NOT NULL,
+		until INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)`
+	if _, err := db.Exec(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO tao_source_state (source, state, detail, until, updated_at)
+		VALUES (?, ?, ?, ?, ?)`, sourceCoinGecko, stateUnavailable, "HTTP 401 (access refused)", 0, 1_700_100_000); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureTaoPriceSchema(db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if has, err := tableHasColumn(db, "tao_source_state", "updated_ns"); err != nil || !has {
+		t.Fatalf("updated_ns column: has=%v err=%v", has, err)
+	}
+	st, ok := getTaoSourceState(db, sourceCoinGecko)
+	if !ok || st.UpdatedAt != 1_700_100_000 || st.UpdatedNS != 0 {
+		t.Fatalf("legacy row = %+v, want its whole-second stamp kept", st)
+	}
+	if !clearTaoSourceStateIfVersion(db, st) {
+		t.Fatal("a legacy row could not be cleared")
 	}
 }
 

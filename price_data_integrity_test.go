@@ -365,6 +365,28 @@ func TestParseTaostatsPoolsLatestUnpricedSampleStaysPending(t *testing.T) {
 	}
 }
 
+// A pool sample whose numeric field is not a number is an unusable value, not
+// a failed read: the slot stays pending and the other slots of the same answer
+// are still closed, instead of the whole window erroring.
+func TestParseTaostatsPoolsUnusablePriceKeepsTheWindow(t *testing.T) {
+	at := func(ts int64) string { return time.Unix(ts, 0).UTC().Format("2006-01-02T15:04:05.000Z") }
+	pools := fmt.Sprintf(`{"data":[
+		{"timestamp":%q,"price":"0.002"},
+		{"timestamp":%q,"price":"N/A"}]}`, at(hourTs(6)+300), at(hourTs(7)+300))
+	rates := fmt.Sprintf(`{"data":[{"created_at":%q,"price":"400"}]}`, at(hourTs(6)+300))
+	w := fillWindow{TF: "1h", Step: 3600, From: hourTs(6), To: hourTs(7)}
+	res, err := parseTaostatsPools([]byte(pools), []byte(rates), w, srcNow)
+	if err != nil {
+		t.Fatalf("one unusable price must not fail the window: %v", err)
+	}
+	if len(res.Candles) != 1 || res.Candles[0].T != hourTs(6) || res.Candles[0].Close != 0.8 {
+		t.Fatalf("candles %+v, want the 06:00 slot priced and kept", res.Candles)
+	}
+	if len(res.Pending) != 1 || res.Pending[0] != hourTs(7) {
+		t.Fatalf("pending %v, want the slot with the unusable price", res.Pending)
+	}
+}
+
 // A Taostats slot the pool answered but no rate priced yet stays open: no "no
 // row" check is written for it, and a later run stores it once the rate is
 // there.
