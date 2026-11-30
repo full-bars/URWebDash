@@ -1024,6 +1024,131 @@ function makeCandles(tf, step, count, baseTs, closeStart, src){
     assert.equal(TAO.live.length, 1, 'the in-flight TAO answer must not be discarded as superseded');
   }
 
+  /* =========================================================================
+     9. A dashboard tick must not restart a load still in flight for the same
+        range or window, while a changed range still supersedes it.
+     ========================================================================= */
+  {
+    MS_STYLE = 'terminal'; /* Compare would ask for its own TAO archive on every render */
+    document.getElementById('section-markets').classList.add('active');
+    TF.loadedAt = Date.now(); /* keep the trade-mix tick out of the archive counts */
+
+    /* markets archive */
+    MK.arch = {}; MK.hist = {}; MK.err = ''; MK.hiloErr = ''; MK.loadedAt = 0;
+    MK_RANGE = '24h'; MK_LOAD_PENDING = null; MK_LOAD_PENDING_RANGE = '';
+    const shownHour = {timeframe: '1h', stepSeconds: 3600, candles: makeCandles('1h', 3600, 4, nowSec, 2.0)};
+    const dm1 = deferred();
+    let mkCalls = 0;
+    fetchHandler = url => {
+      if (url !== '/api/price-archive?timeframe=1h') return Promise.reject(new Error('unexpected url: ' + url));
+      mkCalls++;
+      return dm1.promise;
+    };
+    const mp1 = mkLoad();
+    assert.equal(mkCalls, 1, 'one archive read starts');
+    renderMarkets();
+    renderMarkets();
+    assert.equal(mkCalls, 1, 'a dashboard tick restarted the in-flight archive read');
+    dm1.resolve({ok: true, status: 200, json: async () => shownHour});
+    await mp1;
+    assert.equal(MK_LOAD_PENDING, null, 'the settled archive read must release its slot');
+    assert.ok(MK.loadedAt > 0, 'the in-flight archive answer must land');
+
+    /* a changed range still supersedes the read in flight */
+    const dmOld = deferred(), dmNew = deferred();
+    let rangeCalls = 0;
+    fetchHandler = url => {
+      if (url !== '/api/price-archive?timeframe=1h') return Promise.reject(new Error('unexpected url: ' + url));
+      rangeCalls++;
+      return rangeCalls === 1 ? dmOld.promise : dmNew.promise;
+    };
+    MK.loadedAt = 0; MK_RANGE = '24h';
+    const pOld = mkLoad();
+    MK_RANGE = '7d';
+    renderMarkets();
+    assert.equal(rangeCalls, 2, 'a changed range must start its own read instead of reusing the old one');
+    dmNew.resolve({ok: true, status: 200, json: async () => ({timeframe: '1h', stepSeconds: 3600, candles: makeCandles('1h', 3600, 4, nowSec, 7.0)})});
+    await new Promise(r => setImmediate(r));
+    dmOld.resolve({ok: true, status: 200, json: async () => shownHour});
+    await pOld;
+    assert.equal(MK.arch['1h'].candles[0].close, 7.0, 'a superseded range answer overwrote the newer archive');
+
+    /* once released, the next stale tick reads again */
+    const dmNext = deferred();
+    let nextCalls = 0;
+    fetchHandler = url => {
+      if (url !== '/api/price-archive?timeframe=1h') return Promise.reject(new Error('unexpected url: ' + url));
+      nextCalls++;
+      return dmNext.promise;
+    };
+    MK.loadedAt = 0;
+    renderMarkets();
+    assert.equal(nextCalls, 1, 'a settled load must not block the next tick');
+    dmNext.resolve({ok: true, status: 200, json: async () => shownHour});
+    await new Promise(r => setImmediate(r));
+    assert.equal(MK_LOAD_PENDING, null, 'the tick read must release its slot');
+
+    /* TAO archive: the same one-in-flight rule, keyed by range */
+    TAO.arch = {}; TAO.archAt = {}; TAO.err = ''; TAO.loadedAt = 0; TAO_RANGE = '24h';
+    TAO_LOAD_PENDING = null; TAO_LOAD_PENDING_RANGE = '';
+    const dt1 = deferred();
+    let taoArchCalls = 0;
+    fetchHandler = url => {
+      if (url !== '/api/tao-archive?timeframe=30m') return Promise.reject(new Error('unexpected url: ' + url));
+      taoArchCalls++;
+      return dt1.promise;
+    };
+    const tp1 = taoLoad();
+    renderTaoMarkets();
+    renderTaoMarkets();
+    assert.equal(taoArchCalls, 1, 'a dashboard tick restarted the in-flight TAO archive read');
+    dt1.resolve({ok: true, status: 200, json: async () => ({timeframe: '30m', stepSeconds: 1800, candles: makeCandles('30m', 1800, 4, nowSec, 300, 'coingecko')})});
+    await tp1;
+    assert.equal(TAO_LOAD_PENDING, null, 'the settled TAO read must release its slot');
+    assert.equal(TAO.arch['30m'].candles.length, 4, 'the in-flight TAO archive answer must land');
+
+    /* a changed TAO range still supersedes the read in flight */
+    const tdOld = deferred(), tdNew = deferred();
+    let taoRangeCalls = 0;
+    fetchHandler = url => {
+      if (url !== '/api/tao-archive?timeframe=30m' && url !== '/api/tao-archive?timeframe=4h')
+        return Promise.reject(new Error('unexpected url: ' + url));
+      taoRangeCalls++;
+      return taoRangeCalls === 1 ? tdOld.promise : tdNew.promise;
+    };
+    TAO.loadedAt = 0; TAO_RANGE = '24h';
+    const tpOld = taoLoad();
+    TAO_RANGE = '7d';
+    renderTaoMarkets();
+    assert.equal(taoRangeCalls, 2, 'a changed TAO range must start its own read instead of reusing the old one');
+    tdNew.resolve({ok: true, status: 200, json: async () => ({timeframe: '4h', stepSeconds: 14400, candles: makeCandles('4h', 14400, 4, nowSec, 400, 'coingecko')})});
+    await new Promise(r => setImmediate(r));
+    tdOld.resolve({ok: true, status: 200, json: async () => ({timeframe: '30m', stepSeconds: 1800, candles: makeCandles('30m', 1800, 4, nowSec, 100, 'coingecko')})});
+    await tpOld;
+    assert.equal(TAO.arch['4h'].candles[0].close, 400, 'a superseded TAO answer overwrote the newer archive');
+    assert.equal(TAO.arch['30m'].candles[0].close, 300, 'the abandoned TAO range answer must not land');
+
+    /* trade mix: keyed by window and span */
+    TF.data = null; TF.err = ''; TF.loadedAt = 0;
+    TF_LOAD_PENDING = null; TF_LOAD_PENDING_KEY = '';
+    TF.win = 'h24'; TF.hours = 168;
+    const dtf1 = deferred();
+    let tfCalls = 0;
+    fetchHandler = url => {
+      if (url !== '/api/trade-flow?window=h24&hours=168') return Promise.reject(new Error('unexpected url: ' + url));
+      tfCalls++;
+      return dtf1.promise;
+    };
+    const fp1 = tfLoad();
+    renderTradeFlow();
+    renderTradeFlow();
+    assert.equal(tfCalls, 1, 'a dashboard tick restarted the in-flight trade-flow read');
+    dtf1.resolve({ok: true, status: 200, json: async () => ({window: 'h24', latest: null, history: []})});
+    await fp1;
+    assert.equal(TF_LOAD_PENDING, null, 'the settled trade-flow read must release its slot');
+    assert.ok(TF.data && TF.data.window === 'h24', 'the in-flight trade-flow answer must land');
+  }
+
   Date.now = origDateNow;
   console.log('cr-pr50-ok');
 })().catch(e => { Date.now = origDateNow; console.error(e); process.exitCode = 1; });
