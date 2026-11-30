@@ -42,6 +42,21 @@ var (
 /* the largest page Taostats allows */
 const taostatsLimit = 200
 
+/*
+the most TAO/USD pages one pool window reads: the pool request plus the
+
+	rate pages must fit the free tier's five requests a minute
+*/
+const taostatsRateMaxPages = 4
+
+/*
+the most pool samples one request asks for, per timeframe. Every sample is
+
+	priced with a TAO/USD point near it, so the window is kept small enough that
+	the points it needs fit taostatsRateMaxPages pages
+*/
+var taostatsWindowSlots = map[string]int{"1h": 100, "1d": 7}
+
 /* a browser-like User-Agent: the Taostats edge blocks bare client strings */
 const taostatsUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 
@@ -130,7 +145,12 @@ func parseTaostatsPools(poolsRaw, ratesRaw []byte, w fillWindow, now time.Time) 
 	for _, r := range pools.Data {
 		t, err := parseTaostatsTime(r.Timestamp)
 		if err != nil {
-			continue
+			/* a row that cannot be placed in an interval cannot be priced, and
+			   dropping it would answer for the whole window: the filler would
+			   record every start as "no row" and never ask again. A row with a
+			   missing timestamp or a null entry is a failed read, while an
+			   explicit empty list stays a real empty answer. */
+			return fillResult{}, fmt.Errorf("taostats pools: sample has no usable timestamp: %w", err)
 		}
 		slot := (t.Unix() / w.Step) * w.Step
 		if slot < w.From || slot > w.To {
@@ -249,17 +269,89 @@ func fetchTaostatsWindow(client *http.Client, key string, w fillWindow, ask func
 	if len(samples) == 0 {
 		return fillResult{}, nil
 	}
-	/* the TAO/USD points may sit up to taostatsRateMaxSkew outside the window */
+	/* the TAO/USD points may sit up to taostatsRateMaxSkew outside the window,
+	   and one page holds only taostatsLimit of them: a window of daily samples
+	   spans more points than that, so the pages are read until the points
+	   reach the window end instead of stopping at the first page and leaving
+	   every sample past it pending for good */
 	skew := int64(taostatsRateMaxSkew / time.Second)
+	windowEnd := w.To + w.Step - 1 + skew
 	r := url.Values{}
 	r.Set("asset", "TAO")
 	r.Set("timestamp_start", strconv.FormatInt(w.From-skew, 10))
-	r.Set("timestamp_end", strconv.FormatInt(w.To+w.Step-1+skew, 10))
+	r.Set("timestamp_end", strconv.FormatInt(windowEnd, 10))
 	r.Set("order_dir", "asc")
 	r.Set("limit", strconv.Itoa(taostatsLimit))
-	rates, err := taostatsGet(client, key, taostatsPriceURL, r, "tao price", ask, now)
+	rates, err := taostatsRatePages(client, key, r, windowEnd, ask, now)
 	if err != nil {
 		return fillResult{}, err
 	}
 	return parseTaostatsPools(pools, rates, w, now)
+}
+
+/*
+taostatsRatePages reads the TAO/USD points of one pool window page by page and
+returns them as one answer. A page that fills the published limit can end
+before the window does, so the read continues while the points are short of
+the window end, the page carries another page, and the page budget lasts. A
+short page, an explicit terminal page or a point that reaches the window end
+ends the read. Samples whose point sits past what the budget could read stay
+pending rather than being recorded as "no row", so a later fill can still price
+them.
+*/
+func taostatsRatePages(client *http.Client, key string, q url.Values, windowEnd int64, ask func() error, now time.Time) ([]byte, error) {
+	var rows []json.RawMessage
+	page := 1
+	for fetched := 0; fetched < taostatsRateMaxPages; fetched++ {
+		q.Set("page", strconv.Itoa(page))
+		raw, err := taostatsGet(client, key, taostatsPriceURL, q, "tao price", ask, now)
+		if err != nil {
+			return nil, err
+		}
+		var body struct {
+			Data       []json.RawMessage `json:"data"`
+			Pagination *struct {
+				NextPage *int `json:"next_page"`
+			} `json:"pagination"`
+		}
+		if err := json.Unmarshal(bytes.TrimSpace(raw), &body); err != nil {
+			return nil, fmt.Errorf("taostats tao price: %w", err)
+		}
+		rows = append(rows, body.Data...)
+		if len(body.Data) < taostatsLimit {
+			break /* a short page reaches the end of the window */
+		}
+		if taostatsNewestStamp(body.Data) >= windowEnd {
+			break /* the points reach the window end */
+		}
+		if body.Pagination == nil || body.Pagination.NextPage == nil || *body.Pagination.NextPage <= page {
+			break /* no further page is offered */
+		}
+		page = *body.Pagination.NextPage
+	}
+	var buf bytes.Buffer
+	buf.WriteString(`{"data":[`)
+	for i, row := range rows {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		buf.Write(row)
+	}
+	buf.WriteString(`]}`)
+	return buf.Bytes(), nil
+}
+
+/* taostatsNewestStamp is the newest timestamp of a page, zero when none parses */
+func taostatsNewestStamp(rows []json.RawMessage) int64 {
+	var newest int64
+	for _, raw := range rows {
+		var r taostatsPriceRow
+		if json.Unmarshal(raw, &r) != nil {
+			continue
+		}
+		if t, err := parseTaostatsTime(r.CreatedAt); err == nil && t.Unix() > newest {
+			newest = t.Unix()
+		}
+	}
+	return newest
 }

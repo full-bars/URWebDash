@@ -320,7 +320,18 @@ type gapSource struct {
 	timeframes map[string]bool
 	/* the most interval starts one request may cover */
 	maxSlots int
-	fetch    func(w fillWindow, ask func() error) (fillResult, error)
+	/* a smaller request for a timeframe whose rows also need a follow-up read,
+	   so one window's requests still fit the source's published budget */
+	slotsByTF map[string]int
+	fetch     func(w fillWindow, ask func() error) (fillResult, error)
+}
+
+/* maxSlotsFor is the most starts one request of this source may ask for in tf */
+func (s gapSource) maxSlotsFor(tf string) int {
+	if n := s.slotsByTF[tf]; n > 0 && n < s.maxSlots {
+		return n
+	}
+	return s.maxSlots
 }
 
 /* fillResult is what one source returned for one window */
@@ -382,7 +393,7 @@ func runGapFill(db *sql.DB, sources []gapSource, now func() time.Time, sleep fun
 				if _, off := run.Disabled[s.name]; off || !s.timeframes[tf] || containsStr(g.Checked, s.name) {
 					continue
 				}
-				for _, w := range splitWindows(tf, missing, s.maxSlots) {
+				for _, w := range splitWindows(tf, missing, s.maxSlotsFor(tf)) {
 					if _, off := run.Disabled[s.name]; off {
 						break
 					}
@@ -457,7 +468,7 @@ func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep 
 			/* part of the window was filled while this run worked on an
 			   earlier one: ask only for the starts still missing */
 			got := map[int64]bool{}
-			for _, nw := range splitWindows(w.TF, live, s.maxSlots) {
+			for _, nw := range splitWindows(w.TF, live, s.maxSlotsFor(w.TF)) {
 				if _, off := run.Disabled[s.name]; off {
 					break
 				}
@@ -602,6 +613,9 @@ func priceGapSources(client *http.Client, getenv func(string) string, now func()
 		{
 			name: sourceTaostats, needsKey: true, key: tKey, refresh: getenv("TAOSTATS_REFRESH") == "1",
 			timeframes: map[string]bool{"1h": true, "1d": true}, maxSlots: taostatsLimit,
+			/* every pool sample is priced with a TAO/USD point, so the window is
+			   split small enough that its rate pages fit one minute's budget */
+			slotsByTF: taostatsWindowSlots,
 			fetch: func(w fillWindow, ask func() error) (fillResult, error) {
 				return fetchTaostatsWindow(client, tKey, w, ask, now())
 			},
