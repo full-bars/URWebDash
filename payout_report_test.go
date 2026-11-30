@@ -88,7 +88,7 @@ func TestPayoutReportRenderAndExport(t *testing.T) {
 	/* the report now shares the compare-before-write helpers with the served
 	   panels, so the harness needs them too */
 	dom := sliceBetween(t, indexHTML, "/* Replace a container's markup only when the markup changed.", "/* ---- payout report ---- */")
-	helpers := sliceBetween(t, indexHTML, "function EP_PENDING(D_){", "function EP_NOTE(p){") +
+	helpers := sliceBetween(t, indexHTML, "function EP_FINALIZED(D_, e){", "function EP_NOTE(p){") +
 		sliceBetween(t, indexHTML, "function svBytes(b){", "function svSparkline(")
 	escFn := sliceBetween(t, indexHTML, "const esc=s=>", "\n")
 	runNode(t, node, escFn+`
@@ -110,6 +110,33 @@ assert(rows[1].price === 0.5 && rows[1].value === 0.75 && rows[1].priceIntervalM
 assert(rows[0].price === null && rows[0].value === null && rows[2].price === null && rows[2].value === null, 'no stored price must stay null');
 /* a price without alpha has no value */
 assert(prRows({epochs: [{epoch: 9, alpha: null, reportedPriceUsd: 2}]})[0].value === null, 'value without alpha');
+
+/* a live epoch stored in the list is not finalized: it keeps no finalized
+   wording or count, and the export calls it open */
+const liveOpen = {epochs: [
+  {epoch: 13, points: 1, shareBps: 10, servedBytes: 5, finalized: 0},
+  {epoch: 12, points: 2, shareBps: 20, servedBytes: 6, finalized: 1}
+], points: {total: 9, epochsFinalized: 1}};
+const lo = prRows(liveOpen);
+assert(lo[0].status === 'open' && lo[1].status === 'finalized', 'open row status: ' + JSON.stringify(lo));
+assert(prSummary(liveOpen, lo).epochs === 1, 'an open row counted as finalized');
+assert(prCsv(lo).split('\r\n')[1].split(',').pop() === 'open', 'csv open status: ' + prCsv(lo));
+assert(JSON.parse(prJson(lo)).epochs[0].status === 'open', 'json open status');
+
+/* the closed, unfinalized epoch keeps one finalizing row even when the
+   payload carries a row for it */
+const closedRow = {served: {pending: {epoch: 12, bytes: 7, startMillis: 1, endMillis: 2, asOfMillis: 3}},
+  epochs: [{epoch: 12, points: 0, servedBytes: 7, finalized: 0}, {epoch: 11, points: 3, finalized: 1}],
+  points: {total: 3, epochsFinalized: 1}};
+const cr = prRows(closedRow);
+assert(cr.length === 2 && cr[0].epoch === 12 && cr[0].status === 'finalizing' && cr[0].servedBytes === 7, 'closed row: ' + JSON.stringify(cr));
+assert(prSummary(closedRow, cr).epochs === 1, 'the unfinalized row counted as finalized');
+
+/* a payload without the flag still keeps the newest rows out of the
+   finalized count: epochs finalize in order */
+const noFlag = {points: {epochsFinalized: 1}, epochs: [{epoch: 13, points: 1}, {epoch: 12, points: 2}]};
+const nf = prRows(noFlag);
+assert(nf[0].status === 'open' && nf[1].status === 'finalized', 'count fallback: ' + JSON.stringify(nf));
 
 const s = prSummary(D, rows);
 assert(s.alphaEpochs === 1 && s.epochs === 2 && s.alphaTotal === 1.5 && s.points === D.points.total, 'summary: ' + JSON.stringify(s));
@@ -149,10 +176,17 @@ assert((html.match(/<td class="text-right"><span class="text-gray">—<\/span><\
 assert(els['pr-alpha-epochs'].textContent === '1' && els['pr-alpha-epochs-sub'].textContent === 'of 2 finalized', 'alpha epochs card');
 assert(els['pr-alpha-total'].textContent === '1.5000 α', 'alpha total card: ' + els['pr-alpha-total'].textContent);
 
+/* render: a live row says open, never finalized */
+D = {epochs: [{epoch: 13, points: 1, servedBytes: 5, finalized: 0}], served: {pending: null}, points: {total: 1, epochsFinalized: 0}};
+renderPayoutReport();
+html = els['pr-table'].innerHTML;
+assert(html.includes('class="text-yellow">open</td>') && !html.includes('>finalized</td>'), 'open row labelled finalized: ' + html);
+assert(els['pr-alpha-epochs-sub'].textContent === 'of 0 finalized', 'open row counted as finalized: ' + els['pr-alpha-epochs-sub'].textContent);
+
 /* refresh: new data redraws the table, and the finalizing row goes once the
    epoch is finalized */
 D = JSON.parse(JSON.stringify(full));
-D.epochs.unshift({epoch: 12, points: 2, shareBps: 50, alpha: 0.25, settlement: 'SETTLED_Z', servedBytes: p.bytes, startMillis: p.startMillis, endMillis: p.endMillis});
+D.epochs.unshift({epoch: 12, points: 2, shareBps: 50, alpha: 0.25, settlement: 'SETTLED_Z', servedBytes: p.bytes, startMillis: p.startMillis, endMillis: p.endMillis, finalized: 1});
 renderPayoutReport();
 html = els['pr-table'].innerHTML;
 assert(!html.includes('finalizing') && (html.match(/>finalized</g) || []).length === 3, 'refresh did not redraw: ' + html);
@@ -167,7 +201,7 @@ assert(prWrites === 0, 'an unchanged payout table was rebuilt');
 /* a closed section is painted when it opens, not on every tick */
 pr.closest = () => ({ classList: { contains: () => false } });
 D = JSON.parse(JSON.stringify(full));
-D.epochs.unshift({ epoch: 13, points: 9, shareBps: 1, alpha: 0.1, settlement: 'SETTLED_13', servedBytes: p.bytes, startMillis: p.startMillis, endMillis: p.endMillis });
+D.epochs.unshift({ epoch: 13, points: 9, shareBps: 1, alpha: 0.1, settlement: 'SETTLED_13', servedBytes: p.bytes, startMillis: p.startMillis, endMillis: p.endMillis, finalized: 1 });
 renderPayoutReport();
 assert(prWrites === 0, 'a closed section rebuilt the payout table');
 pr.closest = () => ({ classList: { contains: () => true } });
