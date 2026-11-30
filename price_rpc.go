@@ -321,6 +321,9 @@ type rpcQuote struct {
 	Hash     string
 	Endpoint rpcEndpoint
 	RTT      time.Duration /* 0 when this refresh did not measure */
+	/* the health check behind RTT passed: a failed one still times its call,
+	   and its RTT must not count as a fresh probe */
+	Probed bool
 	/* the pool served its last accepted block again: the values above are that
 	   earlier quote, not a new read */
 	Held bool
@@ -413,6 +416,10 @@ func quoteFromConn(ctx context.Context, c rpcConn, probe bool) (rpcQuote, error)
 		if err != nil {
 			return q, err
 		}
+		/* only a passed health check is a fresh probe: a node that reports
+		   itself syncing still times its call, and recording that as a probe
+		   would hide the next check for rpcProbeTTL while the node stays bad */
+		q.Probed = true
 	}
 	var hash string
 	if err := c.call(ctx, "chain_getBlockHash", nil, &hash); err != nil {
@@ -495,7 +502,9 @@ func quoteOnce(ctx context.Context, sel *rpcSelector, ep rpcEndpoint, now func()
 	defer c.close()
 	probe := sel.needsProbe(ep.URL, now())
 	q, err := quoteFromConn(ctx, c, probe)
-	if q.RTT > 0 {
+	if q.Probed && q.RTT > 0 {
+		/* a health check that passed is a real measurement even when a later
+		   header or price call fails */
 		sel.noteProbe(ep.URL, q.RTT, now())
 	}
 	if err != nil {

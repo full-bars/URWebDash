@@ -707,6 +707,88 @@ func TestPoolQuoteUsesFirstPublishedSlotDuringRefill(t *testing.T) {
 	}
 }
 
+// A quote that saw the empty pool must use the slot a refill publishes while the
+// refill still holds the gate to dial the next endpoint. Waiting only for the
+// gate would leave the ready connection unused until that dial finishes, and the
+// quote would time out into REST.
+func TestPoolEmptyQuoteUsesTheFirstPublicationNotTheGate(t *testing.T) {
+	h := newPoolHarness(t, "A", "B")
+	firstDial := make(chan struct{})
+	standbyDial := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	releaseStandby := make(chan struct{})
+	var firstOnce, standbyOnce sync.Once
+	relFirst := func() { firstOnce.Do(func() { close(releaseFirst) }) }
+	relStandby := func() { standbyOnce.Do(func() { close(releaseStandby) }) }
+	/* registered before the goroutines start, so a failed assertion cannot
+	   leave a dial blocked */
+	t.Cleanup(func() { relFirst(); relStandby() })
+	var dials int32
+	h.pool.dial = func(ctx context.Context, e rpcEndpoint) (rpcConn, error) {
+		switch atomic.AddInt32(&dials, 1) {
+		case 1:
+			close(firstDial)
+			<-releaseFirst
+		case 2:
+			close(standbyDial)
+			<-releaseStandby
+		}
+		return h.net.dial(ctx, e)
+	}
+	refilled := make(chan struct{})
+	go func() { defer close(refilled); h.pool.refill(context.Background()) }()
+	waitClosed(t, firstDial, "the first refill dial")
+
+	/* the quote must observe the empty pool before the refill publishes, and it
+	   must reach the wait only after the refill has taken the gate to dial B:
+	   that is the ordering in which the first slot is already published */
+	atHook := make(chan struct{})
+	releaseHook := make(chan struct{})
+	var hookOnce, hookReleaseOnce sync.Once
+	relHook := func() { hookReleaseOnce.Do(func() { close(releaseHook) }) }
+	t.Cleanup(relHook)
+	h.pool.onEmptyWait = func() {
+		hookOnce.Do(func() { close(atHook) })
+		<-releaseHook
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	type quoteResult struct {
+		q   rpcQuote
+		err error
+	}
+	quoted := make(chan quoteResult, 1)
+	go func() {
+		q, err := h.pool.quote(ctx)
+		quoted <- quoteResult{q: q, err: err}
+	}()
+	waitClosed(t, atHook, "the quote seeing the empty pool")
+
+	/* the refill publishes A and holds the gate to dial B, which stays blocked */
+	relFirst()
+	waitClosed(t, standbyDial, "the standby dial")
+	relHook()
+	select {
+	case res := <-quoted:
+		if res.err != nil {
+			t.Fatalf("quote while the standby connects: %v", res.err)
+		}
+		if res.q.Endpoint.Label != "A" {
+			t.Fatalf("quote used %q, want the first published slot A", res.q.Endpoint.Label)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the quote waited behind the standby connect despite a published slot")
+	}
+	relStandby()
+	waitClosed(t, refilled, "the refill")
+	if n := h.net.dialCount(); n != 2 {
+		t.Fatalf("dials = %d, want 2 (the quote must not open a duplicate connection)", n)
+	}
+	if st := h.pool.status(); st.Active == "" || st.Standby == "" || st.Degraded {
+		t.Fatalf("pool = %+v, want both slots warm", st)
+	}
+}
+
 // With the pool still empty and a refill holding the gate, a quote must give
 // up at its own deadline instead of blocking, and must not cool the endpoint
 // down for the caller's deadline.

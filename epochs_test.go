@@ -24,6 +24,52 @@ func testDB(t *testing.T) *sql.DB {
 	return db
 }
 
+// A poll publishes the epoch history, the served figures on those rows and the
+// live geometry in one commit: a failed geometry write must not leave the new
+// history behind for a read to pair with the previous epoch's geometry.
+func TestEpochPollCommitsHistoryAndGeometryTogether(t *testing.T) {
+	db := testDB(t)
+	now := time.Now()
+	rows := []epochRow{{
+		Epoch: 12, Points: 5, StartMillis: now.Add(-time.Hour).UnixMilli(),
+		EndMillis: now.Add(time.Hour).UnixMilli(),
+	}}
+	state := snEpoch{Epoch: 12, StartBlock: 100, CommitBlock: 200, Finalize: 300, TEpochBlock: 100}
+
+	if _, err := db.Exec(`ALTER TABLE sn_epoch_state RENAME TO sn_epoch_state_hidden`); err != nil {
+		t.Fatal(err)
+	}
+	if err := storeEpochPoll(db, rows, epochAPIAccount{}, state, now); err == nil {
+		t.Fatal("want the geometry write to fail")
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM epoch_stats`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("history committed without its geometry: %d rows", n)
+	}
+
+	if _, err := db.Exec(`ALTER TABLE sn_epoch_state_hidden RENAME TO sn_epoch_state`); err != nil {
+		t.Fatal(err)
+	}
+	if err := storeEpochPoll(db, rows, epochAPIAccount{}, state, now); err != nil {
+		t.Fatalf("store the whole poll: %v", err)
+	}
+	payload, err := epochsPayload(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	epochs, _ := payload["epochs"].([]epochView)
+	if len(epochs) != 1 || epochs[0].Epoch != 12 {
+		t.Fatalf("epochs = %+v, want the committed row", epochs)
+	}
+	got, ok := payload["sn_epoch"].(snEpoch)
+	if !ok || got.Epoch != 12 || got.StartBlock != 100 {
+		t.Fatalf("sn_epoch = %+v, want the geometry of the same poll", payload["sn_epoch"])
+	}
+}
+
 // An epoch reported mid-flight must be overwritten when it closes: points on an
 // open epoch are partial, so "keep the larger value" would freeze them.
 func TestStoreEpochsOverwritesPartialPoints(t *testing.T) {

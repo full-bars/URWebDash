@@ -329,6 +329,10 @@ type fillResult struct {
 	/* starts the source holds but whose row can still change: not stored, and
 	   not recorded as "no row" either */
 	Pending []int64
+	/* starts the source returned a final, closed row for, but whose values the
+	   archive will not store: not a "no row" answer either, so the start stays
+	   askable and a later run can retry it */
+	Rejected []int64
 }
 
 /* gapFillRun is the outcome of one run, for logs and tests */
@@ -555,10 +559,16 @@ func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep 
 		for _, ts := range res.Pending {
 			pending[ts] = true
 		}
+		rejected := map[int64]bool{}
+		for _, ts := range res.Rejected {
+			rejected[ts] = true
+		}
 		for ts := w.From; ts <= w.To; ts += w.Step {
 			/* a returned row is not a "no row" answer, even when the archive
-			   refused it: it must stay askable, not be recorded as checked */
-			if !got[ts] && !pending[ts] && !returned[ts] {
+			   refused it: it must stay askable, not be recorded as checked.
+			   A row the source sent with unusable values is the same: the
+			   source may correct it, so a later run must be able to ask */
+			if !got[ts] && !pending[ts] && !returned[ts] && !rejected[ts] {
 				_, _ = db.Exec(`INSERT OR IGNORE INTO price_slot_checks (timeframe, ts, source, checked_at) VALUES (?, ?, ?, ?)`,
 					w.TF, ts, s.name, at)
 			}

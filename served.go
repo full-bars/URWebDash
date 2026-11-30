@@ -167,14 +167,14 @@ func storeServedSample(db *sql.DB, blk servedBlockWire, cur *servedEpochWire, no
 }
 
 // storeEpochServed records the per-epoch served bytes of finalized epochs.
-func storeEpochServed(db *sql.DB, acc epochAPIAccount) error {
-	for _, e := range acc.Epochs {
-		if e.ServedByteCount == nil || *e.ServedByteCount < 0 {
+func storeEpochServed(e txExecer, acc epochAPIAccount) error {
+	for _, x := range acc.Epochs {
+		if x.ServedByteCount == nil || *x.ServedByteCount < 0 {
 			continue
 		}
-		if _, err := db.Exec(`UPDATE epoch_stats SET served_bytes = ? WHERE epoch = ?`,
-			*e.ServedByteCount, e.Epoch); err != nil {
-			return fmt.Errorf("store epoch %d served bytes: %w", e.Epoch, err)
+		if _, err := e.Exec(`UPDATE epoch_stats SET served_bytes = ? WHERE epoch = ?`,
+			*x.ServedByteCount, x.Epoch); err != nil {
+			return fmt.Errorf("store epoch %d served bytes: %w", x.Epoch, err)
 		}
 	}
 	return nil
@@ -187,6 +187,13 @@ func ingestServed(db *sql.DB, acc epochAPIAccount, now time.Time) error {
 	if err := storeEpochServed(db, acc); err != nil {
 		return err
 	}
+	return ingestServedBlock(db, acc, now)
+}
+
+// ingestServedBlock stores the block reading of one response and runs the spike
+// check a new row gets. The epoch figures are not touched here: the epoch poll
+// commits them with its history and geometry.
+func ingestServedBlock(db *sql.DB, acc epochAPIAccount, now time.Time) error {
 	if acc.CurrentBlock == nil {
 		return nil
 	}
@@ -319,7 +326,10 @@ type servedPending struct {
 // epoch falls back to the open epoch, and when the newest sample names no
 // epoch at all the most recent earlier reading that does bounds the query: the
 // open epoch's own row must never be selected as the one that is finalizing.
-// Only when no reading ever named an epoch is the filter dropped.
+// The candidates are also limited to the payload's own as-of time, so a poll
+// that writes a row for the open epoch while this reads cannot turn up as the
+// epoch that is finalizing. Only when no reading ever named an epoch is the
+// epoch filter dropped; the as-of bound always applies.
 func servedPendingEpoch(db *sql.DB, newest servedSample) (*servedPending, error) {
 	var p servedPending
 	var start, end sql.NullInt64
@@ -345,8 +355,8 @@ func servedPendingEpoch(db *sql.DB, newest servedSample) (*servedPending, error)
 	query := `SELECT epoch, epoch_bytes, COALESCE(epoch_as_of_millis, as_of_millis),
 		epoch_start_millis, epoch_end_millis
 		FROM block_samples
-		WHERE epoch IS NOT NULL AND epoch_bytes IS NOT NULL`
-	var args []any
+		WHERE epoch IS NOT NULL AND epoch_bytes IS NOT NULL AND as_of_millis <= ?`
+	args := []any{newest.AsOfMillis}
 	if bound > 0 {
 		query += ` AND epoch < ?`
 		args = append(args, bound)

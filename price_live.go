@@ -92,8 +92,12 @@ func (s *liveTailStore) add(doc priceDoc, at time.Time) bool {
 		last := s.points[n-1]
 		/* a held quote is the last accepted block served again: a changed USD
 		   close there is the FX rate moving, not a trade, so only the check
-		   time above advances and the stored point keeps its price */
-		if doc.Held && p.Block > 0 && p.Block == last.Block {
+		   time above advances and the stored point keeps its price. The tail
+		   cannot use the last plotted block to tell: the pool may hold a block
+		   whose price matched the one before it, so that block never became a
+		   point. An established tail therefore treats every held quote as a
+		   heartbeat, and a genuine move still arrives on a non-held quote. */
+		if doc.Held {
 			return false
 		}
 		/* an unchanged close and an older quote never append */
