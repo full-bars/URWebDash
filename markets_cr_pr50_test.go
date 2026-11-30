@@ -1149,6 +1149,95 @@ function makeCandles(tf, step, count, baseTs, closeStart, src){
     assert.ok(TF.data && TF.data.window === 'h24', 'the in-flight trade-flow answer must land');
   }
 
+  /* =========================================================================
+     10. Stored reads release their in-flight slot at the deadline: a stalled
+         TAO archive or trade-mix body must not freeze the tick, and a stalled
+         hourly summary must not hold the 30d archive back.
+     ========================================================================= */
+  {
+    document.getElementById('section-markets').classList.add('active');
+    STORED_READ_DEADLINE = 20;
+
+    /* TAO archive: the stalled body times out and the tick retries the range */
+    TAO.arch = {}; TAO.archAt = {}; TAO.err = ''; TAO.loadedAt = 0; TAO_RANGE = '24h'; TAO.view = null;
+    TAO_LOAD_PENDING = null; TAO_LOAD_PENDING_RANGE = '';
+    let taoStalled = true, taoFetches = 0;
+    const taoGood = () => ({ok: true, status: 200, json: async () => ({timeframe: '30m', stepSeconds: 1800, candles: makeCandles('30m', 1800, 4, nowSec, 300, 'coingecko')})});
+    fetchHandler = url => {
+      if (url !== '/api/tao-archive?timeframe=30m') return Promise.reject(new Error('unexpected url: ' + url));
+      taoFetches++;
+      return taoStalled ? new Promise(() => {}) : Promise.resolve(taoGood());
+    };
+    const taoStuck = taoLoad();
+    await new Promise(r => setTimeout(r, 60));
+    assert.equal(TAO.err, 'Could not load TAO archive.', 'a stalled TAO archive must report the failure');
+    assert.equal(TAO_LOAD_PENDING, null, 'a stalled TAO archive must release its in-flight slot');
+    assert.ok(TAO.loadedAt > 0, 'the stalled TAO read must still stamp the panel');
+    TAO.loadedAt = 0; /* the five-minute tick is due */
+    taoStalled = false;
+    renderTaoMarkets();
+    assert.equal(taoFetches, 2, 'the tick after a stalled TAO archive must retry the same range');
+    await new Promise(r => setImmediate(r));
+    assert.equal(TAO.arch['30m'].candles.length, 4, 'the retried TAO archive must land');
+    assert.equal(TAO.err, '', 'the retried TAO archive must clear the failure');
+    await taoStuck;
+
+    /* trade mix: the stalled body times out and a window click retries */
+    TF.data = null; TF.err = ''; TF.loadedAt = 0; TF.win = 'h1'; TF.hours = 24;
+    TF_LOAD_PENDING = null; TF_LOAD_PENDING_KEY = '';
+    let tfStalled = true;
+    const tfSeen = [];
+    fetchHandler = url => {
+      if (!url.startsWith('/api/trade-flow?')) return Promise.reject(new Error('unexpected url: ' + url));
+      tfSeen.push(url);
+      if (tfStalled) return new Promise(() => {});
+      const w = url.match(/window=([^&]+)/)[1], h = +url.match(/hours=(\d+)/)[1];
+      return Promise.resolve({ok: true, status: 200, json: async () => ({window: w, hours: h, intervalSeconds: 60, latest: null, history: []})});
+    };
+    const tfStuck = tfLoad();
+    await new Promise(r => setTimeout(r, 60));
+    assert.equal(TF.err, 'Could not load the trade mix.', 'a stalled trade-mix body must report the failure');
+    assert.equal(TF_LOAD_PENDING, null, 'a stalled trade-mix read must release its in-flight slot');
+    assert.ok(TF.loadedAt > 0, 'the stalled trade-mix read must still render the panel');
+    tfStalled = false;
+    await tfWindow('h24');
+    assert.equal(tfSeen.length, 2, 'a window click after a stalled read must start a new request');
+    assert.ok(TF.data && TF.data.window === 'h24', 'the retried trade-mix read must land: ' + JSON.stringify(TF.data && TF.data.window));
+    assert.equal(TF.err, '', 'the retried trade-mix read must clear the failure');
+    await tfStuck;
+
+    /* 30d markets: the daily archive publishes while the hourly summary stalls */
+    MK.arch = {}; MK.hist = {}; MK.err = ''; MK.hiloErr = ''; MK.loadedAt = 0;
+    MK.view = null; MK.raw = null; MK.now = nowSec; MK_RANGE = '30d';
+    MK_LOAD_PENDING = null; MK_LOAD_PENDING_RANGE = '';
+    const daily = {timeframe: '1d', stepSeconds: 86400, candles: makeCandles('1d', 86400, 30, nowSec, 1.5)};
+    const hourly = {timeframe: '1h', stepSeconds: 3600, candles: makeCandles('1h', 3600, 24, nowSec, 1.6)};
+    let hourlyStalled = true;
+    fetchHandler = url => {
+      if (url === '/api/price-archive?timeframe=1d') return Promise.resolve({ok: true, status: 200, json: async () => daily});
+      if (url === '/api/price-archive?timeframe=1h')
+        return hourlyStalled ? new Promise(() => {}) : Promise.resolve({ok: true, status: 200, json: async () => hourly});
+      return Promise.reject(new Error('unexpected url: ' + url));
+    };
+    const mkStuck = mkLoad();
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+    assert.ok(MK.view && MK.view.source === 'archive' && MK.view.tf === '1d',
+      '30d must publish the daily archive while the hourly summary is still pending: ' + JSON.stringify([MK.view && MK.view.source, MK.view && MK.view.tf]));
+    assert.ok(MK.loadedAt > 0, 'the published daily archive must stamp the panel');
+    assert.equal(MK_LOAD_PENDING, null, 'the daily archive must release its slot without the hourly summary');
+    assert.equal(MK.hiloErr, '', 'the hourly summary must not gate the daily publish');
+    await mkStuck;
+    assert.equal(MK.hiloErr, 'Could not load the hourly intervals.', 'a stalled hourly summary must be reported');
+    assert.equal(els['mk-hilo-sub'].textContent, 'Could not load the hourly intervals.', 'the strip must name the stalled summary: ' + els['mk-hilo-sub'].textContent);
+    hourlyStalled = false;
+    await mkLoad();
+    assert.equal(MK.arch['1h'].candles.length, 24, 'a later load must retry and land the hourly summary');
+    assert.equal(MK.hiloErr, '', 'the retried hourly summary must clear the strip error');
+    MK_RANGE = '24h';
+    STORED_READ_DEADLINE = 15000;
+  }
+
   Date.now = origDateNow;
   console.log('cr-pr50-ok');
 })().catch(e => { Date.now = origDateNow; console.error(e); process.exitCode = 1; });
