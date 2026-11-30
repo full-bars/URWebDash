@@ -4066,13 +4066,29 @@ function EPR(e){
   const full=ms=>clockFormat(new Date(ms),undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
   return ' <small class="epr" title="'+full(e.startMillis)+' to '+full(e.endMillis)+'">'+d(e.startMillis)+' \u2013 '+d(e.endMillis)+'</small>';
 }
+/* Whether a stored epoch row is finalized. The payload's own flag wins when it
+   carries one. A payload without the flag still reports how many of its rows
+   finalized, and epochs finalize in order, so the newest rows beyond that
+   count are the ones still to finalize. The browser clock never decides it. */
+function EP_FINALIZED(D_, e){
+  if(!e) return false;
+  if(e.finalized===true||e.finalized===1) return true;
+  if(e.finalized===false||e.finalized===0) return false;
+  const eps=(D_&&D_.epochs)||[];
+  const n=D_&&D_.points&&typeof D_.points.epochsFinalized==='number'?D_.points.epochsFinalized:null;
+  if(n==null||n>=eps.length) return true;
+  const rank=eps.map(x=>x.epoch).sort((a,b)=>b-a).indexOf(e.epoch);
+  return rank>=eps.length-n;
+}
 /* The epoch that has closed but is not finalized yet. /account/epochs lists
    finalized epochs only, so the payload carries the last running figure the
-   server sent for it. It is null once the real row is in the list. */
+   server sent for it. It is null once the epoch's finalized row is in the
+   list: a row for it that is not finalized keeps the placeholder instead of
+   passing for a final row. */
 function EP_PENDING(D_){
   const p=D_&&D_.served&&D_.served.pending;
   if(!p||!p.epoch||p.bytes==null) return null;
-  if((D_.epochs||[]).some(e=>e.epoch===p.epoch)) return null;
+  if((D_.epochs||[]).some(e=>e.epoch===p.epoch&&EP_FINALIZED(D_,e))) return null;
   return {epoch:p.epoch,startMillis:p.startMillis,endMillis:p.endMillis,servedBytes:p.bytes,asOfMillis:p.asOfMillis};
 }
 function EP_NOTE(p){
@@ -4081,10 +4097,14 @@ function EP_NOTE(p){
 }
 /* Rows of a finalized-epochs table: the finalizing epoch first, when there is
    one, then the finalized rows. row draws a finalized row as before. pend(p,
-   note) draws the finalizing row in the theme's own columns. */
+   note) draws the finalizing row in the theme's own columns. The table lists
+   finalized epochs, so a stored row the payload does not call finalized is
+   left out; the closed one among them is already drawn as the finalizing row
+   above, with its provisional figure. */
 function EP_ROWS(D_,row,pend,list){
   const p=EP_PENDING(D_);
-  return (p?pend(p,'<small class="ep-pend">'+EP_NOTE(p)+'</small>'):'')+(list||D_.epochs||[]).map(row).join('');
+  const rows=(list||D_.epochs||[]).filter(e=>EP_FINALIZED(D_,e)&&!(p&&e.epoch===p.epoch));
+  return (p?pend(p,'<small class="ep-pend">'+EP_NOTE(p)+'</small>'):'')+rows.map(row).join('');
 }
 function SV_WEEK(){ return (D&&D.served&&D.served.block)?svBytes(D.served.block.blockBytes):'\u2014'; }
 function SV_TOTAL(){ return (D&&D.served&&D.served.total&&D.served.total.bytes!=null)?svBytes(D.served.total.bytes):'\u2014'; }
@@ -4581,22 +4601,28 @@ function svFill(){
 }
 
 /* ---- payout report ---- */
-/* One row per epoch, newest first. D.epochs holds finalized epochs only, so the
-   closed epoch that is not finalized yet comes from D.served.pending (through
-   EP_PENDING) and is the only row marked finalizing. A null value means the
-   coordinator has not reported it, and it is never shown or exported as zero. */
+/* One row per epoch, newest first. A row is marked finalized only when the
+   payload says it is: the payload's own flag, or the newest rows beyond
+   points.epochsFinalized when it carries no flag. A stored epoch that has not
+   finalized is marked finalizing when it is the closed epoch in
+   D.served.pending, and open otherwise, so it never passes for a final row.
+   The closed epoch is also drawn from D.served.pending (through EP_PENDING)
+   when the payload has no row for it. A null value means the coordinator has
+   not reported it, and it is never shown or exported as zero. */
 function prRows(D_){
   const num=v=>(typeof v==='number'&&isFinite(v))?v:null;
+  const pend=D_&&D_.served&&D_.served.pending;
   const rows=((D_&&D_.epochs)||[]).map(e=>({
     epoch:e.epoch, startMillis:e.startMillis||null, endMillis:e.endMillis||null,
     points:num(e.points), sharePct:num(e.shareBps)==null?null:e.shareBps/100,
     servedBytes:num(e.servedBytes), alpha:num(e.alpha),
     price:num(e.reportedPriceUsd), priceIntervalMs:num(e.reportedPriceCandleMs),
     priceFetchedMs:num(e.reportedPriceFetchedMs),
-    settlement:e.settlement||null, status:'finalized'
+    settlement:e.settlement||null,
+    status:EP_FINALIZED(D_,e)?'finalized':(pend&&pend.epoch===e.epoch?'finalizing':'open')
   })).map(r=>Object.assign(r,{value:(r.alpha!=null&&r.price!=null)?r.alpha*r.price:null}));
   const p=EP_PENDING(D_);
-  if(p) rows.push({epoch:p.epoch, startMillis:p.startMillis||null, endMillis:p.endMillis||null,
+  if(p&&!rows.some(r=>r.epoch===p.epoch)) rows.push({epoch:p.epoch, startMillis:p.startMillis||null, endMillis:p.endMillis||null,
     points:null, sharePct:null, servedBytes:num(p.servedBytes), alpha:null,
     price:null, priceIntervalMs:null, priceFetchedMs:null, value:null,
     settlement:null, status:'finalizing'});
@@ -4661,7 +4687,7 @@ function prRowHtml(r){
       (r.price==null?dash:'$'+prNum(r.price,4))+'</td>'+
     '<td class="text-right">'+(r.value==null?dash:'$'+prNum(r.value,2))+'</td>'+
     '<td class="text-gray">'+(r.settlement==null?dash:esc(r.settlement))+'</td>'+
-    '<td class="'+(r.status==='finalizing'?'text-yellow':'text-gray')+'">'+r.status+'</td></tr>';
+    '<td class="'+(r.status==='finalized'?'text-gray':'text-yellow')+'">'+r.status+'</td></tr>';
 }
 function renderPayoutReport(){
   const tb=document.getElementById('pr-table'); if(!tb) return;
