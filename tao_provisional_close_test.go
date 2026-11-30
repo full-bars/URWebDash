@@ -7,6 +7,7 @@ package main
 // replaced.
 
 import (
+	"database/sql"
 	"testing"
 	"time"
 )
@@ -133,5 +134,76 @@ func TestProvisionalRuleDoesNotLoosenOtherRows(t *testing.T) {
 	}
 	if got := read(sourceCoinbase); got.Close != 100.5 {
 		t.Fatalf("Coinbase close = %v, want its first closed candle kept", got.Close)
+	}
+}
+
+// Two fills can fetch the same provisional CoinGecko candle: the fill that
+// commits last may have started first. Its older close must not replace the
+// corrected one already stored, and the observation stamps order two fills
+// made inside one second.
+func TestOlderObservationCannotReplaceCorrectedClose(t *testing.T) {
+	step := taoCandleSteps["30m"]
+	now := taoTestNow()
+	slot := now.Unix() - step
+	store := func(t *testing.T, db *sql.DB, close float64, at time.Time) int {
+		t.Helper()
+		n, err := storeTaoCandles(db, "30m", step, []taoCandle{{
+			T: slot, Timeframe: "30m", Source: sourceCoinGecko,
+			Endpoint: taoEndpointCoinGeckoOHLC, Kind: taoKindOHLC,
+			Open: 100, High: 101, Low: 99, Close: close,
+			FetchedAt: at.Unix(), Granularity: step,
+		}}, at)
+		if err != nil {
+			t.Fatalf("store: %v", err)
+		}
+		return n
+	}
+	stored := func(t *testing.T, db *sql.DB) float64 {
+		t.Helper()
+		rows, err := readTaoCandles(db, "30m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range rows {
+			if c.Source == sourceCoinGecko {
+				return c.Close
+			}
+		}
+		t.Fatal("no stored CoinGecko row")
+		return 0
+	}
+	for _, tc := range []struct {
+		name         string
+		newer, older time.Duration
+	}{
+		{"an older second", 2 * time.Second, time.Second},
+		{"the same second", time.Second + 900*time.Millisecond, time.Second + 400*time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := taoTestDB(t)
+			/* the newer fill commits its corrected close first */
+			if n := store(t, db, 282, now.Add(tc.newer)); n != 1 {
+				t.Fatalf("stored %d rows for the newer close, want 1", n)
+			}
+			/* the older fill commits after it and must not go back */
+			if n := store(t, db, 280, now.Add(tc.older)); n != 0 {
+				t.Fatalf("stored %d rows for the older close, want the corrected row kept", n)
+			}
+			if got := stored(t, db); got != 282 {
+				t.Fatalf("close = %v, want the corrected 282 kept", got)
+			}
+		})
+	}
+
+	/* the observation stamps still decide: a newer fill replaces */
+	db := taoTestDB(t)
+	if n := store(t, db, 280, now.Add(time.Second+400*time.Millisecond)); n != 1 {
+		t.Fatalf("stored %d rows for the older close, want 1", n)
+	}
+	if n := store(t, db, 282, now.Add(time.Second+900*time.Millisecond)); n != 1 {
+		t.Fatalf("stored %d rows for the newer close, want the provisional row replaced", n)
+	}
+	if got := stored(t, db); got != 282 {
+		t.Fatalf("close = %v, want the newer 282", got)
 	}
 }

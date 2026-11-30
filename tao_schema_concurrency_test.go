@@ -81,7 +81,7 @@ func TestEnsureTaoPriceSchemaToleratesConcurrentStart(t *testing.T) {
 			t.Errorf("concurrent schema start: %v", err)
 		}
 	}
-	for _, col := range []string{"endpoint", "kind", "carried", "granularity"} {
+	for _, col := range []string{"endpoint", "kind", "carried", "granularity", "fetched_ns"} {
 		if has, err := tableHasColumn(first, "tao_price_candles", col); err != nil || !has {
 			t.Errorf("column %s: present=%v err=%v", col, has, err)
 		}

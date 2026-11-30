@@ -9,6 +9,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -27,13 +28,13 @@ func TestTaostatsPoolsUnplaceableRowIsAFailedRead(t *testing.T) {
 		`{"data":[{"timestamp":"","price":"1.0"}]}`,
 		`{"data":[` + good + `,null]}`,
 	} {
-		if _, err := parseTaostatsPools([]byte(pools), []byte(`{"data":[]}`), w, now); err == nil {
+		if _, err := parseTaostatsPools([]byte(pools), taostatsRateRead{raw: []byte(`{"data":[]}`), complete: true}, w, now); err == nil {
 			t.Fatalf("%s was read as a window with no row", pools)
 		}
 	}
 
 	/* an explicit empty list is still a real answer with nothing to store */
-	res, err := parseTaostatsPools([]byte(`{"data":[]}`), []byte(`{"data":[]}`), w, now)
+	res, err := parseTaostatsPools([]byte(`{"data":[]}`), taostatsRateRead{raw: []byte(`{"data":[]}`), complete: true}, w, now)
 	if err != nil || len(res.Candles) != 0 || len(res.Pending) != 0 {
 		t.Fatalf("an explicit empty list must stay an answer: %+v err=%v", res, err)
 	}
@@ -186,5 +187,99 @@ func TestTaostatsPoolWindowsFitTheRatePages(t *testing.T) {
 		if w.slots() > taostatsWindowSlots["1d"] {
 			t.Fatalf("window %d..%d holds %d starts", w.From, w.To, w.slots())
 		}
+	}
+}
+
+// A rate read the page budget cut short may hold a point closer to a sample
+// than the nearest one fetched. The slot stays pending until the fetched range
+// shows no later point can beat the rate, instead of closing the bucket with a
+// rate that is inside the skew but not the nearest.
+func TestParseTaostatsPoolsTruncatedRateReadKeepsTheSlotPending(t *testing.T) {
+	now := time.Unix(1_700_100_000, 0)
+	step := int64(3600)
+	slot := (now.Unix()/step)*step - step
+	sample := slot + 2400 /* 40 minutes into the slot */
+	at := func(ts int64) string { return time.Unix(ts, 0).UTC().Format(time.RFC3339) }
+	pools := fmt.Sprintf(`{"data":[{"timestamp":%q,"price":"0.002"}]}`, at(sample))
+	/* the point fetched sits 40 minutes before the sample: inside the skew,
+	   but the point 20 minutes after the sample is on the unread page */
+	rates := fmt.Sprintf(`{"data":[{"created_at":%q,"price":"400"}]}`, at(slot))
+	w := fillWindow{TF: "1h", Step: step, From: slot, To: slot}
+	res, err := parseTaostatsPools([]byte(pools), taostatsRateRead{raw: []byte(rates), newest: slot}, w, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Candles) != 0 || len(res.Pending) != 1 || res.Pending[0] != slot {
+		t.Fatalf("candles %+v pending %v, want the slot open while a later page can hold a closer rate", res.Candles, res.Pending)
+	}
+
+	/* the same point prices the slot once the read is known complete */
+	res, err = parseTaostatsPools([]byte(pools), taostatsRateRead{raw: []byte(rates), complete: true}, w, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Candles) != 1 || res.Candles[0].T != slot || math.Abs(res.Candles[0].Close-0.8) > 1e-9 {
+		t.Fatalf("candles %+v, want the 40-minute point to price the slot at 0.8 once no page is left", res.Candles)
+	}
+
+	/* a fetched range that reaches past the sample proves the point nearest */
+	later := fmt.Sprintf(`{"data":[{"created_at":%q,"price":"400"},{"created_at":%q,"price":"500"}]}`,
+		at(slot), at(sample+3000))
+	res, err = parseTaostatsPools([]byte(pools), taostatsRateRead{raw: []byte(later), newest: sample + 3000}, w, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Candles) != 1 || res.Candles[0].T != slot || math.Abs(res.Candles[0].Close-0.8) > 1e-9 {
+		t.Fatalf("candles %+v, want the 40-minute point kept when the fetched range passes the sample", res.Candles)
+	}
+}
+
+// The page budget must not close a bucket with a rate a page it never read can
+// beat: a sample near the cut stays pending even though the point fetched for
+// it sits inside the skew.
+func TestFetchTaostatsWindowDoesNotPriceFromATruncatedRateRead(t *testing.T) {
+	now := time.Unix(1_700_100_000, 0)
+	step := int64(86400)
+	base := (now.Unix()/step)*step - 2*step
+	sample := base + 2400 /* 40 minutes into the slot */
+	w := fillWindow{TF: "1d", Step: step, From: base, To: base}
+	pools := fmt.Sprintf(`{"data":[{"timestamp":%q,"price":"10.0"}]}`,
+		time.Unix(sample, 0).UTC().Format(time.RFC3339))
+	/* four full pages of hourly points end at the slot start, 40 minutes
+	   before the sample: the point 20 minutes after the sample is on page 5 */
+	first := base - int64(taostatsRateMaxPages*taostatsLimit-1)*3600
+	var asked []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Path, "/price") {
+			_, _ = w.Write([]byte(pools))
+			return
+		}
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		asked = append(asked, page)
+		var rows []string
+		for i := 0; i < taostatsLimit; i++ {
+			created := time.Unix(first+int64((page-1)*taostatsLimit+i)*3600, 0).UTC().Format(time.RFC3339)
+			rows = append(rows, fmt.Sprintf(`{"created_at":%q,"price":"2.0"}`, created))
+		}
+		_, _ = w.Write([]byte(fmt.Sprintf(`{"data":[%s],"pagination":{"next_page":%d}}`,
+			strings.Join(rows, ","), page+1)))
+	}))
+	t.Cleanup(srv.Close)
+	oldPools, oldPrice := taostatsPoolsURL, taostatsPriceURL
+	taostatsPoolsURL, taostatsPriceURL = srv.URL+"/pools", srv.URL+"/price"
+	t.Cleanup(func() { taostatsPoolsURL, taostatsPriceURL = oldPools, oldPrice })
+
+	res, err := fetchTaostatsWindow(srv.Client(), "k", w, func() error { return nil }, now)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if len(asked) != taostatsRateMaxPages {
+		t.Fatalf("price pages asked = %v, want the %d page budget", asked, taostatsRateMaxPages)
+	}
+	if len(res.Candles) != 0 {
+		t.Fatalf("candles %+v, want no close from a rate an unread page can beat", res.Candles)
+	}
+	if len(res.Pending) != 1 || res.Pending[0] != base {
+		t.Fatalf("pending %v, want the slot open for the page that holds the closer rate", res.Pending)
 	}
 }

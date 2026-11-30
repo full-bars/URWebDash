@@ -265,6 +265,7 @@ func ensureTaoPriceSchema(db *sql.DB) error {
 			low REAL NOT NULL,
 			close REAL NOT NULL,
 			fetched_at INTEGER NOT NULL,
+			fetched_ns INTEGER NOT NULL DEFAULT 0,
 			carried INTEGER NOT NULL DEFAULT 0,
 			granularity INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (timeframe, ts, source)
@@ -312,6 +313,7 @@ func ensureTaoPriceSchema(db *sql.DB) error {
 		{"kind", `ALTER TABLE tao_price_candles ADD COLUMN kind TEXT NOT NULL DEFAULT 'OHLC candle'`},
 		{"carried", `ALTER TABLE tao_price_candles ADD COLUMN carried INTEGER NOT NULL DEFAULT 0`},
 		{"granularity", `ALTER TABLE tao_price_candles ADD COLUMN granularity INTEGER NOT NULL DEFAULT 0`},
+		{"fetched_ns", `ALTER TABLE tao_price_candles ADD COLUMN fetched_ns INTEGER NOT NULL DEFAULT 0`},
 	} {
 		has, err := tableHasColumn(db, "tao_price_candles", col.name)
 		if err != nil {
@@ -610,10 +612,13 @@ func storeTaoCandles(db *sql.DB, tf string, step int64, candles []taoCandle, now
 	   CoinGecko can still revise a candle for two days after it closes, so a
 	   CoinGecko close fetched inside that window is provisional: a later close
 	   for the slot may replace it. A row fetched after the window is final and
-	   is kept, and every other source's closed candles stay immutable. */
+	   is kept, and every other source's closed candles stay immutable. A
+	   provisional row yields only to a newer observation: two fills can fetch
+	   the same candle, and the fill that commits last may have started first,
+	   so its older close must not replace the corrected one already stored. */
 	stmt, err := tx.Prepare(`INSERT INTO tao_price_candles
-		(timeframe, ts, source, endpoint, kind, open, high, low, close, fetched_at, carried, granularity)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		(timeframe, ts, source, endpoint, kind, open, high, low, close, fetched_at, fetched_ns, carried, granularity)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(timeframe, ts, source) DO UPDATE SET
 			endpoint = excluded.endpoint,
 			kind = excluded.kind,
@@ -622,13 +627,17 @@ func storeTaoCandles(db *sql.DB, tf string, step int64, candles []taoCandle, now
 			low = excluded.low,
 			close = excluded.close,
 			fetched_at = excluded.fetched_at,
+			fetched_ns = excluded.fetched_ns,
 			carried = excluded.carried,
 			granularity = excluded.granularity
 		WHERE (excluded.kind = 'OHLC candle' AND tao_price_candles.kind != 'OHLC candle')
 		   OR (excluded.carried = 0 AND tao_price_candles.carried != 0)
 		   OR (excluded.kind = 'OHLC candle' AND tao_price_candles.kind = 'OHLC candle'
 		       AND tao_price_candles.source = ?
-		       AND tao_price_candles.fetched_at < tao_price_candles.ts + ?)`)
+		       AND tao_price_candles.fetched_at < tao_price_candles.ts + ?
+		       AND (excluded.fetched_at > tao_price_candles.fetched_at
+		            OR (excluded.fetched_at = tao_price_candles.fetched_at
+		                AND excluded.fetched_ns > tao_price_candles.fetched_ns)))`)
 	if err != nil {
 		return 0, err
 	}
@@ -636,6 +645,9 @@ func storeTaoCandles(db *sql.DB, tf string, step int64, candles []taoCandle, now
 	/* the candle's own width plus the provider's revision window: a row
 	   fetched before its close time plus this many seconds is provisional */
 	revisable := step + int64(coingeckoRevisionWindow/time.Second)
+	/* now is the observation time the fill stamps its candles with: its
+	   nanosecond part orders two observations made inside one second */
+	fetchedNs := int64(now.Nanosecond())
 	added := 0
 	for _, c := range candles {
 		if c.T <= 0 || c.T+step > now.Unix() || !(c.Close > 0) || !finite(c.Close) {
@@ -675,7 +687,7 @@ func storeTaoCandles(db *sql.DB, tf string, step int64, candles []taoCandle, now
 		if fetchedAt <= 0 {
 			fetchedAt = now.Unix()
 		}
-		res, err := stmt.Exec(tf, c.T, src, ep, kind, o, h, l, c.Close, fetchedAt, carried, gran, sourceCoinGecko, revisable)
+		res, err := stmt.Exec(tf, c.T, src, ep, kind, o, h, l, c.Close, fetchedAt, fetchedNs, carried, gran, sourceCoinGecko, revisable)
 		if err != nil {
 			return 0, err
 		}
