@@ -321,6 +321,9 @@ type rpcQuote struct {
 	Hash     string
 	Endpoint rpcEndpoint
 	RTT      time.Duration /* 0 when this refresh did not measure */
+	/* the pool served its last accepted block again: the values above are that
+	   earlier quote, not a new read */
+	Held bool
 }
 
 var blockHashRe = regexp.MustCompile(`^0x[0-9a-fA-F]{64}$`)
@@ -470,7 +473,7 @@ func fetchRPCQuote(ctx context.Context, sel *rpcSelector, eps []rpcEndpoint, now
 		if err == nil {
 			return q, nil
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 			/* the caller's own deadline ended the try: no cooldown for the endpoint */
 			errs = append(errs, ep.Label+": "+err.Error())
 			break

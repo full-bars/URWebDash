@@ -71,6 +71,9 @@ type priceDoc struct {
 	/* the warm RPC pool at the time of the quote: active endpoint and standby,
 	   or the single endpoint when no standby is warm */
 	PoolState string `json:"pool_state,omitempty"`
+	/* the pool served its last accepted block again because no endpoint reached
+	   a newer one: the price is not a new observation */
+	heldQuote bool
 }
 
 // priceCache holds the last good document. A failed refresh keeps serving the
@@ -288,10 +291,10 @@ func fetchPrice() (priceDoc, error) {
 	if fxErr != nil || !(usd > 0) || !finite(usd) {
 		const msg = "bittensor-rpc skipped: no TAO/USD rate to convert the chain price"
 		if fxErr != nil {
-			/* a decode that failed can leave a partial map behind: let the pool
-			   quote fetch its own answer instead of publishing those rates as
-			   fresh */
-			return fetchGeckoPrice(nil, time.Time{}, msg)
+			/* a decode that failed can leave a partial map behind: publish no
+			   rate at all rather than those fragments, and do not repeat the
+			   CoinGecko request that just failed */
+			return fetchGeckoPrice(&geckoFX{}, time.Time{}, msg)
 		}
 		return fetchGeckoPrice(&fx, fxAt, msg)
 	}
@@ -304,6 +307,7 @@ func fetchPrice() (priceDoc, error) {
 		return doc, gerr
 	}
 	doc := rpcPriceDoc(q, fx, fxAt, time.Now())
+	doc.heldQuote = q.Held
 	doc.PoolState = rpcLivePool.status().text()
 	return doc, nil
 }
@@ -348,15 +352,13 @@ applyFX fills the fx table and currency list from one CoinGecko answer. at is
 */
 func applyFX(doc *priceDoc, fx geckoFX, at time.Time) {
 	if usd, ok := fx.Bittensor["usd"]; ok && usd > 0 {
-		got := false
+		/* USD alone is a valid answer, and the rate's age is known whenever the
+		   call carried one: a zero FXAt would report a cached rate as fresh */
+		doc.FXAt = at
 		for _, cur := range []string{"eur", "gbp", "jpy", "cny", "mxn"} {
 			if v, ok := fx.Bittensor[cur]; ok && v > 0 {
 				doc.FX[strings.ToUpper(cur)] = v / usd
-				got = true
 			}
-		}
-		if got {
-			doc.FXAt = at
 		}
 	}
 	for _, cur := range []string{"USD", "EUR", "GBP", "JPY", "CNY", "MXN"} {

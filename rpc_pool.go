@@ -36,8 +36,11 @@ type poolSlot struct {
 }
 
 type rpcPool struct {
-	/* opMu serialises use of the open connections: a wsConn serves one call at a time */
-	opMu sync.Mutex
+	/* opGate serialises use of the open connections: a wsConn serves one call at a
+	   time. It is a channel so a quote can stop waiting at its own deadline instead
+	   of queueing behind a standby lookup past it. */
+	opGate    chan struct{}
+	opGateOne sync.Once
 	/* connectGate is held only around one connectOne, so a quote can use a slot the moment it is published */
 	connectOnce sync.Once
 	connectGate chan struct{}
@@ -50,6 +53,9 @@ type rpcPool struct {
 	haveQuote bool
 	lastBlock int64
 	lastHash  string
+	/* hash changes accepted at lastBlock: the first one is a reorg, and a second
+	   one at the same height is held rather than served */
+	hashFixes int
 	lastQuote rpcQuote
 
 	sel  func() *rpcSelector
@@ -210,6 +216,40 @@ func (p *rpcPool) lockConnect(ctx context.Context) error {
 
 func (p *rpcPool) unlockConnect() { <-p.gate() }
 
+/* gateOps returns the one-token gate that serialises operations on the open connections */
+func (p *rpcPool) gateOps() chan struct{} {
+	p.opGateOne.Do(func() { p.opGate = make(chan struct{}, 1) })
+	return p.opGate
+}
+
+/*
+lockOps waits for the operation gate. A quote queued behind a standby lookup
+
+	stops at its own deadline instead of running past it; without a deadline in ctx
+	the per-call timeout is the budget, so a stuck holder cannot stall a refresh
+	forever. The gate is still taken before any socket is used, so operations on
+	one connection stay serialised.
+*/
+func (p *rpcPool) lockOps(ctx context.Context) error {
+	g := p.gateOps()
+	deadline := time.Now().Add(rpcTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	select {
+	case g <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return context.DeadlineExceeded
+	}
+}
+
+func (p *rpcPool) unlockOps() { <-p.gateOps() }
+
 func failWord(limited bool) string {
 	if limited {
 		return "rate limited"
@@ -253,12 +293,15 @@ func (p *rpcPool) refill(ctx context.Context) {
 			return
 		}
 		slot, err := p.connectOne(ctx, exclude)
-		p.unlockConnect()
 		if err != nil {
+			p.unlockConnect()
 			st := p.status()
 			p.logf("[price] rpc pool: refill stopped, %s", st.text())
 			return
 		}
+		/* the slot is published while the gate is still held: a foreground quote
+		   that saw an empty pool rechecks under the same gate, so it cannot open a
+		   second connection to the endpoint this refill just connected */
 		p.mu.Lock()
 		added := false
 		if len(p.slots) < rpcPoolSize && !p.inPool(slot.ep.URL) {
@@ -267,6 +310,9 @@ func (p *rpcPool) refill(ctx context.Context) {
 			added = true
 		}
 		p.mu.Unlock()
+		/* the gate is free before the next attempt, so quotes can use this slot
+		   while the standby connects */
+		p.unlockConnect()
 		if !added {
 			slot.conn.close()
 			return
@@ -363,8 +409,10 @@ func (p *rpcPool) quote(ctx context.Context) (rpcQuote, error) {
 	if err := ctx.Err(); err != nil {
 		return rpcQuote{}, fmt.Errorf("bittensor-rpc: %w", err)
 	}
-	p.opMu.Lock()
-	defer p.opMu.Unlock()
+	if err := p.lockOps(ctx); err != nil {
+		return rpcQuote{}, fmt.Errorf("bittensor-rpc: %w", err)
+	}
+	defer p.unlockOps()
 	p.mu.Lock()
 	empty := len(p.slots) == 0
 	p.mu.Unlock()
@@ -401,25 +449,35 @@ func (p *rpcPool) quote(ctx context.Context) (rpcQuote, error) {
 	var errs []string
 	stale := false
 	lateAdded := false
-	for i := 0; i < len(choices); i++ {
-		if i == len(choices)-1 && !lateAdded {
-			/* a standby published by a refill while this lookup ran gets one try,
-			   with no connect and no wait; otherwise the poll falls back to REST
-			   until the next tick even though a warm endpoint is open */
-			lateAdded = true
-			if extra := p.untriedSlot(choices); extra != nil {
-				choices = append(choices, extra)
-			}
+	/* a standby published by a refill during this quote gets one try, with no
+	   connect and no wait; otherwise the poll falls back to REST until the next
+	   tick even though a warm endpoint is open */
+	addLate := func() {
+		if lateAdded {
+			return
 		}
+		lateAdded = true
+		if extra := p.untriedSlot(choices); extra != nil {
+			choices = append(choices, extra)
+		}
+	}
+	for i := 0; i < len(choices); i++ {
 		slot := choices[i]
 		q, err := p.lookup(ctx, slot)
 		if err == nil {
 			ok, reorg, behind := p.acceptQuote(q)
 			if !ok {
-				/* the endpoint is behind the last accepted block: ask the other slot */
+				/* refused: the endpoint is behind the last accepted block, or it
+				   offers another hash at a height that already took its reorg */
 				stale = true
-				errs = append(errs, fmt.Sprintf("%s: block %d is behind the accepted block %d", slot.ep.Label, q.Block, behind))
-				p.logf("[price] rpc pool: %s served block %d, behind block %d; trying the other slot", slot.ep.Label, q.Block, behind)
+				if behind == q.Block {
+					errs = append(errs, fmt.Sprintf("%s: block %d already took its reorg fix", slot.ep.Label, q.Block))
+					p.logf("[price] rpc pool: %s served a second hash at block %d; holding the accepted one", slot.ep.Label, q.Block)
+				} else {
+					errs = append(errs, fmt.Sprintf("%s: block %d is behind the accepted block %d", slot.ep.Label, q.Block, behind))
+					p.logf("[price] rpc pool: %s served block %d, behind block %d; trying the other slot", slot.ep.Label, q.Block, behind)
+				}
+				addLate()
 				continue
 			}
 			if reorg {
@@ -431,13 +489,14 @@ func (p *rpcPool) quote(ctx context.Context) (rpcQuote, error) {
 			p.sel().noteSuccess(slot.ep, p.now())
 			return q, nil
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 			/* the caller's deadline ended the call: close the connection but do not blame the endpoint */
 			p.dropQuiet(slot, err)
 			return rpcQuote{}, fmt.Errorf("bittensor-rpc: %s: %w", slot.ep.Label, err)
 		}
 		p.drop(slot, err)
 		errs = append(errs, slot.ep.Label+": "+err.Error())
+		addLate()
 	}
 	if stale {
 		if held, ok := p.heldQuote(); ok {
@@ -472,9 +531,10 @@ func (p *rpcPool) untriedSlot(tried []*poolSlot) *poolSlot {
 /*
 acceptQuote records a served quote under the block rule: a block older than
 
-	the last served one is refused, and the same block with a different hash is
-	a reorg that is accepted once. It returns the last accepted block when the
-	quote is behind.
+	the last served one is refused, and the same block with a different hash is a
+	reorg that is accepted once: the first replacement hash at a height is served,
+	a second one at that height is held. A newer block is always accepted. It
+	returns the last accepted block when the quote is refused.
 */
 func (p *rpcPool) acceptQuote(q rpcQuote) (ok, reorg bool, behind int64) {
 	p.mu.Lock()
@@ -483,7 +543,18 @@ func (p *rpcPool) acceptQuote(q rpcQuote) (ok, reorg bool, behind int64) {
 		if q.Block < p.lastBlock {
 			return false, false, p.lastBlock
 		}
-		reorg = q.Block == p.lastBlock && q.Hash != p.lastHash
+		if q.Block > p.lastBlock {
+			p.hashFixes = 0
+		}
+		if q.Block == p.lastBlock && q.Hash != p.lastHash {
+			if p.hashFixes >= 1 {
+				/* the height already took its one reorg fix: hold the accepted
+				   quote instead of chasing hashes at a standing height */
+				return false, false, p.lastBlock
+			}
+			p.hashFixes++
+			reorg = true
+		}
 	}
 	p.haveQuote, p.lastBlock, p.lastHash, p.lastQuote = true, q.Block, q.Hash, q
 	return true, reorg, 0
@@ -493,7 +564,9 @@ func (p *rpcPool) acceptQuote(q rpcQuote) (ok, reorg bool, behind int64) {
 func (p *rpcPool) heldQuote() (rpcQuote, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.lastQuote, p.haveQuote
+	q := p.lastQuote
+	q.Held = p.haveQuote
+	return q, p.haveQuote
 }
 
 func (p *rpcPool) lastAcceptedBlock() int64 {
@@ -529,8 +602,10 @@ tendStandby keeps the standby honest: a real lookup when the last one is
 	refill. The quote it reads is not served: it is a health check.
 */
 func (p *rpcPool) tendStandby() {
-	p.opMu.Lock()
-	defer p.opMu.Unlock()
+	if err := p.lockOps(context.Background()); err != nil {
+		return
+	}
+	defer p.unlockOps()
 	p.mu.Lock()
 	var slot *poolSlot
 	if len(p.slots) > 1 {
@@ -554,8 +629,10 @@ func (p *rpcPool) tendStandby() {
 
 /* closeAll drops every connection, for tests and shutdown */
 func (p *rpcPool) closeAll() {
-	p.opMu.Lock()
-	defer p.opMu.Unlock()
+	/* a shutdown waits for an operation in flight rather than closing a socket
+	   under it: the gate is taken without a deadline */
+	p.gateOps() <- struct{}{}
+	defer p.unlockOps()
 	p.mu.Lock()
 	slots := p.slots
 	p.slots = nil

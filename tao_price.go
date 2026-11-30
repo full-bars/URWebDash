@@ -96,7 +96,14 @@ const (
 
 	/* a 5xx or transport failure parks the host briefly, so a dead endpoint is not hammered */
 	taoTransientCooldown = 2 * time.Minute
+
+	/* a runaway guard on the Taostats page loop, not a history cap: the published
+	   per-minute budget stops the loop far sooner */
+	taostatsMaxHistoryPages = 20
 )
+
+/* errTaoBudgetExhausted means the published per-minute budget was spent before a request */
+var errTaoBudgetExhausted = errors.New("published per-minute budget spent")
 
 var taoCandleSteps = map[string]int64{
 	"30m": 1800,
@@ -432,7 +439,10 @@ func parseCoinGeckoTaoMarketChart(raw []byte, tf string, step int64, now time.Ti
 
 /*
 parseTaostatsTaoHistory parses Taostats /v1/price/history?asset=TAO rows into
-closed bucketed price samples (labeled "price sample", never OHLC candles).
+
+	closed bucketed price samples (labeled "price sample", never OHLC candles).
+	A page that filled the published limit may be cut off mid-slot, and without
+	pagination metadata there is no way to know, so its newest bucket is dropped.
 */
 func parseTaostatsTaoHistory(raw []byte, tf string, step int64, now time.Time) ([]taoCandle, error) {
 	var body struct {
@@ -441,12 +451,23 @@ func parseTaostatsTaoHistory(raw []byte, tf string, step int64, now time.Time) (
 	if err := json.Unmarshal(bytes.TrimSpace(raw), &body); err != nil {
 		return nil, fmt.Errorf("taostats tao price history: %w", err)
 	}
+	return taostatsPriceCandles(body.Data, tf, step, now, len(body.Data) < taostatsLimit), nil
+}
+
+/*
+taostatsPriceCandles folds one answer's rows into closed buckets. complete says
+
+	the rows reach the end of the requested window: only then is the newest bucket
+	a finished slot. A cut-off answer drops it instead, because the sample stored
+	for a bucket is never corrected and could be an early price of the interval.
+*/
+func taostatsPriceCandles(rows []taostatsPriceRow, tf string, step int64, now time.Time, complete bool) []taoCandle {
 	type sample struct {
 		at int64
 		px float64
 	}
 	bySlot := map[int64]sample{}
-	for _, r := range body.Data {
+	for _, r := range rows {
 		t, err := parseTaostatsTime(r.CreatedAt)
 		if err != nil || !r.Price.ok || !finite(r.Price.v) || r.Price.v <= 0 {
 			continue
@@ -461,10 +482,7 @@ func parseTaostatsTaoHistory(raw []byte, tf string, step int64, now time.Time) (
 		}
 		bySlot[slot] = sample{at: ts, px: r.Price.v}
 	}
-	if len(body.Data) >= taostatsLimit {
-		/* A full page means the window was cut off, and the newest row can sit
-		   mid-slot. That sample would be stored as a closed slot price and never
-		   corrected, so its slot is dropped and asked for again next fill. */
+	if !complete {
 		var newest int64
 		first := true
 		for slot := range bySlot {
@@ -497,7 +515,7 @@ func parseTaostatsTaoHistory(raw []byte, tf string, step int64, now time.Time) (
 			FetchedAt: now.Unix(),
 		})
 	}
-	return out, nil
+	return out
 }
 
 func storeTaoCandles(db *sql.DB, tf string, step int64, candles []taoCandle, now time.Time) (int, error) {
@@ -922,12 +940,22 @@ func taoRequestsUsedSince(db *sql.DB, source string, since time.Time) int {
 	return n + m
 }
 
-func recordTaoSourceRequest(db *sql.DB, source string, at time.Time) {
+/*
+recordTaoSourceRequest reserves one request in the shared log before it is sent,
+
+	so a crash cannot hide one. The error comes from the reservation itself: a fill
+	must not fetch when its request could not be logged. Pruning is best effort,
+	because a failed delete does not undo a reservation that was written.
+*/
+func recordTaoSourceRequest(db *sql.DB, source string, at time.Time) error {
 	if db == nil {
-		return
+		return nil
 	}
-	_, _ = db.Exec(`INSERT INTO tao_source_requests (source, at) VALUES (?, ?)`, source, at.Unix())
+	if _, err := db.Exec(`INSERT INTO tao_source_requests (source, at) VALUES (?, ?)`, source, at.Unix()); err != nil {
+		return err
+	}
 	_, _ = db.Exec(`DELETE FROM tao_source_requests WHERE source = ? AND at < ?`, source, at.Add(-2*time.Hour).Unix())
+	return nil
 }
 
 func setTaoSourceState(db *sql.DB, s sourceState) {
@@ -1035,29 +1063,54 @@ type taoHistorySource struct {
 	TimestampAligned bool
 	FreshnessLag     time.Duration
 	MaxHistorySpan   time.Duration /* 0 = unbounded */
-	MaxSlotsPerCall  int           /* 0 = unbounded; one HTTP page, never a history cap */
-	Paginated        bool          /* the fetch pages past MaxSlotsPerCall instead of stopping there */
-	PerMinLimit      int           /* real published ceiling */
-	NeedsKey         bool
-	KeyEnv           string
-	Key              string
-	Refresh          bool
-	Host             func() string
-	SupportsTF       func(tf string) bool
-	Fetch            func(client *http.Client, tf string, step int64, missing []int64, now time.Time) ([]taoCandle, time.Duration, error)
+	/* MaxRows is the most source rows one answer holds, open candle included;
+	   the coverable window is then the closed rows at the source's own width */
+	MaxRows         int
+	MaxSlotsPerCall int  /* 0 = unbounded; one HTTP page, never a history cap */
+	Paginated       bool /* the fetch pages past MaxSlotsPerCall instead of stopping there */
+	PerMinLimit     int  /* real published ceiling */
+	NeedsKey        bool
+	KeyEnv          string
+	Key             string
+	Refresh         bool
+	Host            func() string
+	SupportsTF      func(tf string) bool
+	Fetch           func(client *http.Client, tf string, step int64, missing []int64, now time.Time, admit func() error) ([]taoCandle, time.Duration, error)
 }
 
-func (s taoHistorySource) coverableCount(step int64, missing []int64, now time.Time) int {
+/* admitTaoRequest reserves one request, when the caller wired a reservation */
+func admitTaoRequest(admit func() error) error {
+	if admit == nil {
+		return nil
+	}
+	return admit()
+}
+
+/*
+coverableCount counts the missing starts this source can answer. A span or a row
+
+	cap bounds the window from the past: rows older than that are not served by
+	the endpoint, so they must not make the source look like better coverage than
+	it is. A page that is not paginated bounds the count to one page.
+*/
+func (s taoHistorySource) coverableCount(tf string, step int64, missing []int64, now time.Time) int {
 	if len(missing) == 0 {
 		return 0
 	}
+	span := s.MaxHistorySpan
+	if s.MaxRows > 1 {
+		if gran := taoSourceGranularity(s.Source, tf); gran > 0 {
+			/* the last row of such an answer is the open candle: it is not stored */
+			span = time.Duration(s.MaxRows-1) * time.Duration(gran) * time.Second
+		}
+	}
 	var cutoff int64
-	if s.MaxHistorySpan > 0 {
-		cutoff = now.Add(-s.MaxHistorySpan).Unix()
+	if span > 0 {
+		cutoff = now.Add(-span).Unix()
 	}
 	n := 0
 	for _, ts := range missing {
-		if s.MaxHistorySpan > 0 && ts+step <= cutoff {
+		if span > 0 && ts+step <= cutoff {
 			continue
 		}
 		n++
@@ -1140,19 +1193,21 @@ func loadTaoRotation(db *sql.DB) map[string]taoRotation {
 }
 
 /*
-recordTaoRotation marks a source as used. last_used is a logical clock: two
-attempts inside one run share a wall-clock second, so a stored value that is
-not older is bumped by one. The least recently used source is therefore
-picked first on the next run without waiting for the clock to advance.
+recordTaoRotation marks a source as used. last_used is a logical clock: each
+
+	attempt is stamped strictly above this attempt's wall-clock second and above
+	every last_used already stored, for every source, so the database keeps the
+	global order of attempts even when two land in the same second. The least
+	recently used source is therefore picked first on the next run.
 */
 func recordTaoRotation(db *sql.DB, id string, at time.Time) {
 	if db == nil || id == "" {
 		return
 	}
-	_, _ = db.Exec(`INSERT INTO tao_source_rotation (source, last_used, uses) VALUES (?, ?, 1)
+	_, _ = db.Exec(`INSERT INTO tao_source_rotation (source, last_used, uses)
+		VALUES (?, max((SELECT coalesce(max(last_used), 0) FROM tao_source_rotation), ?) + 1, 1)
 		ON CONFLICT(source) DO UPDATE SET
-			last_used = CASE WHEN tao_source_rotation.last_used >= excluded.last_used
-				THEN tao_source_rotation.last_used + 1 ELSE excluded.last_used END,
+			last_used = excluded.last_used,
 			uses = tao_source_rotation.uses + 1`, id, at.Unix())
 }
 
@@ -1286,7 +1341,7 @@ func rankTaoCandidates(db *sql.DB, sources []taoHistorySource, tf string, step i
 			})
 			continue
 		}
-		cov := s.coverableCount(step, missing, now)
+		cov := s.coverableCount(tf, step, missing, now)
 		if cov <= 0 {
 			skipped = append(skipped, taoSourceAttempt{
 				Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
@@ -1423,7 +1478,16 @@ func taoCoinGeckoGet(client *http.Client, rawURL, apiKey, what string, now time.
 	return raw, dur, nil
 }
 
-func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, missing []int64, now time.Time) ([]taoCandle, time.Duration, error) {
+/*
+fetchTaostatsTaoWindow reads the missing TAO/USD price history window. A page
+
+	that fills the published limit is continued with the provider's pagination
+	metadata, so a bucket cut from the end of one page is stored only once the
+	rows reach the end of the window; a short page still ends the read. Each page
+	is admitted on its own, and when the published minute budget runs out the
+	buckets of the pages already fetched are kept, so a later fill resumes.
+*/
+func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, missing []int64, now time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
 	if len(missing) == 0 {
 		return nil, 0, nil
 	}
@@ -1433,60 +1497,42 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 	}
 	from := missing[0]
 	to := missing[len(missing)-1] + step - 1
-	q := url.Values{}
-	q.Set("asset", "TAO")
-	q.Set("timestamp_start", strconv.FormatInt(from, 10))
-	q.Set("timestamp_end", strconv.FormatInt(to, 10))
-	q.Set("order_dir", "asc")
-	q.Set("limit", strconv.Itoa(taostatsLimit))
-	req, err := http.NewRequest(http.MethodGet, taostatsPriceURL+"?"+q.Encode(), nil)
-	if err != nil {
-		return nil, 0, err
-	}
-	req.Header.Set("Authorization", key)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", taostatsUserAgent)
-
 	start := time.Now()
-	resp, err := client.Do(req)
-	dur := time.Since(start)
-	/* the cooldown starts when the answer arrived, not when the request left */
-	recv := time.Now()
-	if err != nil {
-		terr := fmt.Errorf("taostats tao price history: transport failed")
-		sourceTelemetry.record("rest:taostats", sanitizeHost(taostatsPriceURL), "api", dur, terr, now)
-		return nil, dur, terr
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		fe := classifySourceResponse(sourceTaostats, resp, recv)
-		fe.Detail = "tao price history: " + fe.Detail
-		if fe.RetryAfter > 0 {
-			restCooldowns.set(host, recv.Add(fe.RetryAfter))
+	var rows []taostatsPriceRow
+	complete := false
+	for page := 1; page <= taostatsMaxHistoryPages; page++ {
+		q := url.Values{}
+		q.Set("asset", "TAO")
+		q.Set("timestamp_start", strconv.FormatInt(from, 10))
+		q.Set("timestamp_end", strconv.FormatInt(to, 10))
+		q.Set("order_dir", "asc")
+		q.Set("limit", strconv.Itoa(taostatsLimit))
+		q.Set("page", strconv.Itoa(page))
+		raw, err := taostatsGet(client, key, taostatsPriceURL, q, "tao price history", admit, now)
+		if err != nil {
+			if errors.Is(err, errTaoBudgetExhausted) && len(rows) > 0 {
+				/* budget spent: the complete buckets of the fetched pages still
+				   count, and the next fill picks up the rest */
+				break
+			}
+			return nil, time.Since(start), err
 		}
-		sourceTelemetry.record("rest:taostats", sanitizeHost(taostatsPriceURL), "api", dur, fe, now)
-		return nil, dur, fe
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		sourceTelemetry.record("rest:taostats", sanitizeHost(taostatsPriceURL), "api", dur, err, now)
-		return nil, dur, err
-	}
-	if fe := classifySourceBodyRateLimit(sourceTaostats, resp.Header, raw, recv); fe != nil {
-		fe.Detail = "tao price history: " + fe.Detail
-		if fe.RetryAfter > 0 {
-			restCooldowns.set(host, recv.Add(fe.RetryAfter))
+		var body struct {
+			Data       []taostatsPriceRow `json:"data"`
+			Pagination struct {
+				NextPage *int `json:"next_page"`
+			} `json:"pagination"`
 		}
-		sourceTelemetry.record("rest:taostats", sanitizeHost(taostatsPriceURL), "api", dur, fe, now)
-		return nil, dur, fe
+		if err := json.Unmarshal(bytes.TrimSpace(raw), &body); err != nil {
+			return nil, time.Since(start), fmt.Errorf("taostats tao price history: %w", err)
+		}
+		rows = append(rows, body.Data...)
+		if len(body.Data) < taostatsLimit || body.Pagination.NextPage == nil || *body.Pagination.NextPage <= page {
+			complete = true
+			break
+		}
 	}
-	candles, err := parseTaostatsTaoHistory(raw, tf, step, now)
-	if err != nil {
-		sourceTelemetry.record("rest:taostats", sanitizeHost(taostatsPriceURL), "api", dur, err, now)
-		return nil, dur, err
-	}
-	sourceTelemetry.record("rest:taostats", sanitizeHost(taostatsPriceURL), "api", dur, nil, now)
-	return candles, dur, nil
+	return taostatsPriceCandles(rows, tf, step, now, complete), time.Since(start), nil
 }
 
 /*
@@ -1522,7 +1568,10 @@ func defaultTaoHistorySources(getenv func(string) string) []taoHistorySource {
 			Refresh:          cgRefresh,
 			Host:             func() string { return restHost(taoOHLCBaseURL) },
 			SupportsTF:       func(tf string) bool { _, ok := taoCandleSteps[tf]; return ok },
-			Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time) ([]taoCandle, time.Duration, error) {
+			Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+				if err := admitTaoRequest(admit); err != nil {
+					return nil, 0, err
+				}
 				days := taoCoinGeckoDays(tf, missing, now)
 				rawURL := taoOHLCBaseURL + "?vs_currency=usd&days=" + strconv.Itoa(days)
 				raw, dur, err := taoCoinGeckoGet(client, rawURL, cgKey, "coingecko tao ohlc", now)
@@ -1555,7 +1604,10 @@ func defaultTaoHistorySources(getenv func(string) string) []taoHistorySource {
 			Refresh:          cgRefresh,
 			Host:             func() string { return restHost(taoMarketChartBaseURL) },
 			SupportsTF:       func(tf string) bool { _, ok := taoCandleSteps[tf]; return ok },
-			Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time) ([]taoCandle, time.Duration, error) {
+			Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+				if err := admitTaoRequest(admit); err != nil {
+					return nil, 0, err
+				}
 				days := taoCoinGeckoDays(tf, missing, now)
 				rawURL := taoMarketChartBaseURL + "?vs_currency=usd&days=" + strconv.Itoa(days)
 				raw, dur, err := taoCoinGeckoGet(client, rawURL, cgKey, "coingecko tao market_chart", now)
@@ -1590,8 +1642,8 @@ func defaultTaoHistorySources(getenv func(string) string) []taoHistorySource {
 			Refresh:          tsRefresh,
 			Host:             func() string { return restHost(taostatsPriceURL) },
 			SupportsTF:       func(tf string) bool { _, ok := taoCandleSteps[tf]; return ok },
-			Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time) ([]taoCandle, time.Duration, error) {
-				return fetchTaostatsTaoWindow(client, tsKey, tf, step, missing, now)
+			Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+				return fetchTaostatsTaoWindow(client, tsKey, tf, step, missing, now, admit)
 			},
 		},
 		{
@@ -1611,8 +1663,8 @@ func defaultTaoHistorySources(getenv func(string) string) []taoHistorySource {
 			PerMinLimit:    taoCoinbasePerMinLimit,
 			Host:           func() string { return restHost(taoCoinbaseBaseURL) },
 			SupportsTF:     func(tf string) bool { return taoSourceGranularity(sourceCoinbase, tf) > 0 },
-			Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time) ([]taoCandle, time.Duration, error) {
-				return fetchCoinbaseTaoWindow(client, tf, step, missing, now)
+			Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+				return fetchCoinbaseTaoWindow(client, tf, step, missing, now, admit)
 			},
 		},
 		{
@@ -1626,13 +1678,15 @@ func defaultTaoHistorySources(getenv func(string) string) []taoHistorySource {
 			ClosedFinal:      true,
 			TimestampAligned: true,
 			FreshnessLag:     time.Minute,
-			MaxHistorySpan:   0, /* paged into the past, no invented horizon */
-			Paginated:        true,
-			PerMinLimit:      taoKrakenPerMinLimit,
-			Host:             func() string { return restHost(taoKrakenBaseURL) },
-			SupportsTF:       func(tf string) bool { return taoSourceGranularity(sourceKraken, tf) > 0 },
-			Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time) ([]taoCandle, time.Duration, error) {
-				return fetchKrakenTaoWindow(client, tf, step, missing, now)
+			/* Kraken serves the newest 720 rows and nothing older, whatever since
+			   says; the last row is the open candle, so 719 closed ones count */
+			MaxRows:     taoKrakenMaxRows,
+			Paginated:   false,
+			PerMinLimit: taoKrakenPerMinLimit,
+			Host:        func() string { return restHost(taoKrakenBaseURL) },
+			SupportsTF:  func(tf string) bool { return taoSourceGranularity(sourceKraken, tf) > 0 },
+			Fetch: func(client *http.Client, tf string, step int64, missing []int64, now time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+				return fetchKrakenTaoWindow(client, tf, step, missing, now, admit)
 			},
 		},
 	}
@@ -1838,11 +1892,24 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 		tried[best.ID] = true
 		/* the attempt is what rotates: a source that fails still counts as used */
 		recordTaoRotation(db, best.ID, now)
-
-		recordTaoSourceRequest(db, best.Source, now)
 		taoBudgetMu.Unlock()
-		rep.Requests++
-		candles, dur, ferr := best.Fetch(client, tf, step, missing, now)
+		/* each HTTP request is reserved as it is made, so a paged source spends
+		   the published minute budget it really uses, not one unit per fill */
+		admit := func() error {
+			taoBudgetMu.Lock()
+			defer taoBudgetMu.Unlock()
+			if best.PerMinLimit > 0 {
+				if used := taoRequestsUsedSince(db, best.Source, now.Add(-time.Minute)); used >= best.PerMinLimit {
+					return errTaoBudgetExhausted
+				}
+			}
+			if err := recordTaoSourceRequest(db, best.Source, now); err != nil {
+				return errTaoBudgetExhausted
+			}
+			rep.Requests++
+			return nil
+		}
+		candles, dur, ferr := best.Fetch(client, tf, step, missing, now, admit)
 		var latPtr *int64
 		if dur > 0 {
 			ms := dur.Milliseconds()
@@ -1850,6 +1917,16 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 				ms = 1
 			}
 			latPtr = int64Ptr(ms)
+		}
+		if errors.Is(ferr, errTaoBudgetExhausted) {
+			/* the shared budget ran out before a request: not the source's failure */
+			lastErr = ferr
+			rep.Attempted = append(rep.Attempted, taoSourceAttempt{
+				Source: best.Source, Endpoint: best.Endpoint, Kind: best.Kind,
+				Granularity: taoAttemptGranularity(best, tf),
+				Outcome:     "skipped", Reason: "published rate limit reached", LatencyMs: latPtr, At: now.Unix(),
+			})
+			continue
 		}
 		if ferr != nil {
 			lastErr = ferr
@@ -2273,6 +2350,7 @@ func handleTaoLive(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	pts, lastChecked, lastChanged := taoLiveTail.sinceSnapshot(0)
 	var current *taoTailPoint
+	var quoteChecked int64
 	if doc, _, ok := peekPrice(); ok && doc.TAOUSD > 0 && finite(doc.TAOUSD) {
 		at := doc.QuotedAt
 		if at.IsZero() {
@@ -2287,22 +2365,15 @@ func handleTaoLive(w http.ResponseWriter, r *http.Request) {
 			Kind:     taoKindPriceSample,
 		}
 		current = &cp
+		/* only metadata captured with the quote: the per-source telemetry
+		   record belongs to the history request, not to this live read */
+		if !doc.FXAt.IsZero() {
+			quoteChecked = doc.FXAt.Unix()
+		}
 	}
 	quoteSource := ""
-	var quoteLatency *int64
-	var quoteChecked int64
 	if current != nil {
 		quoteSource = current.Source
-		if id := taoTelemetryIDForSource(quoteSource); id != "" {
-			if rec, ok := sourceTelemetry.get(id); ok {
-				if rec.HasLatency {
-					quoteLatency = int64Ptr(rec.LatencyMs)
-				}
-				if !rec.CheckedAt.IsZero() {
-					quoteChecked = rec.CheckedAt.Unix()
-				}
-			}
-		}
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"asset":           "TAO/USD",
@@ -2310,10 +2381,12 @@ func handleTaoLive(w http.ResponseWriter, r *http.Request) {
 		"current":         current,
 		"intervalSeconds": int(liveWatch.interval(now) / time.Second),
 		"quoteSource":     quoteSource,
-		"quoteLatency":    quoteLatency,
-		"quoteChecked":    quoteChecked,
+		/* the live read's latency is not measured, so it stays null rather than
+		   borrowing the history request's record */
+		"quoteLatency": nil,
+		"quoteChecked": quoteChecked,
 		/* legacy aliases kept for older pages; the values are the live quote's */
-		"coingeckoLatency": quoteLatency,
+		"coingeckoLatency": nil,
 		"coingeckoChecked": quoteChecked,
 		"lastCheckedAt":    lastChecked,
 		"lastChangedAt":    lastChanged,

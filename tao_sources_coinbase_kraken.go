@@ -108,12 +108,9 @@ func taoKeylessGet(client *http.Client, rawURL, source, what string, now time.Ti
 		return nil, dur, terr
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		sourceTelemetry.record(tel, sanitizeHost(rawURL), "api", dur, err, now)
-		return nil, dur, err
-	}
 	if resp.StatusCode != http.StatusOK {
+		/* the body is still unread here, so the classifier can see a Cloudflare
+		   1010 page or a rate-limit object wrapped in an error status */
 		fe := classifySourceResponse(source, resp, recv)
 		fe.Detail = what + ": " + fe.Detail
 		if fe.RetryAfter > 0 {
@@ -121,6 +118,11 @@ func taoKeylessGet(client *http.Client, rawURL, source, what string, now time.Ti
 		}
 		sourceTelemetry.record(tel, sanitizeHost(rawURL), "api", dur, fe, now)
 		return nil, dur, fe
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		sourceTelemetry.record(tel, sanitizeHost(rawURL), "api", dur, err, now)
+		return nil, dur, err
 	}
 	if fe := classifySourceBodyRateLimit(source, resp.Header, raw, recv); fe != nil {
 		fe.Detail = what + ": " + fe.Detail
@@ -170,8 +172,11 @@ func parseCoinbaseTaoCandles(raw []byte, tf string, step, gran int64, now time.T
 
 /*
 parseKrakenTaoOHLC reads one Kraken answer. The pair key is whatever the
-result names (TAOUSD today); the last row is the still-open candle and is
-dropped.
+
+	result names (TAOUSD today). Kraken always ends the array with the current,
+	not-yet-committed frame, so that row is dropped by position before the clock
+	check: a local clock behind the exchange would otherwise read it as closed and
+	store a close that is still moving.
 */
 func parseKrakenTaoOHLC(raw []byte, tf string, step, gran int64, now time.Time) ([]taoCandle, error) {
 	var body struct {
@@ -204,6 +209,10 @@ func parseKrakenTaoOHLC(raw []byte, tf string, step, gran int64, now time.Time) 
 	}
 	if !found {
 		return nil, fmt.Errorf("kraken tao ohlc: no pair rows")
+	}
+	/* the published array always ends with the open frame, whatever since says */
+	if len(rows) > 0 {
+		rows = rows[:len(rows)-1]
 	}
 	num := func(v any) (float64, bool) {
 		switch x := v.(type) {
@@ -333,9 +342,11 @@ fetchCoinbaseTaoWindow asks Coinbase for the missing window in pages of the
 published 300 candles and folds the 5m, 1h or 1d rows into the archive
 interval. Pages overlap one candle so neither an inclusive nor an exclusive
 end can leave a hole at a page boundary; the repeat is dropped before the
-fold. The newest row of an open interval is dropped by the parser.
+fold. Each page reserves its own slot in the published minute budget, and a
+spent budget keeps the complete buckets of the pages already read so a later
+fill resumes. The newest row of an open interval is dropped by the parser.
 */
-func fetchCoinbaseTaoWindow(client *http.Client, tf string, step int64, missing []int64, now time.Time) ([]taoCandle, time.Duration, error) {
+func fetchCoinbaseTaoWindow(client *http.Client, tf string, step int64, missing []int64, now time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
 	gran := taoSourceGranularity(sourceCoinbase, tf)
 	if gran <= 0 || step%gran != 0 || len(missing) == 0 {
 		return nil, 0, nil
@@ -353,6 +364,14 @@ func fetchCoinbaseTaoWindow(client *http.Client, tf string, step int64, missing 
 		capped := pageTo >= to-gran
 		if capped {
 			pageTo = to - gran
+		}
+		/* reserved right before the request, not once for the whole fill: a fill
+		   of many pages spends many requests of the published minute budget */
+		if err := admitTaoRequest(admit); err != nil {
+			if len(all) == 0 {
+				return nil, time.Since(start), errTaoBudgetExhausted
+			}
+			break
 		}
 		raw, _, err := taoKeylessGet(client, coinbasePageURL(pageFrom, pageTo, gran),
 			sourceCoinbase, "coinbase tao candles", now)
@@ -386,52 +405,30 @@ func krakenPageURL(intervalMin int, since int64) string {
 }
 
 /*
-fetchKrakenTaoWindow asks Kraken for the missing window, paging forward with
-since when a full 720-row answer does not reach the end. 30m and 4h rows are
-native; 4d rows are folded from 1d rows, and the open candle is dropped.
+fetchKrakenTaoWindow asks Kraken for the missing window. The answer holds the
+newest 720 rows whatever since says, so one request is everything Kraken can
+give: rows older than that window stay missing for another source to fill, and
+no since value recovers them. 30m and 4h rows are native; 4d rows are folded
+from 1d rows. The open candle last in the answer is dropped by the parser.
 */
-func fetchKrakenTaoWindow(client *http.Client, tf string, step int64, missing []int64, now time.Time) ([]taoCandle, time.Duration, error) {
+func fetchKrakenTaoWindow(client *http.Client, tf string, step int64, missing []int64, now time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
 	gran := taoSourceGranularity(sourceKraken, tf)
 	if gran <= 0 || step%gran != 0 || gran%60 != 0 || len(missing) == 0 {
 		return nil, 0, nil
 	}
 	intervalMin := int(gran / 60)
-	to := missing[len(missing)-1] + step
-	since := missing[0]
-	var all []taoCandle
-	start := time.Now()
-	for page := 0; page < 32 && since < to; page++ {
-		raw, _, err := taoKeylessGet(client, krakenPageURL(intervalMin, since),
-			sourceKraken, "kraken tao ohlc", now)
-		if err != nil {
-			return nil, time.Since(start), err
-		}
-		rows, err := parseKrakenTaoOHLC(raw, tf, step, gran, now)
-		if err != nil {
-			return nil, time.Since(start), err
-		}
-		if len(rows) == 0 {
-			break
-		}
-		var last int64
-		for _, c := range rows {
-			all = append(all, c)
-			if c.T > last {
-				last = c.T
-			}
-		}
-		if last+gran >= to {
-			break
-		}
-		/* a short page is the end of the pair's history in this direction */
-		if len(rows) < taoKrakenMaxRows {
-			break
-		}
-		if next := last + gran; next > since {
-			since = next
-		} else {
-			break
-		}
+	if err := admitTaoRequest(admit); err != nil {
+		return nil, 0, err
 	}
-	return aggregateTaoCandles(all, tf, step, now), time.Since(start), nil
+	start := time.Now()
+	raw, _, err := taoKeylessGet(client, krakenPageURL(intervalMin, missing[0]),
+		sourceKraken, "kraken tao ohlc", now)
+	if err != nil {
+		return nil, time.Since(start), err
+	}
+	rows, err := parseKrakenTaoOHLC(raw, tf, step, gran, now)
+	if err != nil {
+		return nil, time.Since(start), err
+	}
+	return aggregateTaoCandles(rows, tf, step, now), time.Since(start), nil
 }

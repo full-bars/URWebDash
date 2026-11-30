@@ -66,8 +66,10 @@ func TestTaostatsSixthRequestInMinuteSkipped(t *testing.T) {
 	if p := archiveOf(t, db, map[string]string{"TAOSTATS_API_KEY": tsKey}, "1h"); p.Candles[7].Source != sourceGecko {
 		t.Errorf("gap row: %+v", p.Candles[7])
 	}
-	/* only the spacing between the two real requests may wait: no retry loop */
-	if slept > 1 {
+	/* the spacing wait may be paid before a request that the gate then refuses,
+	   because the wait must not happen while the shared budget lock is held: one
+	   wait per attempted request, and no retry loop */
+	if slept > 2 {
 		t.Errorf("slept %d times", slept)
 	}
 }

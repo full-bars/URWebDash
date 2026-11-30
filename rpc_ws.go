@@ -311,6 +311,25 @@ func (c *wsConn) call(ctx context.Context, method string, params []any, out any)
 		return err
 	}
 	_ = c.conn.SetDeadline(deadline)
+	/* a cancelled context has no deadline to wait for, so the pending socket I/O
+	   is interrupted directly. The interrupt is cleared before the connection is
+	   handed back: a watcher that outlived the call would make the next call
+	   fail at once on a deadline already in the past. */
+	callDone := make(chan struct{})
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		select {
+		case <-ctx.Done():
+			_ = c.conn.SetDeadline(time.Now())
+		case <-callDone:
+		}
+	}()
+	defer func() {
+		close(callDone)
+		<-watchDone
+		_ = c.conn.SetDeadline(time.Time{})
+	}()
 	if err := c.writeFrame(wsOpText, body); err != nil {
 		return expired(err)
 	}
