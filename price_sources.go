@@ -138,12 +138,31 @@ func ensureSourceStateSchema(db *sql.DB) error {
 	return ensureTaoRequestLog(db)
 }
 
-/* sourceRequestsSince counts the requests made to one source since a time */
-func sourceRequestsSince(db *sql.DB, source string, since time.Time) int {
+/*
+sourceRequestsSinceErr counts the requests made to one source since a time and
+reports an unreadable log apart from the count, so a caller can name the local
+fault instead of reporting a provider quota that was never reached.
+*/
+func sourceRequestsSinceErr(db *sql.DB, source string, since time.Time) (int, error) {
+	if db == nil {
+		return 0, nil
+	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM price_source_requests WHERE source = ? AND at > ?`,
 		source, since.Unix()).Scan(&n); err != nil {
-		/* an unreadable log counts as a spent budget, so a fault never means more requests */
+		return 0, err
+	}
+	return n, nil
+}
+
+/*
+sourceRequestsSince counts the requests made to one source since a time; an
+
+	unreadable log counts as a spent budget, so a fault never means more requests
+*/
+func sourceRequestsSince(db *sql.DB, source string, since time.Time) int {
+	n, err := sourceRequestsSinceErr(db, source, since)
+	if err != nil {
 		return math.MaxInt32
 	}
 	return n
@@ -190,6 +209,12 @@ func setSourceState(db *sql.DB, s sourceState) error {
 	return err
 }
 
+/* pendingSourceKey scopes a pending state to the install database it belongs to */
+type pendingSourceKey struct {
+	db     *sql.DB
+	source string
+}
+
 /*
 pendingSourceStates holds the states whose write to this install's database
 failed. A refusal that could not be stored is the one state that must not be
@@ -197,44 +222,93 @@ lost: without it the next automatic run would contact a provider that already
 refused this install. The gate retries the write on every check and keeps the
 source off the provider until it lands, so a database fault never turns into
 an unrecorded request.
+
+	An entry belongs to the install database its write failed for. One process
+	can open more than one install database, and a block that could not land in
+	one must neither close the source in the other nor be cleared by the
+	other's successful write.
 */
 var pendingSourceStates = struct {
 	mu sync.Mutex
-	m  map[string]sourceState
-}{m: map[string]sourceState{}}
+	m  map[pendingSourceKey]sourceState
+}{m: map[pendingSourceKey]sourceState{}}
 
 /*
 notePendingSourceState remembers a state that failed to land; a newer state
 
 	supersedes an older one, so the gate never retries a stale block
 */
-func notePendingSourceState(s sourceState) {
+func notePendingSourceState(db *sql.DB, s sourceState) {
 	pendingSourceStates.mu.Lock()
 	defer pendingSourceStates.mu.Unlock()
-	if old, ok := pendingSourceStates.m[s.Source]; ok && old.UpdatedAt > s.UpdatedAt {
+	k := pendingSourceKey{db: db, source: s.Source}
+	if old, ok := pendingSourceStates.m[k]; ok && old.UpdatedAt > s.UpdatedAt {
 		return
 	}
-	pendingSourceStates.m[s.Source] = s
+	pendingSourceStates.m[k] = s
 }
 
-/* pendingSourceState returns the state still waiting for a durable write */
-func pendingSourceState(source string) (sourceState, bool) {
+/*
+pendingSourceStateFor returns a source's state still waiting for a durable
+
+	write in this install database
+*/
+func pendingSourceStateFor(db *sql.DB, source string) (sourceState, bool) {
 	pendingSourceStates.mu.Lock()
 	defer pendingSourceStates.mu.Unlock()
-	st, ok := pendingSourceStates.m[source]
+	st, ok := pendingSourceStates.m[pendingSourceKey{db: db, source: source}]
 	return st, ok
 }
 
 /*
-clearPendingSourceState forgets a pending state a write at or after its
+clearPendingSourceStateFor forgets a pending state this install database's
 
-	stamp has superseded
+	write at or after its stamp has superseded
+*/
+func clearPendingSourceStateFor(db *sql.DB, source string, at int64) {
+	pendingSourceStates.mu.Lock()
+	defer pendingSourceStates.mu.Unlock()
+	k := pendingSourceKey{db: db, source: source}
+	if old, ok := pendingSourceStates.m[k]; ok && old.UpdatedAt <= at {
+		delete(pendingSourceStates.m, k)
+	}
+}
+
+/*
+pendingSourceState returns the newest pending state of a source across every
+install database this process opened. Only a caller that does not carry its
+database handle uses it: the gate and the page read the scoped lookup above, so
+a block that failed to land in one database never closes the source in another.
+*/
+func pendingSourceState(source string) (sourceState, bool) {
+	pendingSourceStates.mu.Lock()
+	defer pendingSourceStates.mu.Unlock()
+	var best sourceState
+	found := false
+	for k, st := range pendingSourceStates.m {
+		if k.source != source {
+			continue
+		}
+		if !found || st.UpdatedAt > best.UpdatedAt {
+			best, found = st, true
+		}
+	}
+	return best, found
+}
+
+/*
+clearPendingSourceState forgets a pending state of a source in every install
+
+	database a write at or after its stamp has superseded. Only a caller that
+	does not carry its database handle uses it.
 */
 func clearPendingSourceState(source string, at int64) {
 	pendingSourceStates.mu.Lock()
 	defer pendingSourceStates.mu.Unlock()
-	if old, ok := pendingSourceStates.m[source]; ok && old.UpdatedAt <= at {
-		delete(pendingSourceStates.m, source)
+	for k, st := range pendingSourceStates.m {
+		if k.source == source && st.UpdatedAt <= at {
+			delete(pendingSourceStates.m, k)
+		}
 	}
 }
 
@@ -269,11 +343,11 @@ sourceGate tells whether one more request to a source is allowed now. A
 func sourceGate(db *sql.DB, source string, refresh bool, now time.Time) (bool, string) {
 	/* a block whose write failed is newer than anything stored: retry that
 	   write here, and keep the source off the provider until it lands */
-	if st, ok := pendingSourceState(source); ok {
+	if st, ok := pendingSourceStateFor(db, source); ok {
 		if err := setSourceState(db, st); err != nil {
 			return false, "state not writable, retrying (" + st.Detail + ")"
 		}
-		clearPendingSourceState(source, st.UpdatedAt)
+		clearPendingSourceStateFor(db, source, st.UpdatedAt)
 	}
 	st, ok, err := getSourceState(db, source)
 	if err != nil {
@@ -289,16 +363,28 @@ func sourceGate(db *sql.DB, source string, refresh bool, now time.Time) (bool, s
 	}
 	/* the daily budget belongs to the SN25 archive path: it is the path that
 	   only logs into price_source_requests */
-	if sourceRequestsSince(db, source, now.Add(-24*time.Hour)) >= sourceDailyBudget {
+	daily, derr := sourceRequestsSinceErr(db, source, now.Add(-24*time.Hour))
+	if derr != nil {
+		/* an unreadable log cannot prove the budget is free: the source stays
+		   closed instead of spending a request it may not have */
+		return false, "request log not readable"
+	}
+	if daily >= sourceDailyBudget {
 		return false, fmt.Sprintf("daily limit of %d requests reached", sourceDailyBudget)
 	}
 	/* a request exactly 60 seconds old no longer counts */
 	if limit, ok := sourceMinuteBudget[source]; ok {
-		used := sourceRequestsSince(db, source, now.Add(-time.Minute))
+		used, uerr := sourceRequestsSinceErr(db, source, now.Add(-time.Minute))
+		if uerr != nil {
+			return false, "request log not readable"
+		}
 		if source == sourceTaostats {
 			/* the TAO/USD history path logs its Taostats requests in its own
 			   table: the published minute budget is one shared counter */
-			used = taoRequestsUsedSince(db, source, now.Add(-time.Minute))
+			used, uerr = taoRequestsUsedSince(db, source, now.Add(-time.Minute))
+			if uerr != nil {
+				return false, "request log not readable"
+			}
 		}
 		if used >= limit {
 			return false, fmt.Sprintf("per-minute limit of %d requests reached", limit)
@@ -345,10 +431,10 @@ func noteSourceFailure(db *sql.DB, source string, err error, now time.Time) (sto
 		/* the only durable record of the block is missing: keep it pending,
 		   so no automatic run reaches the provider while the write is
 		   retried, and return the write failure on its own */
-		notePendingSourceState(state)
+		notePendingSourceState(db, state)
 		return stop, werr
 	}
-	clearPendingSourceState(source, state.UpdatedAt)
+	clearPendingSourceStateFor(db, source, state.UpdatedAt)
 	return stop, nil
 }
 
@@ -387,7 +473,7 @@ func priceSourceStates(db *sql.DB, getenv func(string) string) []sourceState {
 		st, ok := storedSourceState(db, src.name)
 		/* a state whose write is still pending is the newest truth: the page
 		   must not show an older state while the gate refuses the source */
-		if pending, pok := pendingSourceState(src.name); pok {
+		if pending, pok := pendingSourceStateFor(db, src.name); pok {
 			st, ok = pending, true
 		}
 		if !ok {
@@ -396,7 +482,7 @@ func priceSourceStates(db *sql.DB, getenv func(string) string) []sourceState {
 		out = append(out, st)
 	}
 	gecko, ok := storedSourceState(db, sourceGecko)
-	if pending, pok := pendingSourceState(sourceGecko); pok {
+	if pending, pok := pendingSourceStateFor(db, sourceGecko); pok {
 		gecko, ok = pending, true
 	}
 	if !ok {

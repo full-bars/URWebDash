@@ -8,7 +8,10 @@ package main
 
 import (
 	"database/sql"
+	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -254,7 +257,7 @@ func TestOlderObservationCannotReplaceCorrectedClose(t *testing.T) {
 			T: slot, Timeframe: "30m", Source: sourceCoinGecko,
 			Endpoint: taoEndpointCoinGeckoOHLC, Kind: taoKindOHLC,
 			Open: 100, High: 101, Low: 99, Close: close,
-			FetchedAt: at.Unix(), Granularity: step,
+			FetchedAt: at.Unix(), FetchedNS: int64(at.Nanosecond()), Granularity: step,
 		}}, at)
 		if err != nil {
 			t.Fatalf("store: %v", err)
@@ -308,5 +311,282 @@ func TestOlderObservationCannotReplaceCorrectedClose(t *testing.T) {
 	}
 	if got := stored(t, db); got != 282 {
 		t.Fatalf("close = %v, want the newer 282", got)
+	}
+}
+
+/*
+seedProvisionalWindow stores a full CoinGecko window whose second-oldest slot
+is the provisional close that is due its final fetch. Slots named in skip are
+left missing, so a fill has a gap to work on as well.
+*/
+func seedProvisionalWindow(t *testing.T, db *sql.DB, tf string, now time.Time, skip ...int64) int64 {
+	t.Helper()
+	step := taoCandleSteps[tf]
+	first, last, ok := taoExpectedWindow(tf, now)
+	if !ok {
+		t.Fatalf("no %s window", tf)
+	}
+	skipSet := map[int64]bool{}
+	for _, ts := range skip {
+		skipSet[ts] = true
+	}
+	/* the second-oldest slot is inside the last fetch the provider can still
+	   return, and its close was fetched when it closed: provisional and due */
+	dueSlot := first + step
+	for ts := first; ts <= last; ts += step {
+		if skipSet[ts] {
+			continue
+		}
+		fetched, close := now.Unix(), 100.0
+		if ts == dueSlot {
+			fetched, close = ts+step, 100.5
+		}
+		if _, err := storeTaoCandles(db, tf, step, []taoCandle{{
+			T: ts, Timeframe: tf, Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+			Kind: taoKindOHLC, Open: 100, High: 101, Low: 99, Close: close,
+			FetchedAt: fetched, Granularity: step,
+		}}, time.Unix(fetched, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dueSlot
+}
+
+// A fetch that removes the fill's gap can still return nothing for a due
+// provisional close: the due set is recomputed from the stored rows, so a close
+// near the provider's range boundary still gets its final fetch, and a close
+// the same fetch did cover is not asked twice.
+func TestProvisionalCloseStillDueAfterAGapFetchDoesNotCoverIt(t *testing.T) {
+	tf := "30m"
+	step := taoCandleSteps[tf]
+	now := time.Date(2026, 11, 29, 11, 50, 0, 0, time.UTC)
+	last := (now.Unix()/step)*step - step
+	missingSlot := last - 5*step
+	for _, tc := range []struct {
+		name    string
+		covered bool
+	}{
+		{"gap fetch leaves the due close out", false},
+		{"gap fetch covers the due close", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			taoResetGlobals(t)
+			db := taoTestDB(t)
+			dueSlot := seedProvisionalWindow(t, db, tf, now, missingSlot)
+			if due, err := findTaoProvisionalSlots(db, tf, now); err != nil || len(due) != 1 || due[0] != dueSlot {
+				t.Fatalf("due = %v, %v; want only the provisional %d", due, err, dueSlot)
+			}
+			var asked [][]int64
+			src := taoHistorySource{
+				ID: "cg:ohlc", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+				Kind: taoKindOHLC, Verified: true, ClosedFinal: true, PerMinLimit: 30, MaxSlotsPerCall: 10,
+				SupportsTF: func(string) bool { return true },
+				Fetch: func(client *http.Client, gotTF string, gotStep int64, missing []int64, at time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+					if err := admit(); err != nil {
+						return nil, 0, err
+					}
+					asked = append(asked, append([]int64(nil), missing...))
+					var out []taoCandle
+					for _, ts := range missing {
+						close := 100.3
+						if ts == dueSlot {
+							close = 101.5
+						}
+						out = append(out, taoCandle{
+							T: ts, Timeframe: gotTF, Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+							Kind: taoKindOHLC, Open: 100, High: 102, Low: 99, Close: close,
+							FetchedAt: at.Unix(), Granularity: gotStep,
+						})
+					}
+					if tc.covered {
+						/* the same answer carries the due close too */
+						out = append(out, taoCandle{
+							T: dueSlot, Timeframe: gotTF, Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+							Kind: taoKindOHLC, Open: 100, High: 102, Low: 99, Close: 101.5,
+							FetchedAt: at.Unix(), Granularity: gotStep,
+						})
+					}
+					return out, 0, nil
+				},
+			}
+			rep, err := fillTaoTimeframe(db, nil, []taoHistorySource{src}, tf, now)
+			if err != nil {
+				t.Fatalf("fill: %v", err)
+			}
+			want := 2
+			if tc.covered {
+				want = 1
+			}
+			if len(asked) != want || rep.Requests != want {
+				t.Fatalf("asked %v with %d requests, want %d", asked, rep.Requests, want)
+			}
+			if asked[0][0] != missingSlot {
+				t.Fatalf("the first request asked %v, want the gap %d", asked[0], missingSlot)
+			}
+			if !tc.covered && (len(asked[1]) != 1 || asked[1][0] != dueSlot) {
+				t.Fatalf("the second request asked %v, want only the due close %d", asked[1], dueSlot)
+			}
+			if due, err := findTaoProvisionalSlots(db, tf, now); err != nil || len(due) != 0 {
+				t.Fatalf("due after the fill = %v, %v; want none", due, err)
+			}
+			stored := 0.0
+			rows, err := readTaoCandles(db, tf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range rows {
+				if c.T == dueSlot && c.Source == sourceCoinGecko {
+					stored = c.Close
+				}
+			}
+			if stored != 101.5 {
+				t.Fatalf("stored close = %v, want the corrected 101.5", stored)
+			}
+		})
+	}
+}
+
+// Two fills can parse the same slot, and the fill that started first can reach
+// CoinGecko last. The candle carries the observation of its own request, so the
+// correction from the later request wins the upsert instead of losing on the
+// fill's start.
+func TestCoinGeckoCandlesCarryTheirOwnObservation(t *testing.T) {
+	db := taoTestDB(t)
+	tf := "30m"
+	step := taoCandleSteps[tf]
+	/* the slot has just closed on the real clock: the stored row stays inside
+	   the revision window, so a later observation may replace it */
+	wall := time.Now()
+	slot := (wall.Unix()/step)*step - step
+	var price string
+	client := &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{},
+			Body: io.NopCloser(strings.NewReader(price))}, nil
+	})}
+	source := func() taoHistorySource {
+		for _, s := range defaultTaoHistorySources(func(k string) string {
+			if k == "COINGECKO_API_KEY" {
+				return "test-key"
+			}
+			return ""
+		}) {
+			if s.Source == sourceCoinGecko && s.Endpoint == taoEndpointCoinGeckoOHLC {
+				return s
+			}
+		}
+		t.Fatal("no CoinGecko OHLC source")
+		return taoHistorySource{}
+	}
+	body := func(close float64) string {
+		return fmt.Sprintf(`[[%d,100,101,99,%g]]`, (slot+step)*1000, close)
+	}
+	/* fill B starts a second later but reaches CoinGecko first */
+	startA, startB := time.Unix(slot+step, 0), time.Unix(slot+step+1, 0)
+	price = body(280)
+	candlesB, _, err := source().Fetch(client, tf, step, []int64{slot}, startB, func() error { return nil })
+	if err != nil || len(candlesB) != 1 {
+		t.Fatalf("fill B parse = %d rows, %v", len(candlesB), err)
+	}
+	if n, err := storeTaoCandles(db, tf, step, candlesB, startB); err != nil || n != 1 {
+		t.Fatalf("stored %d rows for fill B, %v", n, err)
+	}
+	price = body(282)
+	candlesA, _, err := source().Fetch(client, tf, step, []int64{slot}, startA, func() error { return nil })
+	if err != nil || len(candlesA) != 1 {
+		t.Fatalf("fill A parse = %d rows, %v", len(candlesA), err)
+	}
+	/* the correction is stamped with its own request, not with fill A's start */
+	if candlesA[0].FetchedAt < startA.Unix() {
+		t.Fatalf("fetched_at %d is before the fill start %d", candlesA[0].FetchedAt, startA.Unix())
+	}
+	if candlesA[0].FetchedAt == startA.Unix() && candlesA[0].FetchedNS == int64(startA.Nanosecond()) {
+		t.Fatalf("the candle carries the fill's start, not its observation: %+v", candlesA[0])
+	}
+	n, err := storeTaoCandles(db, tf, step, candlesA, startA)
+	if err != nil || n != 1 {
+		t.Fatalf("stored %d rows for the later observation, %v; want the provisional row replaced", n, err)
+	}
+	rows, err := readTaoCandles(db, tf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Close != 282 {
+		t.Fatalf("stored %+v, want the later observation's 282", rows)
+	}
+}
+
+// The provisional refresh applies the provider eligibility ranking uses: a
+// stored 401 block keeps the refused key from being asked, while a passed
+// expiry or a changed key still lifts it.
+func TestProvisionalRefreshHonoursAProviderBlock(t *testing.T) {
+	tf := "30m"
+	now := time.Date(2026, 11, 29, 11, 50, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name      string
+		key       string
+		until     time.Time
+		wantFetch bool
+	}{
+		{"a live block keeps the key out", "same-key", now.Add(taoBlockedCooldown), false},
+		{"an expired block lifts", "same-key", now.Add(-time.Second), true},
+		{"a changed key lifts", "new-key", now.Add(taoBlockedCooldown), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			taoResetGlobals(t)
+			db := taoTestDB(t)
+			dueSlot := seedProvisionalWindow(t, db, tf, now)
+			setTaoSourceState(db, sourceState{
+				Source: sourceCoinGecko, State: stateUnavailable,
+				Detail:    "HTTP 401 (access refused) [key " + keyFingerprint("same-key") + "]",
+				Until:     tc.until.Unix(),
+				UpdatedAt: now.Add(-time.Minute).Unix(), UpdatedNS: now.Add(-time.Minute).UnixNano(),
+			})
+			asked := 0
+			src := taoHistorySource{
+				ID: "cg:ohlc", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+				Kind: taoKindOHLC, Verified: true, ClosedFinal: true,
+				PerMinLimit: 30, MaxSlotsPerCall: 10, Key: tc.key,
+				SupportsTF: func(string) bool { return true },
+				Fetch: func(client *http.Client, gotTF string, gotStep int64, missing []int64, at time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+					if err := admit(); err != nil {
+						return nil, 0, err
+					}
+					asked++
+					return []taoCandle{{
+						T: dueSlot, Timeframe: gotTF, Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+						Kind: taoKindOHLC, Open: 100, High: 102, Low: 99, Close: 101.5,
+						FetchedAt: at.Unix(), Granularity: gotStep,
+					}}, 0, nil
+				},
+			}
+			rep, err := fillTaoTimeframe(db, nil, []taoHistorySource{src}, tf, now)
+			if err != nil {
+				t.Fatalf("fill: %v", err)
+			}
+			if !tc.wantFetch {
+				if asked != 0 || rep.Requests != 0 {
+					t.Fatalf("asked %d with %d requests, want the stored block honoured", asked, rep.Requests)
+				}
+				if st, ok := getTaoSourceState(db, sourceCoinGecko); !ok || st.State != stateUnavailable {
+					t.Fatalf("state = %+v, want the block kept", st)
+				}
+				found := false
+				for _, a := range rep.Attempted {
+					if a.Source == sourceCoinGecko && a.Outcome == "skipped" && strings.HasPrefix(a.Reason, "blocked") {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("the block is not reported: %+v", rep.Attempted)
+				}
+				return
+			}
+			if asked != 1 || rep.Requests != 1 {
+				t.Fatalf("asked %d with %d requests, want the block lifted", asked, rep.Requests)
+			}
+			if st, ok := getTaoSourceState(db, sourceCoinGecko); !ok || st.State != stateOK {
+				t.Fatalf("state = %+v, want the successful fetch recorded", st)
+			}
+		})
 	}
 }

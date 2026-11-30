@@ -253,15 +253,22 @@ func TestFetchOHLCVRequestStartCutoff(t *testing.T) {
 	restCooldowns.reset()
 	t.Cleanup(restCooldowns.reset)
 	db := priceArchiveDB(t)
-	var started time.Time
-	var justClosed, older int64
+	/* the handler writes its fixture, the test reads it after the fetch: the
+	   values travel through a channel so the two goroutines are synchronized */
+	type fixture struct {
+		started time.Time
+		closed  int64
+		older   int64
+	}
+	fixtures := make(chan fixture, 2)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		started = time.Now()
+		started := time.Now()
 		time.Sleep(120 * time.Millisecond)
 		/* newest first, like the pool endpoint: the first closed 30 seconds
 		   before the request, the second ten minutes before */
-		justClosed = started.Unix() - 30 - 3600
-		older = started.Unix() - 600 - 3600
+		justClosed := started.Unix() - 30 - 3600
+		older := started.Unix() - 600 - 3600
+		fixtures <- fixture{started: started, closed: justClosed, older: older}
 		fmt.Fprintf(w, `{"data":{"attributes":{"ohlcv_list":[[%d,1,1,1,1,10],[%d,2,2,2,2,20]]}}}`,
 			justClosed, older)
 	}))
@@ -274,15 +281,21 @@ func TestFetchOHLCVRequestStartCutoff(t *testing.T) {
 	if err != nil || len(pts) != 2 {
 		t.Fatalf("chart points %d, err %v", len(pts), err)
 	}
+	var fx fixture
+	select {
+	case fx = <-fixtures:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the fixture handler did not report its timestamps")
+	}
 	rows, err := readCandles(db, "1h")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].T != older {
+	if len(rows) != 1 || rows[0].T != fx.older {
 		t.Fatalf("stored %+v, want only the candle that closed before the grace", rows)
 	}
-	if rows[0].FetchedAt < started.Unix() {
-		t.Errorf("fetched_at %d is before the request start %d, want the store time", rows[0].FetchedAt, started.Unix())
+	if rows[0].FetchedAt < fx.started.Unix() {
+		t.Errorf("fetched_at %d is before the request start %d, want the store time", rows[0].FetchedAt, fx.started.Unix())
 	}
 	if rows[0].FetchedAt <= rows[0].T+3600 {
 		t.Errorf("fetched_at is not a later store time: %+v", rows[0])

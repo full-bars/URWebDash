@@ -161,8 +161,8 @@ func TestTaostatsMinuteBudgetIsSharedAcrossPaths(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		recordTaoSourceRequest(db, sourceTaostats, time.Now().Add(-10*time.Second))
 	}
-	if got := taoRequestsUsedSince(db, sourceTaostats, time.Now().Add(-time.Minute)); got != 5 {
-		t.Fatalf("shared per-minute count = %d, want 5", got)
+	if got, err := taoRequestsUsedSince(db, sourceTaostats, time.Now().Add(-time.Minute)); err != nil || got != 5 {
+		t.Fatalf("shared per-minute count = %d, err %v; want 5", got, err)
 	}
 	if ok, why := sourceGate(db, sourceTaostats, false, now); ok {
 		t.Fatalf("sourceGate allowed a sixth request in the minute: %s", why)
@@ -173,7 +173,7 @@ func TestTaostatsMinuteBudgetIsSharedAcrossPaths(t *testing.T) {
 		}
 		return ""
 	})
-	ranked, skipped := rankTaoCandidates(db, sources, "30m", 1800, []int64{now.Add(-time.Hour).Unix()}, now)
+	ranked, skipped, _ := rankTaoCandidates(db, sources, "30m", 1800, []int64{now.Add(-time.Hour).Unix()}, now)
 	for _, r := range ranked {
 		if r.Source.Source == sourceTaostats {
 			t.Fatal("taostats ranked with the shared minute budget spent")
@@ -228,7 +228,10 @@ func TestTaoBudgetCheckAndRecordAreAtomic(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	used := taoSourceRequestsSince(db, "limited", now.Add(-time.Minute))
+	used, cerr := taoSourceRequestsSince(db, "limited", now.Add(-time.Minute))
+	if cerr != nil {
+		t.Fatalf("request count: %v", cerr)
+	}
 	if used > 5 {
 		t.Fatalf("recorded %d requests against a published limit of 5", used)
 	}
@@ -324,7 +327,7 @@ func TestTaoBudgetWindowUsesReservationClock(t *testing.T) {
 	/* a request over ten minutes old: outside any last-minute window */
 	recordTaoSourceRequest(db, "one", fillStart.Add(-30*time.Second))
 
-	ranked, skipped := rankTaoCandidates(db, []taoHistorySource{src}, "30m", 1800,
+	ranked, skipped, _ := rankTaoCandidates(db, []taoHistorySource{src}, "30m", 1800,
 		[]int64{fillStart.Add(-time.Hour).Unix()}, fillStart)
 	if len(ranked) != 1 {
 		t.Fatalf("a request older than the minute still spent the budget: skipped %+v", skipped)

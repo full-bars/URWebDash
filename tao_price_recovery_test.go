@@ -325,7 +325,7 @@ func TestCoinGeckoBlockExpiresAndRefreshes(t *testing.T) {
 		Until:     now.Add(-time.Second).Unix(),
 		UpdatedAt: now.Add(-taoBlockedCooldown).Unix(),
 	})
-	ranked, skipped := rankTaoCandidates(db, defaultTaoHistorySources(env), "30m", step, []int64{now.Unix() - step}, now)
+	ranked, skipped, _ := rankTaoCandidates(db, defaultTaoHistorySources(env), "30m", step, []int64{now.Unix() - step}, now)
 	if len(ranked) == 0 {
 		t.Fatalf("an expired block kept every source out: %+v", skipped)
 	}
@@ -361,7 +361,7 @@ func TestCoinGeckoBlockExpiresAndRefreshes(t *testing.T) {
 	if seen != 2 {
 		t.Fatalf("CoinGecko sources = %d, want 2", seen)
 	}
-	if ranked, _ := rankTaoCandidates(db, refreshed, "30m", step, []int64{now.Unix() - step}, now); len(ranked) == 0 {
+	if ranked, _, _ := rankTaoCandidates(db, refreshed, "30m", step, []int64{now.Unix() - step}, now); len(ranked) == 0 {
 		t.Fatal("COINGECKO_REFRESH=1 did not bypass the block")
 	}
 }

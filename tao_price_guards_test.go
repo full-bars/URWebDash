@@ -221,7 +221,7 @@ func TestRankingKeepsABlockItCouldNotClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	missing := []int64{now.Unix() - step}
-	ranked, skipped := rankTaoCandidates(db, defaultTaoHistorySources(env), "30m", step, missing, now)
+	ranked, skipped, _ := rankTaoCandidates(db, defaultTaoHistorySources(env), "30m", step, missing, now)
 	for _, c := range ranked {
 		if c.Source.Source == sourceCoinGecko {
 			t.Fatalf("a blocked provider was ranked after its clear failed: %+v", c)
@@ -244,7 +244,7 @@ func TestRankingKeepsABlockItCouldNotClear(t *testing.T) {
 	if _, err := db.Exec(`DROP TRIGGER hold_source_state`); err != nil {
 		t.Fatal(err)
 	}
-	ranked, _ = rankTaoCandidates(db, defaultTaoHistorySources(env), "30m", step, missing, now)
+	ranked, _, _ = rankTaoCandidates(db, defaultTaoHistorySources(env), "30m", step, missing, now)
 	found := false
 	for _, c := range ranked {
 		if c.Source.Source == sourceCoinGecko {
@@ -401,5 +401,117 @@ func TestTaoFillReturnsAStorageFailureAfterPartialProgress(t *testing.T) {
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM tao_price_candles WHERE timeframe = '30m' AND ts = ?`, slotA).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("first bucket in the archive: %d rows, %v", n, err)
+	}
+}
+
+// A request that returns 401 while another is in flight writes a six-hour
+// block. A later non-blocking failure from the other request must not replace
+// it with an error state that lets ranking try the refused key again, while a
+// passed expiry or a changed key still records the failure.
+func TestGenericFailureKeepsAnActiveProviderBlock(t *testing.T) {
+	now := time.Unix(1_700_100_000, 0)
+	blockedAt := now.Add(-time.Minute)
+	blockState := func() sourceState {
+		return sourceState{
+			Source: sourceCoinGecko, State: stateUnavailable,
+			Detail:    "HTTP 401 (access refused) [key " + keyFingerprint("refused-key") + "]",
+			Until:     now.Add(taoBlockedCooldown).Unix(),
+			UpdatedAt: blockedAt.Unix(), UpdatedNS: blockedAt.UnixNano(),
+		}
+	}
+	badRequest := &sourceFetchError{Source: sourceCoinGecko, Status: http.StatusBadRequest, Detail: "HTTP 400"}
+	for _, tc := range []struct {
+		name string
+		key  string
+		prep func(db *sql.DB)
+		err  error
+		want string
+	}{
+		{"a non-blocking 4xx keeps the block", "refused-key", nil, badRequest, stateUnavailable},
+		{"a generic failure keeps the block", "refused-key", nil, errors.New("synthetic fetch fault"), stateUnavailable},
+		{"a changed key records the failure", "new-key", nil, badRequest, stateError},
+		{"an expired block is replaced", "refused-key", func(db *sql.DB) {
+			st := blockState()
+			st.Until = now.Add(-time.Second).Unix()
+			setTaoSourceState(db, st)
+		}, badRequest, stateError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := taoTestDB(t)
+			setTaoSourceState(db, blockState())
+			if tc.prep != nil {
+				tc.prep(db)
+			}
+			if reason := noteTaoSourceError(db, sourceCoinGecko, tc.key, tc.err, now); reason == "" {
+				t.Fatal("the failure is not reported")
+			}
+			st, ok := getTaoSourceState(db, sourceCoinGecko)
+			if !ok || st.State != tc.want {
+				t.Fatalf("state = %+v, want %s", st, tc.want)
+			}
+			if tc.want != stateUnavailable {
+				return
+			}
+			if st.Until != blockState().Until {
+				t.Fatalf("block expiry = %d, want it kept at %d", st.Until, blockState().Until)
+			}
+			/* with the block kept, ranking still refuses the refused key */
+			ranked, skipped, _ := rankTaoCandidates(db, []taoHistorySource{{
+				ID: "cg:ohlc", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+				Kind: taoKindOHLC, Verified: true, Key: tc.key,
+				SupportsTF: func(string) bool { return true },
+			}}, "30m", 1800, []int64{now.Unix() - 1800}, now)
+			if len(ranked) != 0 {
+				t.Fatalf("ranking handed out a key whose refusal is still in force: %+v", ranked)
+			}
+			blocked := false
+			for _, sk := range skipped {
+				if sk.Source == sourceCoinGecko && strings.HasPrefix(sk.Reason, "blocked") {
+					blocked = true
+				}
+			}
+			if !blocked {
+				t.Fatalf("the kept block is not reported: %+v", skipped)
+			}
+		})
+	}
+}
+
+// An unreadable request log is a local fault, not a spent provider budget: the
+// fill reports it and sends nothing, the run is not a clean finish with no
+// requests, and the source gate stays closed rather than spending a request it
+// cannot count.
+func TestTaoFillReportsAnUnreadableRequestLog(t *testing.T) {
+	taoResetGlobals(t)
+	db := taoTestDB(t)
+	now := time.Unix(1_700_100_000, 0)
+	src := taoHistorySource{
+		ID: "cg:ohlc", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+		Kind: taoKindOHLC, Verified: true, ClosedFinal: true, PerMinLimit: 30, MaxSlotsPerCall: 10,
+		SupportsTF: func(string) bool { return true },
+		Fetch: func(client *http.Client, tf string, step int64, missing []int64, at time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+			t.Fatal("a request was sent with its budget unreadable")
+			return nil, 0, nil
+		},
+	}
+	/* the counts cannot be read; the rest of the database still works */
+	if _, err := db.Exec(`ALTER TABLE tao_source_requests RENAME TO tao_source_requests_gone`); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := fillTaoTimeframe(db, nil, []taoHistorySource{src}, "30m", now)
+	if err == nil || !strings.Contains(err.Error(), "request log") {
+		t.Fatalf("fill err = %v, want the local request-log fault", err)
+	}
+	if rep.Requests != 0 || rep.Stored != 0 {
+		t.Fatalf("report = %+v, want no request and no store", rep)
+	}
+	for _, a := range rep.Attempted {
+		if strings.Contains(a.Reason, "rate limit") || strings.Contains(a.Reason, "quota") {
+			t.Fatalf("a local fault was reported as spent provider budget: %+v", a)
+		}
+	}
+	/* the shared gate reads the same log: it stays closed */
+	if ok, why := sourceGate(db, sourceTaostats, false, now); ok {
+		t.Fatalf("the gate opened with the request log unreadable: %s", why)
 	}
 }

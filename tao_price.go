@@ -206,6 +206,7 @@ func taoDefaultKind(source, endpoint string) string {
 	return taoKindOHLC
 }
 
+/* taoCandle is one stored row; FetchedNS is the sub-second part of its stamp */
 type taoCandle struct {
 	T          int64    `json:"t"`
 	Timeframe  string   `json:"timeframe"`
@@ -229,6 +230,11 @@ type taoCandle struct {
 	/* the candle width the source actually served, in seconds; 0 when a price
 	   sample carries no interval or the row predates this column */
 	Granularity int64 `json:"granularity,omitempty"`
+	/* the sub-second part of the observation stamp: two requests that parse
+	   the same slot can land in one second, and the later observation must
+	   still order above the earlier one. Plumbing for the upsert, not part of
+	   the served JSON. */
+	FetchedNS int64 `json:"-"`
 }
 
 /*
@@ -518,6 +524,19 @@ func parseCoinGeckoTaoMarketChart(raw []byte, tf string, step int64, now time.Ti
 }
 
 /*
+stampTaoCandles gives every parsed candle the observation time of the request
+that returned it. Two fills can parse the same slot, and the fill that started
+first can reach the provider last: the stored order must follow the
+observation, not the fill's start, or the older close wins the upsert.
+*/
+func stampTaoCandles(candles []taoCandle, obs time.Time) {
+	for i := range candles {
+		candles[i].FetchedAt = obs.Unix()
+		candles[i].FetchedNS = int64(obs.Nanosecond())
+	}
+}
+
+/*
 parseTaostatsTaoHistory parses Taostats /v1/price/history?asset=TAO rows into
 
 	closed bucketed price samples (labeled "price sample", never OHLC candles).
@@ -645,9 +664,9 @@ func storeTaoCandles(db *sql.DB, tf string, step int64, candles []taoCandle, now
 	/* the candle's own width plus the provider's revision window: a row
 	   fetched before its close time plus this many seconds is provisional */
 	revisable := step + int64(coingeckoRevisionWindow/time.Second)
-	/* now is the observation time the fill stamps its candles with: its
-	   nanosecond part orders two observations made inside one second */
-	fetchedNs := int64(now.Nanosecond())
+	/* the stamp is the candle's own observation: a fill that started earlier
+	   but observed later must still order above the other one. A row stored
+	   without its own stamp carries the store time. */
 	added := 0
 	for _, c := range candles {
 		if c.T <= 0 || c.T+step > now.Unix() || !(c.Close > 0) || !finite(c.Close) {
@@ -683,11 +702,11 @@ func storeTaoCandles(db *sql.DB, tf string, step int64, candles []taoCandle, now
 		if !finite(l) || l <= 0 {
 			l = c.Close
 		}
-		fetchedAt := c.FetchedAt
+		fetchedAt, fetchedNS := c.FetchedAt, c.FetchedNS
 		if fetchedAt <= 0 {
-			fetchedAt = now.Unix()
+			fetchedAt, fetchedNS = now.Unix(), int64(now.Nanosecond())
 		}
-		res, err := stmt.Exec(tf, c.T, src, ep, kind, o, h, l, c.Close, fetchedAt, fetchedNs, carried, gran, sourceCoinGecko, revisable)
+		res, err := stmt.Exec(tf, c.T, src, ep, kind, o, h, l, c.Close, fetchedAt, fetchedNS, carried, gran, sourceCoinGecko, revisable)
 		if err != nil {
 			return 0, err
 		}
@@ -1109,16 +1128,23 @@ taoBudgetMu makes the TAO path's budget check and its request record one step.
 */
 var taoBudgetMu sync.Mutex
 
-func taoSourceRequestsSince(db *sql.DB, source string, since time.Time) int {
+/*
+taoSourceRequestsSince counts this install's TAO requests to one source in the
+window. A failed read is a local fault, so it is returned apart from the count:
+treating it as a spent budget would report a provider quota stop that never
+happened, and would skip the reservation-error path that names the database
+fault.
+*/
+func taoSourceRequestsSince(db *sql.DB, source string, since time.Time) (int, error) {
 	if db == nil {
-		return 0
+		return 0, nil
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM tao_source_requests WHERE source = ? AND at > ?`,
 		source, since.Unix()).Scan(&n); err != nil {
-		return math.MaxInt32
+		return 0, err
 	}
-	return n
+	return n, nil
 }
 
 /*
@@ -1128,19 +1154,22 @@ taoRequestsUsedSince counts every request this install made to a source in the
 	path, and each path keeps its own log, so the published per-minute budget is
 	one shared counter: the sum of both logs. Other sources have one caller.
 */
-func taoRequestsUsedSince(db *sql.DB, source string, since time.Time) int {
+func taoRequestsUsedSince(db *sql.DB, source string, since time.Time) (int, error) {
 	if db == nil {
-		return 0
+		return 0, nil
 	}
-	n := taoSourceRequestsSince(db, source, since)
+	n, err := taoSourceRequestsSince(db, source, since)
+	if err != nil {
+		return 0, err
+	}
 	if source != sourceTaostats {
-		return n
+		return n, nil
 	}
-	m := sourceRequestsSince(db, source, since)
-	if n >= math.MaxInt32 || m >= math.MaxInt32 {
-		return math.MaxInt32
+	m, err := sourceRequestsSinceErr(db, source, since)
+	if err != nil {
+		return 0, err
 	}
-	return n + m
+	return n + m, nil
 }
 
 /*
@@ -1517,6 +1546,59 @@ func taoRotationBefore(a, b taoRankedCandidate, rot map[string]taoRotation) bool
 }
 
 /*
+taoSourceSkipReason names why a source may not be asked now, or "" when it may.
+Ranking and the provisional refresh share it, so a provider with a stored
+refusal is not reached through a path that skipped the check. An explicit
+refresh, a passed expiry or a changed key lifts the block, but only the row
+that was read: another fill can record a new refusal between that read and the
+delete, and that refusal must stand.
+*/
+func taoSourceSkipReason(db *sql.DB, s taoHistorySource, tf string, now time.Time) string {
+	if !s.Verified {
+		return "unverified TAO/USD history source"
+	}
+	if s.NeedsKey && strings.TrimSpace(s.Key) == "" {
+		return "not configured (" + s.KeyEnv + " not set)"
+	}
+	if s.SupportsTF != nil && !s.SupportsTF(tf) {
+		return "timeframe " + tf + " not supported"
+	}
+	st, hasSt := getTaoSourceState(db, s.Source)
+	if hasSt && st.State == stateUnavailable && (s.Refresh || taoBlockCanClear(st, s, now)) {
+		/* the changed state is re-read and used as stored, so a newer
+		   refusal that survived the delete is not ranked as free */
+		if clearTaoSourceStateIfVersion(db, st) {
+			st, hasSt = sourceState{}, false
+		} else {
+			st, hasSt = getTaoSourceState(db, s.Source)
+		}
+	}
+	var hostUntil time.Time
+	if s.Host != nil {
+		if until, blocked := restCooldowns.blocked(s.Host(), now); blocked {
+			hostUntil = until
+		}
+	}
+	switch {
+	case hasSt && st.State == stateUnavailable:
+		reason := "blocked (" + stripKeyFingerprint(st.Detail) + ")"
+		if !hostUntil.IsZero() {
+			reason += ", host in cooldown until " + hostUntil.UTC().Format(time.RFC3339)
+		}
+		return reason
+	case (hasSt && st.Until > now.Unix()) || !hostUntil.IsZero():
+		until := hostUntil
+		if hasSt && st.Until > now.Unix() {
+			if u := time.Unix(st.Until, 0).UTC(); u.After(until) {
+				until = u
+			}
+		}
+		return "in cooldown until " + until.UTC().Format(time.RFC3339)
+	}
+	return ""
+}
+
+/*
 rankTaoCandidates filters verified, configured, healthy and non-cooling
 candidates with remaining published budget headroom, and ranks them
 dynamically by:
@@ -1530,77 +1612,22 @@ dynamically by:
 
 Near-equal candidates are then ordered by persisted least-recently-used state,
 so equal sources take turns instead of one provider being chosen every run.
+
+The returned error is a local fault that stopped the ranking, never a provider
+condition: a request log that cannot be read cannot prove the budget is free,
+so the fill must report the fault instead of reading the run as clean.
 */
-func rankTaoCandidates(db *sql.DB, sources []taoHistorySource, tf string, step int64, missing []int64, now time.Time) ([]taoRankedCandidate, []taoSourceAttempt) {
+func rankTaoCandidates(db *sql.DB, sources []taoHistorySource, tf string, step int64, missing []int64, now time.Time) ([]taoRankedCandidate, []taoSourceAttempt, error) {
 	var ranked []taoRankedCandidate
 	var skipped []taoSourceAttempt
+	var rankErr error
 
 	for _, s := range sources {
-		if !s.Verified {
+		if why := taoSourceSkipReason(db, s, tf, now); why != "" {
 			skipped = append(skipped, taoSourceAttempt{
 				Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
 				Granularity: taoAttemptGranularity(s, tf),
-				Outcome:     "skipped", Reason: "unverified TAO/USD history source", At: now.Unix(),
-			})
-			continue
-		}
-		if s.NeedsKey && strings.TrimSpace(s.Key) == "" {
-			skipped = append(skipped, taoSourceAttempt{
-				Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
-				Granularity: taoAttemptGranularity(s, tf),
-				Outcome:     "skipped", Reason: "not configured (" + s.KeyEnv + " not set)", At: now.Unix(),
-			})
-			continue
-		}
-		if s.SupportsTF != nil && !s.SupportsTF(tf) {
-			skipped = append(skipped, taoSourceAttempt{
-				Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
-				Granularity: taoAttemptGranularity(s, tf),
-				Outcome:     "skipped", Reason: "timeframe " + tf + " not supported", At: now.Unix(),
-			})
-			continue
-		}
-		st, hasSt := getTaoSourceState(db, s.Source)
-		if hasSt && st.State == stateUnavailable && (s.Refresh || taoBlockCanClear(st, s, now)) {
-			/* an explicit refresh, a passed expiry or a changed key clears the
-			   block, but only the row ranking read: another fill can record a
-			   new refusal between that read and this delete, and that refusal
-			   must stand, so the changed state is re-read and used as stored */
-			if clearTaoSourceStateIfVersion(db, st) {
-				st, hasSt = sourceState{}, false
-			} else {
-				st, hasSt = getTaoSourceState(db, s.Source)
-			}
-		}
-		var hostUntil time.Time
-		if s.Host != nil {
-			if until, blocked := restCooldowns.blocked(s.Host(), now); blocked {
-				hostUntil = until
-			}
-		}
-		switch {
-		case hasSt && st.State == stateUnavailable:
-			reason := "blocked (" + stripKeyFingerprint(st.Detail) + ")"
-			if !hostUntil.IsZero() {
-				reason += ", host in cooldown until " + hostUntil.UTC().Format(time.RFC3339)
-			}
-			skipped = append(skipped, taoSourceAttempt{
-				Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
-				Granularity: taoAttemptGranularity(s, tf),
-				Outcome:     "skipped", Reason: reason, At: now.Unix(),
-			})
-			continue
-		case (hasSt && st.Until > now.Unix()) || !hostUntil.IsZero():
-			until := hostUntil
-			if hasSt && st.Until > now.Unix() {
-				if u := time.Unix(st.Until, 0).UTC(); u.After(until) {
-					until = u
-				}
-			}
-			skipped = append(skipped, taoSourceAttempt{
-				Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
-				Granularity: taoAttemptGranularity(s, tf),
-				Outcome:     "skipped", Reason: "in cooldown until " + until.UTC().Format(time.RFC3339), At: now.Unix(),
+				Outcome:     "skipped", Reason: why, At: now.Unix(),
 			})
 			continue
 		}
@@ -1620,7 +1647,20 @@ func rankTaoCandidates(db *sql.DB, sources []taoHistorySource, tf string, step i
 			otherwise stamp its later requests in the past, and the next fill
 			would not see them at all.
 		*/
-		used := taoRequestsUsedSince(db, s.Source, time.Now().Add(-time.Minute))
+		used, uerr := taoRequestsUsedSince(db, s.Source, time.Now().Add(-time.Minute))
+		if uerr != nil {
+			/* a failed read is not a spent budget: the source stays out of
+			   this run and the database fault is reported on its own */
+			if rankErr == nil {
+				rankErr = fmt.Errorf("tao request log not readable: %w", uerr)
+			}
+			skipped = append(skipped, taoSourceAttempt{
+				Source: s.Source, Endpoint: s.Endpoint, Kind: s.Kind,
+				Granularity: taoAttemptGranularity(s, tf),
+				Outcome:     "skipped", Reason: "request log not readable", At: now.Unix(),
+			})
+			continue
+		}
 		rem := limit - used
 		headroom := 1.0
 		if limit > 0 {
@@ -1673,7 +1713,7 @@ func rankTaoCandidates(db *sql.DB, sources []taoHistorySource, tf string, step i
 			})
 		}
 	}
-	return ranked, skipped
+	return ranked, skipped, rankErr
 }
 
 func taoCoinGeckoDays(tf string, missing []int64, now time.Time) int {
@@ -1955,36 +1995,39 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 			return taostatsPriceCandles(rows, tf, step, now, false), time.Since(start), fmt.Errorf("taostats tao price history: %w", err)
 		}
 		rows = append(rows, body.Data...)
-		if len(body.Data) < taostatsLimit {
-			/* a short page reaches the end of the window */
-			complete = true
-			break
+		/* an advertised continuation is validated before the short-page rule:
+		   a short page that still says another page follows is not the end of
+		   the window, and a continuation that does not advance its cursor
+		   cannot be read further, so this page may be cut mid-slot */
+		var next *int
+		if body.Pagination != nil {
+			next = body.Pagination.NextPage
 		}
-		if body.Pagination == nil {
-			/* a full page with no pagination metadata may be cut mid-slot:
-			   only an explicit terminal page ends the read. The page was
-			   full, so the next fill asks the page after it. */
-			page++
-			break
-		}
-		if body.Pagination.NextPage == nil {
-			/* an explicit terminal page: the rows reach the window end */
-			complete = true
-			break
-		}
-		if *body.Pagination.NextPage <= page {
-			/* a page that says another page follows without advancing the
-			   cursor cannot be read further, and this page may be cut:
-			   treating it as terminal would store a bucket cut at it as a
-			   closed price. Only the pages before it are trusted: they are
-			   kept with the place, and the cut bucket stays out so a later
-			   fill can retry it. */
+		if next != nil && *next <= page {
+			/* a page that repeats its own number cannot be read further, and
+			   this page may be cut: treating it as terminal would store a
+			   bucket cut at it as a closed price. Only the pages before it
+			   are trusted: they are kept with the place, and the cut bucket
+			   stays out so a later fill can retry it. */
 			kept := rows[:len(rows)-len(body.Data)]
 			taostatsSavePage(tf, gen, taostatsPage{from: from, to: to, page: page, rows: kept})
 			return taostatsPriceCandles(kept, tf, step, now, false), time.Since(start),
-				fmt.Errorf("taostats tao price history: page %d does not advance past next_page %d", page, *body.Pagination.NextPage)
+				fmt.Errorf("taostats tao price history: page %d does not advance past next_page %d", page, *next)
 		}
-		page = *body.Pagination.NextPage
+		if next == nil {
+			if body.Pagination == nil && len(body.Data) >= taostatsLimit {
+				/* a full page with no pagination metadata may be cut mid-slot:
+				   only an explicit terminal page ends the read. The page was
+				   full, so the next fill asks the page after it. */
+				page++
+				break
+			}
+			/* a short page, or an explicit terminal page, reaches the end of
+			   the window */
+			complete = true
+			break
+		}
+		page = *next
 	}
 	if complete {
 		/* this read reached the window end: only its own window's place is
@@ -2039,6 +2082,10 @@ func defaultTaoHistorySources(getenv func(string) string) []taoHistorySource {
 				}
 				days := taoCoinGeckoDays(tf, missing, now)
 				rawURL := taoOHLCBaseURL + "?vs_currency=usd&days=" + strconv.Itoa(days)
+				/* the observation is when this request goes out, not when the
+				   fill started: a fill that failed over to CoinGecko later
+				   observed later than one that reached it first */
+				obs := time.Now()
 				raw, dur, err := taoCoinGeckoGet(client, rawURL, cgKey, "coingecko tao ohlc", now)
 				if err != nil {
 					return nil, dur, err
@@ -2048,6 +2095,7 @@ func defaultTaoHistorySources(getenv func(string) string) []taoHistorySource {
 					sourceTelemetry.record("rest:coingecko", sanitizeHost(rawURL), "api", dur, err, now)
 					return nil, dur, err
 				}
+				stampTaoCandles(candles, obs)
 				return candles, dur, nil
 			},
 		},
@@ -2075,6 +2123,7 @@ func defaultTaoHistorySources(getenv func(string) string) []taoHistorySource {
 				}
 				days := taoCoinGeckoDays(tf, missing, now)
 				rawURL := taoMarketChartBaseURL + "?vs_currency=usd&days=" + strconv.Itoa(days)
+				obs := time.Now()
 				raw, dur, err := taoCoinGeckoGet(client, rawURL, cgKey, "coingecko tao market_chart", now)
 				if err != nil {
 					return nil, dur, err
@@ -2084,6 +2133,7 @@ func defaultTaoHistorySources(getenv func(string) string) []taoHistorySource {
 					sourceTelemetry.record("rest:coingecko", sanitizeHost(rawURL), "api", dur, err, now)
 					return nil, dur, err
 				}
+				stampTaoCandles(candles, obs)
 				return candles, dur, nil
 			},
 		},
@@ -2206,6 +2256,23 @@ func (s *taoHistStatus) getAttempts(tf string) ([]taoSourceAttempt, int64, strin
 	return append([]taoSourceAttempt(nil), rec.Attempts...), at, rec.Fail
 }
 
+/*
+taoRefusalApplies reports whether a stored refusal still applies to the key a
+failed request used. A generic failure writes an error state with no expiry,
+which lifts the block entirely: a request that returns 401 while another is in
+flight must not have its six-hour refusal erased by the other request's
+non-blocking 4xx. A passed expiry, a changed key or an explicit refresh lifts
+the block through the ranking path instead.
+*/
+func taoRefusalApplies(db *sql.DB, source, key string, now time.Time) bool {
+	st, ok := getTaoSourceState(db, source)
+	if !ok || st.State != stateUnavailable || st.Until == 0 || now.Unix() >= st.Until {
+		return false
+	}
+	stored := taoKeyFingerprintIn(st.Detail)
+	return stored == "" || stored == keyFingerprint(key)
+}
+
 /* noteTaoSourceError stores what a failed call means; now is when its answer arrived */
 func noteTaoSourceError(db *sql.DB, source, key string, err error, now time.Time) string {
 	/* the answer time is kept down to the nanosecond: a refusal must order
@@ -2238,10 +2305,14 @@ func noteTaoSourceError(db *sql.DB, source, key string, err error, now time.Time
 			})
 			return fe.Detail
 		default:
-			setTaoSourceState(db, sourceState{
-				Source: source, State: stateError, Detail: fe.Detail,
-				UpdatedAt: stampAt, UpdatedNS: stampNS,
-			})
+			/* a non-blocking 4xx must not replace an active refusal for the
+			   same key: the other request in flight may have been refused */
+			if !taoRefusalApplies(db, source, key, now) {
+				setTaoSourceState(db, sourceState{
+					Source: source, State: stateError, Detail: fe.Detail,
+					UpdatedAt: stampAt, UpdatedNS: stampNS,
+				})
+			}
 			return fe.Detail
 		}
 	}
@@ -2256,10 +2327,12 @@ func noteTaoSourceError(db *sql.DB, source, key string, err error, now time.Time
 		})
 		return "rate limited"
 	}
-	setTaoSourceState(db, sourceState{
-		Source: source, State: stateError, Detail: cls,
-		UpdatedAt: stampAt, UpdatedNS: stampNS,
-	})
+	if !taoRefusalApplies(db, source, key, now) {
+		setTaoSourceState(db, sourceState{
+			Source: source, State: stateError, Detail: cls,
+			UpdatedAt: stampAt, UpdatedNS: stampNS,
+		})
+	}
 	return cls
 }
 
@@ -2356,13 +2429,20 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 		/* the budget check and the record are one step: two fills that both saw
 		   one request left would go over the published limit */
 		taoBudgetMu.Lock()
-		ranked, skipped := rankTaoCandidates(db, remaining, tf, step, missing, now)
+		ranked, skipped, rerr := rankTaoCandidates(db, remaining, tf, step, missing, now)
 		for _, sk := range skipped {
 			k := sk.Source + "|" + sk.Endpoint
 			if !seenSkip[k] {
 				seenSkip[k] = true
 				rep.Attempted = append(rep.Attempted, sk)
 			}
+		}
+		if rerr != nil {
+			/* the request log could not be read, so no request may be sent:
+			   the run must not read as a clean finish with no requests */
+			localErr = rerr
+			taoBudgetMu.Unlock()
+			break
 		}
 		if len(ranked) == 0 {
 			taoBudgetMu.Unlock()
@@ -2383,7 +2463,14 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 			defer taoBudgetMu.Unlock()
 			at := time.Now()
 			if best.PerMinLimit > 0 {
-				if used := taoRequestsUsedSince(db, best.Source, at.Add(-time.Minute)); used >= best.PerMinLimit {
+				used, uerr := taoRequestsUsedSince(db, best.Source, at.Add(-time.Minute))
+				if uerr != nil {
+					/* the log cannot be read, so the budget cannot be
+					   honoured: the request is not sent and the fault is
+					   the log's, never a spent provider quota */
+					return fmt.Errorf("%w: %w", errTaoReserveFailed, uerr)
+				}
+				if used >= best.PerMinLimit {
 					return errTaoBudgetExhausted
 				}
 			}
@@ -2457,7 +2544,7 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 			rep.Attempted = append(rep.Attempted, taoSourceAttempt{
 				Source: best.Source, Endpoint: best.Endpoint, Kind: best.Kind,
 				Granularity: taoAttemptGranularity(best, tf),
-				Outcome:     "failed", Reason: "request log not writable", LatencyMs: latPtr, At: now.Unix(),
+				Outcome:     "failed", Reason: "request log not usable", LatencyMs: latPtr, At: now.Unix(),
 			})
 			break
 		}
@@ -2531,18 +2618,18 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 	}
 
 	/* a provisional close is coverage, so the missing loop never asks for it.
-	   When this fill did not ask CoinGecko for the range, the last fetch that
-	   can still return a due slot is made here, and its failure is reported
-	   apart from the missing slots' */
-	if !taoAskedRange(rep.Attempted, sourceCoinGecko, taoEndpointCoinGeckoOHLC) {
-		out, rerr := refreshTaoProvisional(db, client, sources, tf, now, rep)
-		rep = out
-		if rerr != nil {
-			if errors.Is(rerr, errTaoReserveFailed) {
-				localErr = rerr
-			} else {
-				lastErr = rerr
-			}
+	   A fetch this fill made has already replaced every close its answer
+	   covered, so the due set is recomputed from the stored rows: a request
+	   that could not return a close near the provider's range boundary still
+	   gets its final fetch, and one that did cover it is not asked twice. The
+	   refresh's failure is reported apart from the missing slots' */
+	out, rerr := refreshTaoProvisional(db, client, sources, tf, now, rep)
+	rep = out
+	if rerr != nil {
+		if errors.Is(rerr, errTaoReserveFailed) {
+			localErr = rerr
+		} else {
+			lastErr = rerr
 		}
 	}
 
@@ -2575,20 +2662,6 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 }
 
 /*
-taoAskedRange reports whether this fill already asked a source for a range, so
-the final fetch of a provisional close does not spend a second request on rows
-the same fill's answer already covered.
-*/
-func taoAskedRange(attempts []taoSourceAttempt, source, endpoint string) bool {
-	for _, a := range attempts {
-		if a.Source == source && a.Endpoint == endpoint && a.Outcome == "ok" {
-			return true
-		}
-	}
-	return false
-}
-
-/*
 refreshTaoProvisional makes the final fetch for the slots whose served close is
 a provisional CoinGecko close about to leave the provider's range. The slots
 keep their cached rows: they are coverage, not gaps, and this is one bounded
@@ -2611,13 +2684,30 @@ func refreshTaoProvisional(db *sql.DB, client *http.Client, sources []taoHistory
 	if cg == nil || cg.Fetch == nil {
 		return rep, nil
 	}
+	/* the same eligibility ranking applies to a fetch for a gap: the stored
+	   block is per source and per key, so the host cooldown does not stand in
+	   for it, and this path must not spend a request on a refused key */
+	if why := taoSourceSkipReason(db, *cg, tf, now); why != "" {
+		rep.Attempted = append(rep.Attempted, taoSourceAttempt{
+			Source: cg.Source, Endpoint: cg.Endpoint, Kind: cg.Kind,
+			Granularity: taoAttemptGranularity(*cg, tf),
+			Outcome:     "skipped", Reason: why, At: now.Unix(),
+		})
+		return rep, nil
+	}
 	step := taoCandleSteps[tf]
 	admit := func() error {
 		taoBudgetMu.Lock()
 		defer taoBudgetMu.Unlock()
 		at := time.Now()
-		if cg.PerMinLimit > 0 && taoRequestsUsedSince(db, cg.Source, at.Add(-time.Minute)) >= cg.PerMinLimit {
-			return errTaoBudgetExhausted
+		if cg.PerMinLimit > 0 {
+			used, uerr := taoRequestsUsedSince(db, cg.Source, at.Add(-time.Minute))
+			if uerr != nil {
+				return fmt.Errorf("%w: %w", errTaoReserveFailed, uerr)
+			}
+			if used >= cg.PerMinLimit {
+				return errTaoBudgetExhausted
+			}
 		}
 		if err := recordTaoSourceRequest(db, cg.Source, at); err != nil {
 			return fmt.Errorf("%w: %w", errTaoReserveFailed, err)
@@ -2685,6 +2775,7 @@ func fetchTaoOHLC(db *sql.DB, days int, tf string, now time.Time) (int, error) {
 	}
 	rawURL := taoOHLCBaseURL + "?vs_currency=usd&days=" + strconv.Itoa(days)
 	client := &http.Client{Timeout: 15 * time.Second}
+	obs := time.Now()
 	raw, dur, err := taoCoinGeckoGet(client, rawURL, os.Getenv("COINGECKO_API_KEY"), "coingecko tao ohlc", now)
 	var latPtr *int64
 	if dur > 0 {
@@ -2711,6 +2802,7 @@ func fetchTaoOHLC(db *sql.DB, days int, tf string, now time.Time) (int, error) {
 		}}, err.Error())
 		return 0, err
 	}
+	stampTaoCandles(candles, obs)
 	added, err := storeTaoCandles(db, tf, step, candles, now)
 	if err != nil {
 		taoHistState.setOutcome(tf, now, []taoSourceAttempt{{
@@ -2942,7 +3034,7 @@ type taoArchivePayload struct {
 func taoEligibilitySnapshot(db *sql.DB, getenv func(string) string, tf string, step int64, now time.Time) []taoSourceAttempt {
 	sources := defaultTaoHistorySources(getenv)
 	missing, _ := findTaoMissingSlots(db, tf, now)
-	ranked, skipped := rankTaoCandidates(db, sources, tf, step, missing, now)
+	ranked, skipped, _ := rankTaoCandidates(db, sources, tf, step, missing, now)
 	out := make([]taoSourceAttempt, 0, len(ranked)+len(skipped))
 	for _, r := range ranked {
 		out = append(out, taoSourceAttempt{

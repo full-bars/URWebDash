@@ -8,6 +8,7 @@ package main
 import (
 	"database/sql"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func clearPendingSourceStates(t *testing.T) {
 	t.Helper()
 	t.Cleanup(func() {
 		pendingSourceStates.mu.Lock()
-		pendingSourceStates.m = map[string]sourceState{}
+		pendingSourceStates.m = map[pendingSourceKey]sourceState{}
 		pendingSourceStates.mu.Unlock()
 	})
 }
@@ -91,7 +92,7 @@ func TestSourceBlockWriteFailureKeepsTheSourceClosed(t *testing.T) {
 	if err != nil || !ok || st.State != stateUnavailable {
 		t.Fatalf("stored state = %+v, %v, want the retried block", st, err)
 	}
-	if _, pending := pendingSourceState(sourceBittensorAI); pending {
+	if _, pending := pendingSourceStateFor(db, sourceBittensorAI); pending {
 		t.Fatal("the pending block was not cleared after its write landed")
 	}
 }
@@ -164,5 +165,50 @@ func TestGapFillReportsAStateWriteFailure(t *testing.T) {
 	}
 	if allowed, _ := sourceGate(db, sourceBittensorAI, false, keysNow); allowed {
 		t.Fatal("the failed block let the source open again")
+	}
+}
+
+// A pending block belongs to the install database whose write failed. One
+// process can open two install databases: the block must not close the source
+// in the other one, and the other's successful write must not clear it.
+func TestPendingSourceBlockIsScopedToItsDatabase(t *testing.T) {
+	clearPendingSourceStates(t)
+	open := func(name string) *sql.DB {
+		t.Helper()
+		db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		if err := ensurePriceArchiveSchema(db); err != nil {
+			t.Fatal(err)
+		}
+		return db
+	}
+	dbA, dbB := open("a.db"), open("b.db")
+	now := keysNow
+	failSourceStateWrites(t, dbA)
+	blocked := &sourceFetchError{Source: sourceBittensorAI, Status: http.StatusUnauthorized,
+		Blocked: true, Detail: "HTTP 401 (key refused)"}
+	if _, err := noteSourceFailure(dbA, sourceBittensorAI, blocked, now); err == nil {
+		t.Fatal("the failed state write was not reported")
+	}
+	if _, pending := pendingSourceStateFor(dbA, sourceBittensorAI); !pending {
+		t.Fatal("the block that failed to land is not pending")
+	}
+	/* the second install database has no block of its own: its source opens */
+	if allowed, why := sourceGate(dbB, sourceBittensorAI, false, now); !allowed {
+		t.Fatalf("another install database's block closed the source: %s", why)
+	}
+	/* its own successful write supersedes nothing in the first database */
+	if _, err := noteSourceFailure(dbB, sourceBittensorAI,
+		&sourceFetchError{Source: sourceBittensorAI, Status: http.StatusBadRequest, Detail: "HTTP 400"}, now); err != nil {
+		t.Fatalf("the second database's write: %v", err)
+	}
+	if _, pending := pendingSourceStateFor(dbA, sourceBittensorAI); !pending {
+		t.Fatal("the second database's write cleared the first one's pending block")
+	}
+	if allowed, _ := sourceGate(dbA, sourceBittensorAI, false, now); allowed {
+		t.Fatal("the pending block no longer keeps its own database closed")
 	}
 }

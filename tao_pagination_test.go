@@ -336,3 +336,124 @@ func TestTaoFillStoresCompletedBucketsFromTheQuotaPath(t *testing.T) {
 		t.Fatalf("the quota stop is not on record as a skip: attempts %+v", attempts)
 	}
 }
+
+// A short page is only the end of the window when it carries no continuation.
+// A short page that advertises another page without advancing its cursor is
+// rejected, so the bucket cut at it is not stored as a closed price and a later
+// fill retries the stalled page.
+func TestTaostatsTaoShortPageWithStalledContinuationIsRejected(t *testing.T) {
+	restCooldowns.reset()
+	taostatsForgetPage("30m")
+	t.Cleanup(func() {
+		restCooldowns.reset()
+		taostatsForgetPage("30m")
+	})
+	const step = int64(1800)
+	now := time.Unix(1_700_100_000, 0) /* exactly a 30m boundary */
+	slotA, slotB, slotD := now.Unix()-3*step, now.Unix()-2*step, now.Unix()-step
+	var pages atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		pages.Add(1)
+		at := func(ts int64) string { return time.Unix(ts, 0).UTC().Format(time.RFC3339) }
+		if page == 1 {
+			/* a full page: 150 rows in A, then 50 in B, so B is cut mid-slot */
+			var rows []string
+			for i := 0; i < taostatsLimit; i++ {
+				ts := slotA + int64(i)
+				if i >= 150 {
+					ts = slotB + int64(i-150)
+				}
+				rows = append(rows, `{"created_at":"`+at(ts)+`","price":"2.0"}`)
+			}
+			_, _ = w.Write([]byte(`{"data":[` + strings.Join(rows, ",") + `],"pagination":{"next_page":2}}`))
+			return
+		}
+		/* one row that belongs to the bucket page 1 cut, and the same page
+		   number advertised again */
+		_, _ = w.Write([]byte(`{"data":[{"created_at":"` + at(slotB+150) + `","price":"2.0"}],"pagination":{"next_page":2}}`))
+	}))
+	t.Cleanup(srv.Close)
+	old := taostatsPriceURL
+	taostatsPriceURL = srv.URL
+	t.Cleanup(func() { taostatsPriceURL = old })
+
+	got, _, err := fetchTaostatsTaoWindow(srv.Client(), "k", "30m", step, []int64{slotA, slotB, slotD}, now,
+		func() error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "does not advance") {
+		t.Fatalf("err = %v, want the stalled continuation named", err)
+	}
+	if pages.Load() != 2 {
+		t.Fatalf("pages asked = %d, want the stalled page read once", pages.Load())
+	}
+	/* the stalled page is not trusted: only the bucket page 1 completed is
+	   kept, and the bucket it cut stays out */
+	if len(got) != 1 || got[0].T != slotA {
+		t.Fatalf("returned %+v, want only the completed bucket %d", got, slotA)
+	}
+	/* the place is kept, so the next fill resumes at the stalled page */
+	if page, _, _, _, _ := taostatsResume("30m", slotA, slotD+step-1); page != 2 {
+		t.Fatalf("resume = page %d, want the stalled page kept", page)
+	}
+}
+
+// A short page that still advertises the next page is not the end of the
+// window: the read follows the continuation instead of ending on it.
+func TestTaostatsTaoShortPageWithAContinuationIsFollowed(t *testing.T) {
+	restCooldowns.reset()
+	taostatsForgetPage("30m")
+	t.Cleanup(func() {
+		restCooldowns.reset()
+		taostatsForgetPage("30m")
+	})
+	const step = int64(1800)
+	now := time.Unix(1_700_100_000, 0) /* exactly a 30m boundary */
+	slotA, slotB := now.Unix()-3*step, now.Unix()-2*step
+	slotC := slotB + step
+	var pages []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		pages = append(pages, page)
+		at := func(ts int64) string { return time.Unix(ts, 0).UTC().Format(time.RFC3339) }
+		var rows []string
+		switch page {
+		case 1:
+			for i := 0; i < taostatsLimit; i++ {
+				ts := slotA + int64(i)
+				if i >= 150 {
+					ts = slotB + int64(i-150)
+				}
+				rows = append(rows, `{"created_at":"`+at(ts)+`","price":"2.0"}`)
+			}
+			_, _ = w.Write([]byte(`{"data":[` + strings.Join(rows, ",") + `],"pagination":{"next_page":2}}`))
+		case 2:
+			/* short, but it names the page that completes the read */
+			for i := 0; i < 60; i++ {
+				rows = append(rows, `{"created_at":"`+at(slotB+150+int64(i))+`","price":"2.0"}`)
+			}
+			_, _ = w.Write([]byte(`{"data":[` + strings.Join(rows, ",") + `],"pagination":{"next_page":3}}`))
+		default:
+			/* the last page of the window: short and with no continuation */
+			for i := 0; i < 5; i++ {
+				rows = append(rows, `{"created_at":"`+at(slotC+int64(i))+`","price":"2.0"}`)
+			}
+			_, _ = w.Write([]byte(`{"data":[` + strings.Join(rows, ",") + `]}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	old := taostatsPriceURL
+	taostatsPriceURL = srv.URL
+	t.Cleanup(func() { taostatsPriceURL = old })
+
+	got, _, err := fetchTaostatsTaoWindow(srv.Client(), "k", "30m", step, []int64{slotA, slotB, slotC}, now,
+		func() error { return nil })
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if len(pages) != 3 || pages[0] != 1 || pages[1] != 2 || pages[2] != 3 {
+		t.Fatalf("pages asked = %v, want the continuation followed to page 3", pages)
+	}
+	if len(got) != 3 || got[0].T != slotA || got[1].T != slotB || got[2].T != slotC {
+		t.Fatalf("returned %+v, want buckets %d, %d and %d", got, slotA, slotB, slotC)
+	}
+}
