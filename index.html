@@ -850,7 +850,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
 <main>
   <div id="dash-refresh-warning" class="webhook-warning" role="status" hidden>Dashboard refresh failed; showing last loaded data.</div>
   <div class="topbar">
-    <div class="tb-group"><span class="tb-page" id="page-name">Data Stats</span></div>
+    <div class="tb-group"><span class="tb-page" id="page-name" tabindex="-1">Data Stats</span></div>
     <div class="tb-group tb-right">
       <span id="theme-hint" class="theme-hint"></span>
       <span id="update-badge" class="update-badge" hidden><a id="update-link" href="#" aria-haspopup="dialog" title="Show update commands"></a><button id="update-dismiss" type="button" aria-label="Dismiss update notice">x</button></span>
@@ -1380,7 +1380,14 @@ function selectUpdateTab(tab,focus){
   document.getElementById('update-description').textContent=tab==='binary' ? "Checks the download against the release's checksum file and keeps your old copy."+(updateInstall==='systemd'?' It restarts the services and may ask you to run one sudo systemctl restart line.':'') : tab==='docker' ? 'Your data and login stay in the urwebdash-data volume; use the same -p and -v options you used before.' : '';
   document.getElementById('update-copy-status').textContent='';
 }
-function closeUpdateDialog(){ updateOverlay.hidden=true; document.getElementById('update-link').focus(); }
+function closeUpdateDialog(){
+  updateOverlay.hidden=true;
+  /* refreshUpdate and the dismiss button can hide the badge while the dialog is
+     open; focus must land on something rendered, not a display:none link */
+  const link=document.getElementById('update-link'), badge=document.getElementById('update-badge');
+  const back=link&&!(badge&&badge.hidden)?link:document.getElementById('page-name');
+  if(back&&typeof back.focus==='function') back.focus();
+}
 document.getElementById('update-link').addEventListener('click',event=>{
   event.preventDefault();
   document.getElementById('update-title').textContent='Update to '+shownUpdate;
@@ -3010,38 +3017,69 @@ function setPriceRange(r){
   const ch=document.getElementById('alpha-change'); if(ch) ch.textContent='… '+r;
   renderPriceSpark();
 }
+let sparkSeq=0, sparkLoading='';
+/* The percentage belongs to the range it was measured over. Keeping the pair
+   together stops a range click, or a late response, from pairing one range's
+   samples with another range's name. */
+function sparkPct(){ const s=window.__sparkPct; return s&&s.range===priceRange?s:null; }
+function sparkHeader(){
+  const r=priceRange||'24h', s=sparkPct();
+  if(s) return {text:(s.pct>=0?'+':'')+s.pct.toFixed(2)+'% '+s.range, cls:'d '+(s.pct>=0?'up':'down')};
+  if(sparkLoading&&sparkLoading===r) return {text:'… '+r, cls:'d'};
+  const c=D&&D.price?D.price.change24h:null;
+  if(typeof c==='number'&&isFinite(c)) return {text:(c>=0?'+':'')+c.toFixed(2)+'% 24h', cls:'d '+(c>=0?'up':'down')};
+  return {text:'- '+r, cls:'d'};
+}
+function sparkHeaderPaint(){
+  const ch=document.getElementById('alpha-change');
+  if(!ch) return;
+  const h=sparkHeader();
+  ch.textContent=h.text; ch.className=h.cls;
+}
 async function renderPriceSpark(){
   const svg=document.getElementById('alpha-spark'), line=document.getElementById('alpha-spark-line');
   if(!svg||!line) return;
-  document.querySelectorAll('#spark-ranges button').forEach(b=>b.classList.toggle('on', b.dataset.r===priceRange));
-  let pts=[];
+  const want=priceRange, seq=++sparkSeq;
+  /* retries belong to the range that asked for them, not to the next click */
+  if(renderPriceSpark.range!==want){ renderPriceSpark.range=want; renderPriceSpark.tries=0; }
+  sparkLoading=want;
+  document.querySelectorAll('#spark-ranges button').forEach(b=>b.classList.toggle('on', b.dataset.r===want));
+  sparkHeaderPaint();
+  let pts=null, failed=false;
   try{
-    const res=await fetch('/api/price-history?range='+encodeURIComponent(priceRange),{cache:'no-store'});
-    if(res.ok) pts=await res.json();
-  }catch(_){ return; }
+    const res=await fetch('/api/price-history?range='+encodeURIComponent(want),{cache:'no-store'});
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    pts=await res.json();
+  }catch(_){ failed=true; }
+  /* a newer click owns the header now, so this answer must not relabel it */
+  if(seq!==sparkSeq) return;
+  if(failed){
+    sparkLoading='';
+    sparkHeaderPaint();
+    return;
+  }
   if(!Array.isArray(pts)||pts.length<2){
     /* the server warms ranges in the background, so an early visit can catch one
        still empty: try again shortly instead of leaving a hole in the page */
     if(!renderPriceSpark.tries) renderPriceSpark.tries=0;
     if(renderPriceSpark.tries<3){ renderPriceSpark.tries++; setTimeout(renderPriceSpark, 4000); return; }
+    sparkLoading='';
+    sparkHeaderPaint();
     svg.classList.add('empty'); return;
   }
   renderPriceSpark.tries=0;
+  sparkLoading='';
   svg.classList.remove('empty');
   const vals=pts.map(p=>p.close).filter(v=>typeof v==='number'&&v>0);
-  if(vals.length<2){ svg.classList.add('empty'); return; }
+  if(vals.length<2){ sparkHeaderPaint(); svg.classList.add('empty'); return; }
   const firstVal=vals[0];
   const lastVal=vals[vals.length-1];
   let pct=0;
   if(firstVal>0){
     pct=((lastVal-firstVal)/firstVal)*100;
   }
-  window.__sparkPct=pct;
-  const ch=document.getElementById('alpha-change');
-  if(ch){
-    ch.textContent=(pct>=0?'+':'')+pct.toFixed(2)+'% '+priceRange;
-    ch.className='d '+(pct>=0?'up':'down');
-  }
+  window.__sparkPct={pct,range:want};
+  sparkHeaderPaint();
   const min=Math.min(...vals), max=Math.max(...vals), span=(max-min)||1;
   const W=600, H=56, pad=4;
   const xy=vals.map((v,i)=>{
@@ -3126,7 +3164,7 @@ setTimeout(()=>{
 
 
 /* ---------- paged history ---------- */
-const PAGE_SIZE=50; let walletPage=1, WALLETROWS=null;
+const PAGE_SIZE=50; let walletPage=1, WALLETROWS=null, WALLET_PAGER=null;
 
 /* the page used to carry only the newest thirty windows, which hid a year of
    stored history. the whole store is fetched once and paged, so every row is
@@ -3184,17 +3222,30 @@ function renderWalletTable(){
   });
   tbody.appendChild(frag);
   if(!pager) return;
-  pager.innerHTML='';
-  const info=document.createElement('span');
-  info.className='pager-info';
-  info.textContent='Page '+walletPage+' of '+pages+' ('+total.toLocaleString()+' entries)';
-  const prev=document.createElement('button');
-  prev.className='btn btn-sm'; prev.textContent='\u25c0 Prev'; prev.disabled=walletPage<=1;
-  prev.onclick=()=>{ if(walletPage>1){ walletPage--; renderWalletTable(); } };
-  const next=document.createElement('button');
-  next.className='btn btn-sm'; next.textContent='Next \u25b6'; next.disabled=walletPage>=pages;
-  next.onclick=()=>{ if(walletPage<pages){ walletPage++; renderWalletTable(); } };
-  pager.appendChild(prev); pager.appendChild(info); pager.appendChild(next);
+  /* The pager outlives the rows. Rebuilding it on every render destroyed the
+     button that had focus, so the click that paged the table also dropped the
+     keyboard user out of it. Build the controls once and update their state. */
+  if(!WALLET_PAGER||WALLET_PAGER.pager!==pager){
+    pager.innerHTML='';
+    const info=document.createElement('span');
+    info.className='pager-info';
+    const prev=document.createElement('button');
+    prev.className='btn btn-sm'; prev.textContent='\u25c0 Prev';
+    prev.onclick=()=>{ if(walletPage>1){ walletPage--; renderWalletTable(); } };
+    const next=document.createElement('button');
+    next.className='btn btn-sm'; next.textContent='Next \u25b6';
+    next.onclick=()=>{
+      const pages=Math.ceil((WALLETROWS||[]).length/PAGE_SIZE)||1;
+      if(walletPage<pages){ walletPage++; renderWalletTable(); }
+    };
+    pager.appendChild(prev); pager.appendChild(info); pager.appendChild(next);
+    WALLET_PAGER={pager,info,prev,next};
+  }
+  const P=WALLET_PAGER;
+  const infoTxt='Page '+walletPage+' of '+pages+' ('+total.toLocaleString()+' entries)';
+  if(P.info.textContent!==infoTxt) P.info.textContent=infoTxt;
+  if(P.prev.disabled!==(walletPage<=1)) P.prev.disabled=walletPage<=1;
+  if(P.next.disabled!==(walletPage>=pages)) P.next.disabled=walletPage>=pages;
 }
 /* The time of the cached quote shown in the strip. The price-history chart has
    its own samples and is not covered by this time. */
@@ -3217,16 +3268,9 @@ function renderPrice(){
   const cur=(typeof currency==='string'&&currency)?currency:'USD';
   set('bt-fx-src','FX ('+cur+'): '+(cur==='USD'?'USD native':'coingecko'));
   set('price-fetched',quoteFetchedText(p.fetchedAt,p.source));
-  const ch=document.getElementById('alpha-change');
-  if(ch){
-    if(window.__sparkPct!=null && priceRange){
-      const sp=window.__sparkPct;
-      ch.textContent=(sp>=0?'+':'')+sp.toFixed(2)+'% '+priceRange;
-      ch.className='d '+(sp>=0?'up':'down');
-    } else if(p.change24h==null){ ch.textContent='- 24h'; ch.className='d'; }
-    else { ch.textContent=(p.change24h>=0?'+':'')+p.change24h.toFixed(2)+'% 24h';
-           ch.className='d '+(p.change24h>=0?'up':'down'); }
-  }
+  /* the trend header is painted by the spark helpers, so a percentage can never
+     appear under a range label it was not measured over */
+  sparkHeaderPaint();
 }
 /* ---------- epoch bar decoration ----------
    Themes render the bar differently (an <i> in legacy, a .fill elsewhere), so
@@ -4444,16 +4488,41 @@ function domKey(n){
   return [n.tagName,n.id||'',n.getAttribute?n.getAttribute('data-sv')||'':'',n.getAttribute?n.getAttribute('onclick')||'':'',
           n.getAttribute?n.getAttribute('data-tip')||'':'',n.getAttribute?n.getAttribute('href')||'':''].join('\u0001');
 }
+/* A chart mark carries its figure in data-tip, so its exact key changes with
+   every refresh. This structural key plus the mark's ordinal identifies the
+   same mark in the rebuilt tree. */
+function domSlot(n){
+  return [n.tagName,n.getAttribute?n.getAttribute('class')||'':'',n.getAttribute?n.getAttribute('data-sv')||'':''].join('\u0001');
+}
+function domFocusKeep(root){
+  const a=document.activeElement;
+  if(!a||a===root||!root.contains||!root.contains(a)) return null;
+  const slot=domSlot(a);
+  const same=Array.from(root.querySelectorAll('*')).filter(n=>domSlot(n)===slot);
+  return {key:domKey(a),slot,ord:Math.max(0,same.indexOf(a))};
+}
+function domFocusBack(root,keep){
+  if(!keep||!root||typeof root.querySelectorAll!=='function') return false;
+  const all=Array.from(root.querySelectorAll('*'));
+  /* the same control first; a mark whose own figure changed falls back to the
+     same structural slot, so a data tick cannot drop focus to the body */
+  let back=all.find(n=>domKey(n)===keep.key);
+  if(!back){
+    const same=all.filter(n=>domSlot(n)===keep.slot);
+    if(!same.length) return false;
+    back=same[Math.min(keep.ord,same.length-1)];
+  }
+  if(!back||typeof back.focus!=='function') return false;
+  try{ back.focus({preventScroll:true}); }catch(_){ try{ back.focus(); }catch(_){ return false; } }
+  return true;
+}
 function setHTML(el, html){
   if(el.__html===html) return false;
-  const a=document.activeElement, keep=(a&&a!==el&&el.contains&&el.contains(a))?domKey(a):null;
+  const keep=domFocusKeep(el);
   el.innerHTML=html;
   el.__html=html;
-  if(keep){
-    const back=Array.from(el.querySelectorAll('*')).find(n=>domKey(n)===keep);
-    /* preventScroll: a data change must not yank the page back to the control */
-    if(back){ try{ back.focus({preventScroll:true}); }catch(_){ try{ back.focus(); }catch(_){} } }
-  }
+  /* preventScroll: a data change must not yank the page back to the control */
+  domFocusBack(el,keep);
   return true;
 }
 /* A slot in a section that is not on screen needs no repaint, but a slot that
@@ -4861,11 +4930,14 @@ function paPointer(e){
   else { let best=0; S.cs.forEach((c,i)=>{ if(Math.abs(c.t-t)<Math.abs(S.cs[best].t-t)) best=i; }); PA_SEL={idx:best,gap:-1}; }
   paCursor();
 }
+let paSeq=0;
 function paLoad(){
-  return fetch('/api/price-archive?timeframe='+encodeURIComponent(PA_TF),{cache:'no-store'})
+  const seq=++paSeq, tf=PA_TF;
+  return fetch('/api/price-archive?timeframe='+encodeURIComponent(tf),{cache:'no-store'})
     .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
-    .then(d=>{ if(d&&d.timeframe===PA_TF){ PA=d; paRender(); } })
-    .catch(()=>{ const el=document.getElementById('pa-info'); if(el) el.textContent='Could not load the price archive.'; });
+    .then(d=>{ if(seq!==paSeq) return; if(d&&d.timeframe===tf){ PA=d; paRender(); } })
+    /* an older failure must not print over a newer chart that already drew */
+    .catch(()=>{ if(seq!==paSeq) return; const el=document.getElementById('pa-info'); if(el) el.textContent='Could not load the price archive.'; });
 }
 function paSelect(tf){
   PA_TF=tf; PA=null; PA_SEL={idx:-1,gap:-1};
@@ -4981,6 +5053,17 @@ function mkLiveHead(v,s,liveNew){
   }
   out+=mkStroke('mk-live-head-ring','M'+hx+' '+hy+' h0.01')+mkStroke('mk-live-head-core','M'+hx+' '+hy+' h0.01');
   if(isNew) liveNew.drawn=true;
+  return out;
+}
+/* Visual-only held-value extension from the last real quote to the latest
+   heartbeat check. Never appends a quote, strip tick, or CSV row. */
+function mkLiveHeldPath(v,s){
+  if(!v.held||!s) return '';
+  const r=mkRound, x0=r(mkX(v,v.held.from)), x1=r(mkX(v,v.held.to)), y=r(s.y(v.held.close));
+  const reduced=mkReducedMotion();
+  let out='<path class="mk-live-held" d="M'+x0+' '+y+' H'+x1+'" data-held-label="current quote held; not a new quote"/>';
+  if(!reduced) out+=mkStroke('mk-live-held-pulse','M'+x1+' '+y+' h0.01');
+  out+=mkStroke('mk-live-held-ring','M'+x1+' '+y+' h0.01')+mkStroke('mk-live-held-core','M'+x1+' '+y+' h0.01');
   return out;
 }
 /* The newest real segment draws in from the previous quote to the new one.
@@ -5145,12 +5228,18 @@ function mkPresent(raw,mode){
   const stale=live?raw.liveStale:raw.stale, staleEnd=live?raw.liveStaleEnd:raw.staleEnd, staleAge=live?raw.liveStaleAge:raw.staleAge;
   const winFrom=live?raw.liveFrom:raw.from, winTo=live?raw.liveTo:raw.windowTo;
   const first=rows[0], last=rows[rows.length-1], gaps=[];
-  let x0=Number.isFinite(winFrom)?winFrom:(first?first.t:winTo), x1=winTo, partialCoverage=false;
+  let x0=Number.isFinite(winFrom)?winFrom:(first?first.t:winTo), x1=winTo, held=null, partialCoverage=false;
   const liveShort=!!(live&&!stale&&R.span>0&&raw.liveTotal>0&&raw.liveStart!=null&&raw.liveStart>winFrom+MK_LIVE_GAP);
   if(live&&first){
+    /* An unchanged quote still advances the check clock. The extension from the
+       last quote to that check is held, never a missing-quote gap, so the card
+       agrees with its own "Last checked" bar. */
+    if(!stale&&MK.lastCheckedTs>last.t) held={from:last.t,to:MK.lastCheckedTs,close:last.close};
+    const activeEnd=held?held.to:last.t;
     x0=first.t;
-    x1=stale||(winTo-last.t<=MK_LIVE_GAP)?last.t:Math.max(winTo,last.t);
-    rows.forEach((c,i)=>{ const next=rows[i+1]?.t??x1; if(next-c.t>MK_LIVE_GAP) gaps.push([c.t,next]); });
+    x1=stale||(winTo-activeEnd<=MK_LIVE_GAP)?activeEnd:Math.max(winTo,activeEnd);
+    rows.forEach((c,i)=>{ const next=rows[i+1]?.t; if(next!=null&&next-c.t>MK_LIVE_GAP) gaps.push([c.t,next]); });
+    if(x1-activeEnd>MK_LIVE_GAP) gaps.push([activeEnd,x1]);
   }else if(!live&&source!=='cache'){
     const gridFrom=R.span?Math.min(Math.ceil(winFrom/step)*step,first?.t??Infinity):x0;
     if(first&&raw.archStart!=null&&first.t<=raw.archStart&&first.t>gridFrom){
@@ -5169,7 +5258,7 @@ function mkPresent(raw,mode){
   }
   const stops=rows.map((c,row)=>({row,t:c.t})).concat(gaps.map((g,gap)=>({gap,t:g[0]}))).sort((a,b)=>a.t-b.t);
   const maxVol=rows.reduce((m,c)=>c.volume==null?m:Math.max(m??0,c.volume),null);
-  return {mode,range:raw.range,source,tf,fallbackTf:raw.fallbackTf||'',step,rows,gaps,stops,
+  return {mode,range:raw.range,source,tf,fallbackTf:raw.fallbackTf||'',step,rows,gaps,stops,held,
     x0:Math.min(x0,x1),x1,maxVol,carried:raw.carried,stale,staleEnd,staleAge,partialCoverage,archStart:raw.archStart,
     liveShort,liveTotal:raw.liveTotal||0,liveStart:raw.liveStart??null,liveEnd:raw.liveEnd??null,liveSpan:raw.liveSpan||0};
 }
@@ -5465,10 +5554,11 @@ function mkChartKey(v){
   const live=v.mode==='live';
   const rowsKey=v.rows.map(c=>c.t+','+c.close+(live?'':','+(c.open??'')+','+(c.high??'')+','+(c.low??'')+','+(c.volume??'')+','+(c.source||''))).join(';');
   const gapsKey=v.gaps.map(g=>g[0]+'-'+g[1]).join(';');
+  const heldKey=v.held?v.held.from+'-'+v.held.to+'-'+v.held.close:'';
   const emptyKey=v.rows.length?'':'|'+mkEmpty(v)+'|'+mkEmptyDetail(v);
   return v.mode+(live?'':'|'+v.range)+'|'+v.source+'|'+v.tf+'|'+v.x0+'|'+v.x1+'|'+v.maxVol+'|'+
     (mkReducedMotion()?1:0)+'|'+(typeof TZ==='string'?TZ:'')+'|'+(typeof clockChoice==='string'?clockChoice:'')+
-    '|'+rowsKey+'|'+gapsKey+emptyKey;
+    '|'+rowsKey+'|'+gapsKey+'|'+heldKey+emptyKey;
 }
 function mkLabelWidthPx(txt){
   return Math.ceil(String(txt||'').length*8.6+6);
@@ -5590,7 +5680,8 @@ function mkDrawTime(v){
   const ax=mkTimeTicks(v,live,axisW);
   const vgrid=ax.ticks.length>=3?ax.ticks.slice(1,-1).map(tk=>'<line class="mk-vgrid" x1="'+tk.x+'" x2="'+tk.x+'" y1="0" y2="'+MK_H+'"/>').join(''):'';
   mkHTML('mk-chart',defs+vgrid+ticks.map(([y])=>'<line class="mk-grid" x1="0" x2="'+MK_W+'" y1="'+y+'" y2="'+y+'"/>').join('')+
-    mkGapMarks(v)+(s&&live?mkLiveSegments(v,s,MK.liveNew):'')+(s?mkCloseLine(v,s)+mkMarks(v,s):'')+(s&&live?mkLiveHead(v,s,MK.liveNew):''));
+    mkGapMarks(v)+(s&&live?mkLiveSegments(v,s,MK.liveNew):'')+(s?mkCloseLine(v,s)+mkMarks(v,s):'')+
+    (s&&live&&v.held?mkLiveHeldPath(v,s):'')+(s&&live&&!v.held?mkLiveHead(v,s,MK.liveNew):''));
   const badgeTop=live&&s&&v.rows.length?Math.max(9,Math.min(91,r(s.y(v.rows[v.rows.length-1].close)/MK_H*100))):null;
   mkHTML('mk-yl',ticks.map(([y,label])=>{
     const pct=r(y/MK_H*100), covered=badgeTop!=null&&Math.abs(pct-badgeTop)<12;
@@ -6180,7 +6271,17 @@ function tfRenderRows(){
   if(TF.pick&&!(L&&(L.windows||[]).some(x=>x.window===TF.pick))) TF.pick=null;
   /* rebuilt only when something changed, so a refresh keeps keyboard focus on a row */
   const html=L?(L.windows||[]).map(tfRow).join(''):'';
-  if(html!==TF.rowsHtml){ rows.innerHTML=html; TF.rowsHtml=html; }
+  if(html!==TF.rowsHtml){
+    const a=document.activeElement;
+    const keep=a&&a.classList&&a.classList.contains('tf-row')?((a.dataset&&a.dataset.w)||''):null;
+    rows.innerHTML=html; TF.rowsHtml=html;
+    /* a changed count replaces the list; the row the reader was on comes back
+       instead of leaving focus on the body */
+    if(keep){
+      const back=Array.from(rows.querySelectorAll('.tf-row')).find(el=>el.dataset&&el.dataset.w===keep);
+      if(back&&typeof back.focus==='function'){ try{ back.focus({preventScroll:true}); }catch(_){ try{ back.focus(); }catch(_){} } }
+    }
+  }
   document.querySelectorAll('.tf-row').forEach(el=>el.classList.toggle('on',el.dataset.w===TF.pick));
   tfReadout();
 }
@@ -6773,7 +6874,11 @@ function taoView(range,nowSec){
       return {...p,timeframe:'live',open:null,high:null,low:null,volume:null,live:true,source:m.source,endpoint:m.endpoint,kind:m.kind};
     }).sort((a,b)=>a.t-b.t);
   const cur=taoCurrentQuote();
-  if(cur&&!rawLive.some(p=>p.t===cur.t)&&(!rawLive.length||rawLive[rawLive.length-1].close!==cur.close)){
+  const tailLast=rawLive[rawLive.length-1];
+  /* current may come from a dash-data read older than the polled tail: only a
+     strictly newer, actually changed quote may join the series, or a stale
+     read would inject a phantom point in the middle of it */
+  if(cur&&!rawLive.some(p=>p.t===cur.t)&&(!tailLast||(cur.t>tailLast.t&&tailLast.close!==cur.close))){
     const m=taoRowMeta({...cur,live:true});
     rawLive.push({...cur,timeframe:'live',open:null,high:null,low:null,volume:null,live:true,source:m.source,endpoint:m.endpoint,kind:m.kind});
   }
@@ -6846,17 +6951,6 @@ function taoPresent(raw,mode){
 function taoLiveSegments(v,s){
   return mkLiveSegments(v,s,TAO.liveNew);
 }
-/* Visual-only held-value extension from the last real quote to the latest
-   heartbeat check. Never appends a quote, strip tick, or CSV row. */
-function taoLiveHeld(v,s){
-  if(!v.held||!s) return '';
-  const r=mkRound, x0=r(mkX(v,v.held.from)), x1=r(mkX(v,v.held.to)), y=r(s.y(v.held.close));
-  const reduced=mkReducedMotion();
-  let out='<path class="mk-live-held" d="M'+x0+' '+y+' H'+x1+'" data-held-label="current quote held; not a new quote"/>';
-  if(!reduced) out+=mkStroke('mk-live-held-pulse','M'+x1+' '+y+' h0.01');
-  out+=mkStroke('mk-live-held-ring','M'+x1+' '+y+' h0.01')+mkStroke('mk-live-held-core','M'+x1+' '+y+' h0.01');
-  return out;
-}
 function taoUpdateLiveBar(v){
   const bar=document.getElementById('tao-live-bar'); if(!bar) return;
   const lb=mkLiveBarText(v,TAO);
@@ -6919,7 +7013,7 @@ function taoDrawTime(v){
   const vgrid=ax.ticks.length>=3?ax.ticks.slice(1,-1).map(tk=>'<line class="mk-vgrid" x1="'+tk.x+'" x2="'+tk.x+'" y1="0" y2="'+MK_H+'"/>').join(''):'';
   mkHTML('tao-chart',defs+vgrid+ticks.map(([y])=>'<line class="mk-grid" x1="0" x2="'+MK_W+'" y1="'+y+'" y2="'+y+'"/>').join('')+
     mkGapMarks(v)+(s&&live?taoLiveSegments(v,s):'')+(s&&!live?mkCloseLine(v,s):'')+
-    (s&&live&&v.held?taoLiveHeld(v,s):'')+(s?mkMarks(v,s):'')+(s&&live&&!v.held?mkLiveHead(v,s,TAO.liveNew):''));
+    (s&&live&&v.held?mkLiveHeldPath(v,s):'')+(s?mkMarks(v,s):'')+(s&&live&&!v.held?mkLiveHead(v,s,TAO.liveNew):''));
   if(TAO.liveNew&&v.held&&v.rows.length&&TAO.liveNew.t===v.rows[v.rows.length-1].t) TAO.liveNew.drawn=true;
   const badgeTop=live&&s&&v.rows.length?Math.max(9,Math.min(91,r(s.y(v.rows[v.rows.length-1].close)/MK_H*100))):null;
   mkHTML('tao-yl',ticks.map(([y,l])=>{
@@ -8037,8 +8131,12 @@ function renderMountedTheme(){
   if(D.epoch&&!D.epoch.known){
     html='<div class="webhook-warning" style="margin:0 0 14px">No epoch data yet - the coordinator has not been reached, so the epoch figures below are blank, not zero.</div>'+html;
   }
+  const keep=domFocusKeep(mount);
   const rebuilt=setHTML(mount, html);
   if(rebuilt) svFill();
+  /* the slot is emptied by the mount rebuild and filled just above, so focus
+     inside it can only come back after that fill */
+  if(rebuilt) domFocusBack(mount, keep);
   /* the decorations and timers belong to the markup that was just built */
   if(rebuilt){
     setTimeout(enhanceEpochBar, 0);

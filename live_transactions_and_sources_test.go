@@ -510,6 +510,9 @@ const SRC_DATA = `+string(srcJSONBytes)+`;
       {t: tBase, close: 0.720, source: 'bittensor-rpc (OnFinality)', endpoint: 'OnFinality', taoUsdSource: 'coingecko', block: 100},
       {t: tBase + 5, close: 0.725, source: 'bittensor-rpc (OnFinality)', endpoint: 'OnFinality', taoUsdSource: 'coingecko', block: 101}
     ],
+    /* the poller reports its own clock: the newest quote is also the newest
+       check, so the head is live and no maintained (held) extension appears */
+    lastCheckedAt: tBase + 5, lastChangedAt: tBase + 5,
     intervalSeconds: 5,
     pool: {active: 'OnFinality', standby: 'openTensor archive'}
   };
@@ -530,6 +533,7 @@ const SRC_DATA = `+string(srcJSONBytes)+`;
       {t: tBase + 5, close: 0.725, source: 'bittensor-rpc (OnFinality)', endpoint: 'OnFinality', taoUsdSource: 'coingecko', block: 101},
       {t: tBase + 10, close: 0.732, source: 'bittensor-rpc (openTensor archive)', endpoint: 'openTensor archive', taoUsdSource: 'coingecko', block: 102}
     ],
+    lastCheckedAt: tBase + 10, lastChangedAt: tBase + 10,
     intervalSeconds: 5,
     pool: {active: 'openTensor archive', standby: 'OnFinality'}
   };
@@ -545,6 +549,7 @@ const SRC_DATA = `+string(srcJSONBytes)+`;
       ...fetchRoutes['/api/price-live?watch=1'].points,
       {t: tBase + 15, close: 0.735, source: 'bittensor-rpc (OnFinality)', endpoint: 'OnFinality', taoUsdSource: 'coingecko', block: 103}
     ],
+    lastCheckedAt: tBase + 15, lastChangedAt: tBase + 15,
     intervalSeconds: 5,
     pool: {active: 'OnFinality', standby: 'openTensor archive'}
   };

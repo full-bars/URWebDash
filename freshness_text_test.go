@@ -43,10 +43,15 @@ assert(c.sub==='No sample from a day earlier in this week is available','absent 
 
 func TestQuoteFetchedText(t *testing.T) {
 	node, code := freshnessHarness(t)
-	runNode(t, node, code+funcBody(t, indexHTML, "function quoteFetchedText(")+funcBody(t, indexHTML, "function renderPrice(")+`
+	runNode(t, node, code+funcBody(t, indexHTML, "function quoteFetchedText(")+
+		funcBody(t, indexHTML, "function sparkPct(")+
+		funcBody(t, indexHTML, "function sparkHeader(")+
+		funcBody(t, indexHTML, "function sparkHeaderPaint(")+
+		funcBody(t, indexHTML, "function renderPrice(")+`
+let sparkLoading='', sparkSeq=0, priceRange='';
 const els={}; for(const id of ['alpha-price','alpha-mcap','tao-price','alpha-change','price-fetched']) els[id]={};
 const document={getElementById(id){return els[id]}};
-const window={}; let priceRange=''; const money=v=>'$'+v;
+const window={}; const money=v=>'$'+v;
 const at='2030-01-02T07:30:00Z';
 for(const [mode,want] of [['12h','Jan 1, 2030, 11:30:00 PM'],['24h','Jan 1, 2030, 23:30:00']]){
   clockChoice=mode;
