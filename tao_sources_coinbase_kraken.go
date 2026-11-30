@@ -343,8 +343,10 @@ published 300 candles and folds the 5m, 1h or 1d rows into the archive
 interval. Pages overlap one candle so neither an inclusive nor an exclusive
 end can leave a hole at a page boundary; the repeat is dropped before the
 fold. Each page reserves its own slot in the published minute budget, and a
-spent budget keeps the complete buckets of the pages already read so a later
-fill resumes. The newest row of an open interval is dropped by the parser.
+spent budget or a failed page keeps the complete buckets of the pages already
+read, returned with the outcome, so a later fill resumes. A bucket is emitted
+only when every source row of it arrived, so a cut page can never complete
+one. The newest row of an open interval is dropped by the parser.
 */
 func fetchCoinbaseTaoWindow(client *http.Client, tf string, step int64, missing []int64, now time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
 	gran := taoSourceGranularity(sourceCoinbase, tf)
@@ -376,11 +378,14 @@ func fetchCoinbaseTaoWindow(client *http.Client, tf string, step int64, missing 
 		raw, _, err := taoKeylessGet(client, coinbasePageURL(pageFrom, pageTo, gran),
 			sourceCoinbase, "coinbase tao candles", now)
 		if err != nil {
-			return nil, time.Since(start), err
+			/* the pages that did arrive completed real buckets: they go back
+			   with the failure so the fill stores them and the next fill asks
+			   only for the rest */
+			return aggregateTaoCandles(all, tf, step, now), time.Since(start), err
 		}
 		rows, err := parseCoinbaseTaoCandles(raw, tf, step, gran, now)
 		if err != nil {
-			return nil, time.Since(start), err
+			return aggregateTaoCandles(all, tf, step, now), time.Since(start), err
 		}
 		for _, c := range rows {
 			if c.T >= pageFrom && c.T <= pageTo {

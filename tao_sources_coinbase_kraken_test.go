@@ -254,6 +254,69 @@ func TestFetchCoinbaseTaoWindowPaginates(t *testing.T) {
 	}
 }
 
+// A page that fails after earlier pages completed buckets must not discard
+// them: they come back with the error so the fill stores them and the next
+// fill asks only for the remaining gap.
+func TestFetchCoinbaseTaoWindowKeepsCompletedBucketsOnPageFailure(t *testing.T) {
+	taoResetGlobals(t)
+	now := taoTestNow()
+	var pages atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if pages.Add(1) > 1 {
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		q := r.URL.Query()
+		gran, err := strconv.ParseInt(q.Get("granularity"), 10, 64)
+		if err != nil || gran <= 0 {
+			http.Error(w, "granularity", http.StatusBadRequest)
+			return
+		}
+		start, err1 := time.Parse(time.RFC3339, q.Get("start"))
+		end, err2 := time.Parse(time.RFC3339, q.Get("end"))
+		if err1 != nil || err2 != nil {
+			http.Error(w, "range", http.StatusBadRequest)
+			return
+		}
+		var rows [][]float64
+		for ts := start.Unix(); ts <= end.Unix(); ts += gran {
+			rows = append(rows, []float64{float64(ts), 99.5, 100.5, 100, 100.2, 3})
+		}
+		_ = json.NewEncoder(w).Encode(rows)
+	}))
+	defer srv.Close()
+	old := taoCoinbaseBaseURL
+	taoCoinbaseBaseURL = srv.URL + taoEndpointCoinbaseCandles
+	t.Cleanup(func() { taoCoinbaseBaseURL = old })
+
+	missing := taoWindowSlots(t, "4h", now)
+	got, _, err := fetchCoinbaseTaoWindow(srv.Client(), "4h", 14400, missing, now, func() error { return nil })
+	if err == nil {
+		t.Fatal("a failed page returned no error")
+	}
+	if pages.Load() != 2 {
+		t.Fatalf("made %d requests, want 2 with the second page failing", pages.Load())
+	}
+	/* one full page is the published 300 hourly rows from an aligned start:
+	 * 75 complete 4h buckets, and no bucket cut by the next page */
+	want := taoCoinbaseMaxCandles / 4
+	if len(got) != want {
+		t.Fatalf("kept %d completed buckets, want %d", len(got), want)
+	}
+	for i, c := range got {
+		if c.T != missing[0]+int64(i)*14400 {
+			t.Fatalf("bucket %d starts at %d, want %d", i, c.T, missing[0]+int64(i)*14400)
+		}
+		if c.Granularity != 3600 || c.Kind != taoKindOHLC || c.Close != 100.2 {
+			t.Fatalf("bucket %d = %+v", i, c)
+		}
+	}
+	/* the page ended one bucket short of the window: that gap stays missing */
+	if cut := missing[0] + int64(want)*14400; got[len(got)-1].T >= cut {
+		t.Fatalf("kept a bucket at or past the page cut %d", cut)
+	}
+}
+
 // Kraken serves only the newest 720 rows, whatever since says: one request is
 // all it makes, recent slots are filled, and slots older than that rolling
 // window stay missing for another source. The test lowers the published row cap

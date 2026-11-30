@@ -113,7 +113,7 @@ func TestMarketsPageLogic(t *testing.T) {
 	escFn := sliceBetween(t, indexHTML, "const esc=s=>", "\n")
 	clock := sliceBetween(t, indexHTML, "function clockFormat(", "function clockSet(")
 	fmtT := sliceBetween(t, indexHTML, "const fmtTime=s=>{", "/* a window is only late")
-	runNode(t, node, escFn+`
+	runNodeAsync(t, node, escFn+`
 const TZ='UTC'; let clockChoice='24h';
 `+clock+fmtT+`
 let D = `+string(price)+`;
@@ -291,6 +291,7 @@ renderMarkets(); await new Promise(r => setTimeout(r, 0));
 assert(fetched.length === 1, 'open stale page refetches: ' + fetched);
 fetched = []; renderMarkets(); await Promise.resolve();
 assert(fetched.length === 0, 'fresh page must not refetch');
+console.log('__node_done__');
 })().catch(e => { console.error('FAIL', e); process.exitCode = 1; });
 `)
 }

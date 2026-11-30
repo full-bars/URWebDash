@@ -138,7 +138,7 @@ func TestTaoLiveSparseHeldDisplayAndSemantics(t *testing.T) {
 	csvField := sliceBetween(t, indexHTML, "function prCsvField(v){", "function prCsv(rows){")
 	escFn := sliceBetween(t, indexHTML, "const esc=s=>", "\n")
 
-	runNode(t, node, escFn+`
+	runNodeAsync(t, node, escFn+`
 const assert = require('node:assert/strict');
 const TZ = 'UTC';
 let taoChartWrites = 0, taoBarHtmlWrites = 0;
@@ -534,6 +534,7 @@ const t0 = Date.UTC(2030, 6, 10, 12, 0, 0) / 1000;
 
   /* Verify zero direct CoinGecko URLs were ever fetched by the frontend. */
   assert.ok(fetchLog.every(u => u.startsWith('/api/tao-')), 'no extra CoinGecko calls: ' + fetchLog.join(', '));
+  console.log('__node_done__');
 })().catch(e => { console.error(e); process.exitCode = 1; });
 `)
 }

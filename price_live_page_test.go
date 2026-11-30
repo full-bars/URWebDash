@@ -366,7 +366,7 @@ func TestMarketsLiveQuotesRangesAndUpdates(t *testing.T) {
 	csvField := sliceBetween(t, indexHTML, "function prCsvField(v){", "function prCsv(rows){")
 	escFn := sliceBetween(t, indexHTML, "const esc=s=>", "\n")
 
-	runNode(t, node, escFn+`
+	runNodeAsync(t, node, escFn+`
 const assert = require('node:assert/strict');
 const TZ = 'UTC';
 let chartWrites = 0;
@@ -622,6 +622,7 @@ const q = (t, c, b = 100) => ({t, close: c, source: 'bittensor-rpc (OnFinality)'
   assert.equal(MK.idx, 5, 'hovering real live quote selects it');
   assert.equal(els['mk-tip'].hidden, false);
   assert.ok(els['mk-readout'].innerHTML.includes('$0.739'));
+  console.log('__node_done__');
 })().catch(e => { console.error(e); process.exitCode = 1; });
 `)
 }
@@ -644,7 +645,7 @@ func TestMarketsLiveChangeOnlyBehavior(t *testing.T) {
 	csvField := sliceBetween(t, indexHTML, "function prCsvField(v){", "function prCsv(rows){")
 	escFn := sliceBetween(t, indexHTML, "const esc=s=>", "\n")
 
-	runNode(t, node, escFn+`
+	runNodeAsync(t, node, escFn+`
 const assert = require('node:assert/strict');
 const TZ = 'UTC';
 let chartWrites = 0, barHtmlWrites = 0;
@@ -839,6 +840,7 @@ const anyFlash = () => ['mk-range-last', 'mk-last', 'mk-live-badge'].some(id =>
   assert.equal(chartWrites, writesAfterChange, 'in-place heartbeat update must not redraw chart');
   assert.ok(chkNode.textContent.includes(mkIso(t0 + 50)), 'in-place heartbeat updated: ' + chkNode.textContent);
   assert.ok(chgNode.textContent.includes(mkIso(t0 + 40)), 'in-place change time preserved: ' + chgNode.textContent);
+  console.log('__node_done__');
 })().catch(e => { console.error(e); process.exitCode = 1; });
 `)
 }

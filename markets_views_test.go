@@ -20,7 +20,7 @@ func TestMarketsPriceViews(t *testing.T) {
 	code := priceSourcesJS(t) + sliceBetween(t, indexHTML, "/* ---- markets ---- */", "/* ---- end markets ---- */")
 	csvField := sliceBetween(t, indexHTML, "function prCsvField(v){", "function prCsv(rows){")
 	escFn := sliceBetween(t, indexHTML, "const esc=s=>", "\n")
-	runNode(t, node, escFn+`
+	runNodeAsync(t, node, escFn+`
 const assert = require('node:assert/strict');
 const modes = ['close','range','tape','live'];
 const saved = new Map([['urwebdash.markets.view','constructor']]);
@@ -200,6 +200,7 @@ const fallback={t:end+35,close:1.71,source:'geckoterminal pool 0-25'};
     assert.equal(el('mk-csv').disabled,true);
     assert.equal(MK.view.rows.length,0);
   }
+  console.log('__node_done__');
 })().catch(e=>{ console.error(e); process.exitCode=1; });
 `)
 }

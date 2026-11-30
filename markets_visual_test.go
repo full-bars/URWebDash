@@ -67,7 +67,7 @@ func TestMarketsVisualPassRender(t *testing.T) {
 	liveActJS := sliceBetween(t, indexHTML, "/* ---- live activity ---- */", "/* ---- end live activity ---- */")
 	sourcesJS := sliceBetween(t, indexHTML, "/* ---- sources status ---- */", "/* ---- end sources status ---- */")
 
-	runNode(t, node, escFn+`
+	runNodeAsync(t, node, escFn+`
 const assert = require('node:assert/strict');
 const TZ = 'UTC';
 const els = {};
@@ -184,6 +184,7 @@ const xs = d => [...d.matchAll(/[ML]([-0-9.]+) /g)].map(m => +m[1]);
   assert.ok(src.includes('<span class="src-badge src-st-cooldown"><i class="src-dot" aria-hidden="true"></i>cooldown</span>'));
   assert.ok(!/[◐●○▲✕]/.test(src), 'no font-dependent state glyphs');
   assert.ok(src.includes('<span class="src-ep-host" title="bittensor-finney.api.onfinality.io">'));
+  console.log('__node_done__');
 })().catch(e => { console.error('FAIL', e); process.exitCode = 1; });
 `)
 }
