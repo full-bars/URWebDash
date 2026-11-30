@@ -8,6 +8,7 @@ package main
 
 import (
 	"database/sql"
+	"net/http"
 	"testing"
 	"time"
 )
@@ -134,6 +135,108 @@ func TestProvisionalRuleDoesNotLoosenOtherRows(t *testing.T) {
 	}
 	if got := read(sourceCoinbase); got.Close != 100.5 {
 		t.Fatalf("Coinbase close = %v, want its first closed candle kept", got.Close)
+	}
+}
+
+// A provisional close counts as coverage, so no gap asks for it. The warmer
+// must still make the one fetch that can return the slot before the provider's
+// range moves past it, and the corrected close replaces the provisional one.
+// The refresh is bounded to that window: no request before it, none after it,
+// and none once the slot has had its final fetch.
+func TestProvisionalCloseGetsAFinalFetchBeforeItsRangeEnds(t *testing.T) {
+	taoResetGlobals(t)
+	db := taoTestDB(t)
+	tf := "30m"
+	step := taoCandleSteps[tf]
+	now := time.Date(2026, 11, 29, 11, 50, 0, 0, time.UTC)
+	first, last, ok := taoExpectedWindow(tf, now)
+	if !ok {
+		t.Fatal("no 30m window")
+	}
+	/* this slot is 23h50m old: still inside the provider's one-day range, so
+	   its provisional close can still be corrected, and it is due now */
+	slot := now.Add(-23*time.Hour - 50*time.Minute).Unix()
+	if slot < first || slot > last {
+		t.Fatalf("slot %d is outside the window [%d, %d]", slot, first, last)
+	}
+	/* every slot is covered; the due one was fetched when it closed, the rest
+	   are fresh observations */
+	for ts := first; ts <= last; ts += step {
+		fetched, close := now.Unix(), 100.0
+		if ts == slot {
+			fetched, close = ts+step, 100.5
+		}
+		if _, err := storeTaoCandles(db, tf, step, []taoCandle{{
+			T: ts, Timeframe: tf, Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+			Kind: taoKindOHLC, Open: 100, High: 101, Low: 99, Close: close,
+			FetchedAt: fetched, Granularity: step,
+		}}, time.Unix(fetched, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	missing, err := findTaoMissingSlots(db, tf, now)
+	if err != nil || len(missing) != 0 {
+		t.Fatalf("missing = %v, %v; the provisional close must count as coverage", missing, err)
+	}
+	/* the refresh is bounded: not before the last fetchable window, and not
+	   after the provider's range has moved past the slot */
+	for _, at := range []time.Time{now.Add(-20 * time.Minute), now.Add(20 * time.Minute)} {
+		if due, err := findTaoProvisionalSlots(db, tf, at); err != nil || len(due) != 0 {
+			t.Fatalf("due at %v = %v, %v; want no refresh outside the final window", at, due, err)
+		}
+	}
+	if due, err := findTaoProvisionalSlots(db, tf, now); err != nil || len(due) != 1 || due[0] != slot {
+		t.Fatalf("due = %v, %v; want the provisional slot %d", due, err, slot)
+	}
+
+	var asked []int64
+	src := taoHistorySource{
+		ID: "cg:ohlc", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+		Kind: taoKindOHLC, Verified: true, ClosedFinal: true, PerMinLimit: 30,
+		SupportsTF: func(string) bool { return true },
+		Fetch: func(client *http.Client, gotTF string, gotStep int64, missing []int64, at time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+			if err := admit(); err != nil {
+				return nil, 0, err
+			}
+			asked = append(asked, missing...)
+			return []taoCandle{{
+				T: slot, Timeframe: gotTF, Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+				Kind: taoKindOHLC, Open: 100, High: 102, Low: 99, Close: 101.5,
+				FetchedAt: at.Unix(), Granularity: gotStep,
+			}}, 0, nil
+		},
+	}
+	rep, err := fillTaoTimeframe(db, nil, []taoHistorySource{src}, tf, now)
+	if err != nil {
+		t.Fatalf("fill: %v", err)
+	}
+	if rep.Requests != 1 || len(asked) != 1 || asked[0] != slot {
+		t.Fatalf("requests=%d asked=%v, want one final fetch for the due slot %d", rep.Requests, asked, slot)
+	}
+	rows, err := readTaoCandles(db, tf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := 0.0
+	for _, c := range rows {
+		if c.T == slot && c.Source == sourceCoinGecko {
+			got = c.Close
+		}
+	}
+	if got != 101.5 {
+		t.Fatalf("stored close = %v, want the corrected 101.5", got)
+	}
+	/* the slot had its final fetch: the next fill makes no request */
+	if due, err := findTaoProvisionalSlots(db, tf, now); err != nil || len(due) != 0 {
+		t.Fatalf("due after the refresh = %v, %v; want none", due, err)
+	}
+	asked = nil
+	rep, err = fillTaoTimeframe(db, nil, []taoHistorySource{src}, tf, now)
+	if err != nil {
+		t.Fatalf("second fill: %v", err)
+	}
+	if rep.Requests != 0 || len(asked) != 0 {
+		t.Fatalf("second fill requests=%d asked=%v, want no repeat refresh", rep.Requests, asked)
 	}
 }
 

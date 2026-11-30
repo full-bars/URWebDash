@@ -465,9 +465,15 @@ func TestGapFillNoDuplicateOnRestart(t *testing.T) {
 		db.Close()
 		db = open()
 		c.t = c.t.Add(time.Hour)
-		/* the window moved on by one hour: keep it full */
-		if _, err := storeCandles(db, "1h", 3600, []priceCandle{{T: slotH(24 + i), Close: 1}}, c.t); err != nil {
+		/* the window moved on by one hour: keep it full with a complete
+		   candle, so a stricter archive write cannot turn the new hour into
+		   a gap the fill would legitimately ask for */
+		n, err := storeCandles(db, "1h", 3600, []priceCandle{{T: slotH(24 + i), Open: 1, High: 1, Low: 1, Close: 1}}, c.t)
+		if err != nil {
 			t.Fatal(err)
+		}
+		if n != 1 {
+			t.Fatalf("restart %d: stored %d candles for the new hour, want 1", i, n)
 		}
 		if run := fillWith(t, db, allKeys, c); run.Requests != 0 {
 			t.Fatalf("restart %d asked again: %+v %v", i, run, srv.paths())
