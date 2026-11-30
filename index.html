@@ -6281,6 +6281,39 @@ function laTxKey(tr){
   if(tr.txId) return String(tr.txId);
   return (tr.block||'')+'|'+(tr.t||0)+'|'+(tr.trader||'');
 }
+/* the fields that tell two swaps in one transaction apart */
+function laSwapSig(tr){
+  if(!tr) return '';
+  return [laTxKey(tr),tr.block||'',tr.t||0,tr.direction||'',
+    tr.alphaAmount==null?'':tr.alphaAmount,tr.taoAmount==null?'':tr.taoAmount,tr.trader||''].join('|');
+}
+/* A per-swap key. A swap that shares its base identity with another gets its
+   own key from those fields; two rows that agree on all of them are marked
+   ambiguous instead of being guessed apart. */
+function laTxRows(trades){
+  const list=(Array.isArray(trades)?trades:[]).slice(0,15);
+  const sigs=list.map(laSwapSig), baseN={}, sigN={};
+  list.forEach((tr,i)=>{
+    const base=laTxKey(tr);
+    baseN[base]=(baseN[base]||0)+1;
+    sigN[sigs[i]]=(sigN[sigs[i]]||0)+1;
+  });
+  const seen={};
+  return list.map((tr,i)=>{
+    const base=laTxKey(tr), sig=sigs[i], n=(seen[sig]=(seen[sig]||0)+1);
+    if(baseN[base]===1) return {tr,base,sig,exact:true,key:base};
+    const exact=sigN[sig]===1;
+    return {tr,base,sig,exact,key:exact?sig:sig+'~'+n};
+  });
+}
+/* a row key, or a base key only when exactly one row carries it */
+function laTxFind(rows,key){
+  if(!key) return null;
+  const hit=rows.find(r=>r.key===key);
+  if(hit) return hit;
+  const same=rows.filter(r=>r.base===key);
+  return same.length===1?same[0]:null;
+}
 function laFocusedWin(el){
   if(!el) return null;
   if(el.classList&&el.classList.contains('la-win-tile')) return (el.dataset&&el.dataset.laWin)||'';
@@ -6352,7 +6385,8 @@ function laReadout(){
     }
   }
   if(LA.kind==='tx'&&Array.isArray(d.trades)){
-    const tr=d.trades.slice(0,15).find(x=>laTxKey(x)===LA.key);
+    const pick=laTxFind(laTxRows(d.trades),LA.key);
+    const tr=pick?pick.tr:null;
     if(tr){
       const hasUrl=typeof tr.explorerUrl==='string'&&LA_EXPLORER_RE.test(tr.explorerUrl);
       const txText=tr.txId?(hasUrl?tr.txId+' (verified Taostats extrinsic)':tr.txId+' (verified explorer link unavailable)'):'—';
@@ -6461,14 +6495,13 @@ function renderLiveActivity(){
     }
   }
   const trades=Array.isArray(d.trades)?d.trades:[];
-  const shown=trades.slice(0,15);
+  const txRows=laTxRows(trades);
   const tsrc=d.tradesSource||'geckoterminal pool 0-25/trades';
   mkSet('la-tx-meta','Source: '+tsrc+(d.tradesAsOf?' · As of '+tfWhen(d.tradesAsOf)+' ('+mkIso(d.tradesAsOf)+')':'')+(d.tradesError?' · last fetch failed':''));
   if(txWrap){
-    const txHtml=shown.length
+    const txHtml=txRows.length
       ?'<div class="la-tx-list" tabindex="-1" role="list" aria-label="Recent pool swap transactions" onpointerleave="laLeave()">'+
-        shown.map(tr=>{
-          const key=laTxKey(tr);
+        txRows.map(({tr,key})=>{
           const isBuy=tr.direction==='buy';
           const dirCls=isBuy?'la-dir-buy':'la-dir-sell';
           const dirTxt=isBuy?'▲ BUY':'▼ SELL';
@@ -6492,21 +6525,23 @@ function renderLiveActivity(){
         }).join('')+'</div>'
       :'<div class="la-unavail">Individual transactions unavailable from this source'+(d.tradesError?' (last fetch failed)':'')+
         '. Rolling window counts above remain active; windows overlap and must not be summed.</div>';
-    if(LA.kind==='tx'&&!shown.some(tr=>laTxKey(tr)===LA.key)) LA={kind:null,key:null};
+    if(LA.kind==='tx'&&!laTxFind(txRows,LA.key)) LA={kind:null,key:null};
     if(txHtml!==LA_SIG.tx||(txHtml&&!txWrap.innerHTML)){
       const focusedTx=laFocusedRow(document.activeElement);
       txWrap.innerHTML=txHtml;
       LA_SIG.tx=txHtml;
       if(focusedTx){
-        const nextRow=laFindByData(txWrap,'.la-tx-row','laTx',focusedTx.key);
-        if(nextRow){
-          LA={kind:'tx',key:focusedTx.key};
+        /* a swap that cannot be told apart from its twin is not guessed at:
+           focus goes back to the panel, which outlives the rebuilt list */
+        const back=focusedTx.key?laTxFind(txRows,focusedTx.key):null;
+        const nextRow=back&&back.exact?laFindByData(txWrap,'.la-tx-row','laTx',back.key):null;
+        if(back&&back.exact&&nextRow){
+          LA={kind:'tx',key:back.key};
           const target=focusedTx.link&&typeof nextRow.querySelector==='function'?(nextRow.querySelector('.la-tx-link')||nextRow):nextRow;
           laFocusEl(target);
         }else{
           LA={kind:null,key:null};
-          const listEl=(typeof txWrap.querySelector==='function'&&txWrap.querySelector('.la-tx-list'))||txWrap;
-          laFocusEl(listEl);
+          laFocusEl(txWrap);
         }
       }
     }
@@ -7077,17 +7112,30 @@ function taoDownload(){
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),0);
 }
+/* Both loaders write the same per-timeframe archive slot, so commits are
+   ordered by the request that produced them: a slow older answer cannot
+   replace rows a newer request already stored or move the freshness stamp. */
+let TAO_COMMIT_ISSUE=0, TAO_COMMIT_AT={};
+function taoArchIssue(){ TAO_COMMIT_ISSUE+=1; return TAO_COMMIT_ISSUE; }
+function taoArchCommit(tf,issue,d){
+  if(!d||!Array.isArray(d.candles)||(d.timeframe&&d.timeframe!==tf)) return false;
+  if(issue<=(TAO_COMMIT_AT[tf]||0)) return false;
+  TAO_COMMIT_AT[tf]=issue;
+  TAO.arch[tf]=d;
+  if(!TAO.archAt) TAO.archAt={};
+  TAO.archAt[tf]=Date.now();
+  return true;
+}
 function taoLoad(){
   const R=TAO_RANGES[TAO_RANGE], seq=++TAO.seq;
   if(!R) return Promise.resolve();
+  const issue=taoArchIssue();
   return fetch('/api/tao-archive?timeframe='+R.tf,{cache:'no-store'})
     .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
     .then(d=>{
       if(seq!==TAO.seq) return;
       if(!d||!Array.isArray(d.candles)||(d.timeframe&&d.timeframe!==R.tf)) throw new Error('bad tao archive');
-      TAO.arch[R.tf]=d;
-      if(!TAO.archAt) TAO.archAt={};
-      TAO.archAt[R.tf]=Date.now();
+      taoArchCommit(R.tf,issue,d);
       TAO.err='';
     })
     .catch(()=>{
@@ -7493,10 +7541,16 @@ function msTaoStale(tf,nowMs){
   const at=(TAO.archAt&&TAO.archAt[tf])||0;
   return !at||(nowMs-at)>300000;
 }
+/* the archive is only asked for while Markets is on screen; the stale check
+   stays, so coming back to Markets refreshes TAO data that aged out */
+function msMarketsOn(){
+  const el=typeof document!=='undefined'&&document.getElementById('section-markets');
+  return !!(el&&el.classList&&el.classList.contains('active'));
+}
 function msCompareTao(){
   if(typeof TAO==='undefined'||!Object.hasOwn(TAO_RANGES,MK_RANGE)) return null;
   const tf=TAO_RANGES[MK_RANGE].tf;
-  if(msTaoStale(tf,Date.now())) msLoadTao(tf);
+  if(msMarketsOn()&&msTaoStale(tf,Date.now())) msLoadTao(tf);
   return taoPresent(taoView(MK_RANGE,taoNow()),'close');
 }
 /* one archive request per timeframe per minute, so a failing fetch cannot loop with msRender */
@@ -7504,17 +7558,12 @@ function msLoadTao(tf){
   const at=Date.now();
   if(at-(MS_TAO_ASKED[tf]||0)<60000) return;
   MS_TAO_ASKED[tf]=at;
-  const reqSeq=(MS_TAO_SEQ[tf]=(MS_TAO_SEQ[tf]||0)+1);
+  const reqSeq=(MS_TAO_SEQ[tf]=(MS_TAO_SEQ[tf]||0)+1), issue=taoArchIssue();
   return fetch('/api/tao-archive?timeframe='+tf,{cache:'no-store'})
     .then(r=>r.ok?r.json():null)
     .then(d=>{
       if(reqSeq!==MS_TAO_SEQ[tf]) return;
-      if(d&&Array.isArray(d.candles)&&(!d.timeframe||d.timeframe===tf)){
-        TAO.arch[tf]=d;
-        if(!TAO.archAt) TAO.archAt={};
-        TAO.archAt[tf]=Date.now();
-        if(MS_STYLE==='compare') msRender();
-      }
+      if(taoArchCommit(tf,issue,d)&&MS_STYLE==='compare') msRender();
     })
     .catch(()=>{});
 }
