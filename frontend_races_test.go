@@ -26,7 +26,7 @@ func TestFrontendRangeRaces(t *testing.T) {
 	tao := sliceBetween(t, page, "/* ---- markets ---- */", "/* ---- end markets ---- */") +
 		sliceBetween(t, page, "/* ---- tao markets ---- */", "/* ---- end tao markets ---- */")
 
-	runNode(t, node, pageFormatters(t, page)+`
+	runNodeAsync(t, node, pageFormatters(t, page)+`
 const assert=(ok,msg)=>{ if(!ok) throw Error(msg); };
 assert.equal=(a,b,msg)=>{ if(a!==b) throw Error(msg+' (got '+JSON.stringify(a)+' want '+JSON.stringify(b)+')'); };
 assert.ok=(ok,msg)=>{ if(!ok) throw Error(msg); };
@@ -157,7 +157,7 @@ const okRes=data=>({ok:true,status:200,json:async()=>data});
   assert.ok(!v.quotes.some(p=>p.t===now-120),'an unchanged quote is not a new observation');
 
   Date.now=()=>now*1000;
-  console.log('ok');
+  console.log('__node_done__');
 })().catch(e=>{ console.error(e); process.exitCode=1; });
 `)
 }

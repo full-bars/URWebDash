@@ -39,7 +39,7 @@ func TestPayoutRefreshCycle(t *testing.T) {
 		t.Skip("node not installed")
 	}
 	code := sliceBetween(t, indexHTML, "let payoutPolling=false", "/* balances live beside the coldkey")
-	runNode(t, node, `
+	runNodeAsync(t, node, `
 const assert=(ok,msg)=>{ if(!ok) throw Error(msg); };
 let PAY=[{amount:1,type:'USDC',chain:'SOL',completed:true,create:'2026-01-01',pay:'2026-01-02',tx:'abc',bytes:5,points:2}];
 let renders=0; function renderPayoutRows(){ renders++; }
@@ -97,6 +97,7 @@ const fetch=async()=>{
  /* due only after five minutes, and only after a read */
  assert(payoutDue(payoutReadAt+299999)===false,'due before five minutes');
  assert(payoutDue(payoutReadAt+300000)===true,'not due after five minutes');
+ console.log('__node_done__');
 })().catch(e=>{console.error(e);process.exitCode=1});
 `)
 }
@@ -109,7 +110,7 @@ func TestRefreshButtonErrorText(t *testing.T) {
 		t.Skip("node not installed")
 	}
 	fn := funcBody(t, indexHTML, "async function fakeRefresh(")
-	runNode(t, node, `
+	runNodeAsync(t, node, `
 const assert=(ok,msg)=>{ if(!ok) throw Error(msg); };
 let restore=null;
 const setTimeout=(f)=>{ restore=f; };
@@ -136,6 +137,7 @@ const epLiveStats=async()=>{ calls.push('epochs'); };
  await fakeRefresh(btn);
  assert(calls.join(',')==='/api/refresh,/api/refresh-epochs,dash,payout,epochs','manual refresh path: '+calls.join(','));
  assert(btn.innerHTML==='<span>Refresh</span>','label changed on success');
+ console.log('__node_done__');
 })().catch(e=>{console.error(e);process.exitCode=1});
 `)
 }
@@ -183,7 +185,7 @@ func TestPayoutReadDeadlineDoesNotStallRefresh(t *testing.T) {
 	}
 	code := sliceBetween(t, indexHTML, "let payoutPolling=false", "/* balances live beside the coldkey")
 	refresh := funcBody(t, indexHTML, "async function fakeRefresh(")
-	runNode(t, node, `
+	runNodeAsync(t, node, `
 const assert=(ok,msg)=>{ if(!ok) throw Error(msg); };
 let PAY=[];
 let renders=0;
@@ -229,6 +231,7 @@ const fetch=async(url,opts)=>{
   stall=false;
   await refreshPayoutData();
   assert(PAY.length===1&&PAY[0].amount===3&&renders===1,'a normal read must still update the table: '+JSON.stringify(PAY));
+ console.log('__node_done__');
 })().catch(e=>{console.error(e);process.exitCode=1});
 `)
 }

@@ -421,7 +421,7 @@ func TestLiveActivityTaoAnimationAndSourcesUI(t *testing.T) {
 	taoJS := sliceBetween(t, indexHTML, "/* ---- tao markets ---- */", "/* ---- end tao markets ---- */")
 	sourcesJS := sliceBetween(t, indexHTML, "/* ---- sources status ---- */", "/* ---- end sources status ---- */")
 
-	runNode(t, node, escFn+`
+	runNodeAsync(t, node, escFn+`
 const assert = require('node:assert/strict');
 const TZ = 'UTC';
 const els = {};
@@ -603,6 +603,7 @@ const SRC_DATA = `+string(srcJSONBytes)+`;
   assert.ok(els['src-list'].innerHTML.includes('openTensor archive') && els['src-list'].innerHTML.includes('URNetwork API'), 'all providers listed');
   srcStatusPick(0);
   assert.ok(els['src-readout'].innerHTML.includes('bittensor-rpc') && els['src-readout'].innerHTML.includes('live / archive'), 'hover/focus readout works');
+  console.log('__node_done__');
 })().catch(e => { console.error('FAIL', e); process.exitCode = 1; });
 `)
 }

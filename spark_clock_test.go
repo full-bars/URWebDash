@@ -82,7 +82,7 @@ func TestClockLegacyOutput(t *testing.T) {
 	fmt := sliceBetween(t, indexHTML, "const fmtTime=", "/* a window is only late")
 	lag := funcBody(t, indexHTML, "function lagNote(")
 	refresh := funcBody(t, indexHTML, "async function ufRefreshSample(")
-	runNode(t, node, `process.env.TZ='UTC'; let clockChoice='auto'; const TZ='UTC', LATE_MS=120000;
+	runNodeAsync(t, node, `process.env.TZ='UTC'; let clockChoice='auto'; const TZ='UTC', LATE_MS=120000;
 const SV_P=n=>String(n).padStart(2,'0');
 let el={textContent:''}; const document={querySelectorAll:()=>[el]};
 const fetch=async()=>({ok:true,json:async()=>({unix:1893510240})});
@@ -105,6 +105,7 @@ clockChoice='12h';
 eq('midnight',svTime(Date.parse('2030-01-01T00:04:00Z')),'01-01 12:04 AM');
 eq('noon',svTime(Date.parse('2030-01-01T12:04:00Z')),'01-01 12:04 PM');
 if(failures.length) throw Error(failures.join('\n'));
+console.log('__node_done__');
 })().catch(e=>{console.error(e);process.exitCode=1});`)
 }
 

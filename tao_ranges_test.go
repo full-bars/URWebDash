@@ -571,7 +571,7 @@ func TestTaoRangesFrontendJS(t *testing.T) {
 	csvField := sliceBetween(t, indexHTML, "function prCsvField(v){", "function prCsv(rows){")
 	escFn := sliceBetween(t, indexHTML, "const esc=s=>", "\n")
 
-	runNode(t, node, escFn+`
+	runNodeAsync(t, node, escFn+`
 const assert = require('node:assert/strict');
 const TZ = 'UTC';
 const els = {};
@@ -766,6 +766,7 @@ const count = (id, cls) => (els[id].innerHTML.match(new RegExp('class="' + cls +
   taoRender();
   assert.equal(TAO.view.effectiveLive, false, 'wider range ALL never reuses live tail even if TAO_MODE=live');
   assert.equal(TAO.view.rows.length, 0);
+  console.log('__node_done__');
 })().catch(e => { console.error(e); process.exitCode = 1; });
 `)
 }
