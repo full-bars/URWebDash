@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net"
@@ -24,9 +25,14 @@ import (
 )
 
 // No test may reach a live RPC endpoint: the list is empty for the whole
-// package, and a test that needs one points it at a local mock.
+// package, and a test that needs one points it at a local mock. The run also
+// stops when CI has no node, so the JS behaviour tests cannot skip silently.
 func TestMain(m *testing.M) {
 	rpcEndpoints = nil
+	if err := requireNodeInCI(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	os.Exit(m.Run())
 }
 

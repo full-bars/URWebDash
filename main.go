@@ -1418,6 +1418,9 @@ func handleRefresh(token string, db *sql.DB) http.HandlerFunc {
 			http.Error(w, "method not allowed", 405)
 			return
 		}
+		if !refreshCSRFCheck(w, r) {
+			return
+		}
 
 		stats, err := fetchStats(token)
 		if err != nil {
@@ -1466,6 +1469,9 @@ func handleRefreshPayout(token string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" {
 			http.Error(w, "method not allowed", 405)
+			return
+		}
+		if !refreshCSRFCheck(w, r) {
 			return
 		}
 
@@ -2125,16 +2131,32 @@ func runTestWebhook(url string, stdout, stderr io.Writer) int {
 // missing Content-Type) are refused; browsers attach an Origin header to
 // POSTs, and a foreign Origin is refused. Requests without an Origin
 // header (curl, scripts, tests) pass — the check only exists to stop
-// browser-driven CSRF.
+// browser-driven CSRF. refreshCSRFCheck shares the Origin rule with the
+// bodyless refresh POSTs.
 func webhookCSRFCheck(w http.ResponseWriter, r *http.Request) bool {
+	return writeCSRFCheck(w, r, true)
+}
+
+// refreshCSRFCheck guards the bodyless refresh POSTs. The dashboard posts
+// them without a body, so the browser sends no Content-Type; requiring JSON
+// would break the page's own Refresh button. The Origin/Host comparison is
+// what stops a browser-driven cross-site request, and a request that does
+// carry a media type must still be JSON.
+func refreshCSRFCheck(w http.ResponseWriter, r *http.Request) bool {
+	return writeCSRFCheck(w, r, false)
+}
+
+func writeCSRFCheck(w http.ResponseWriter, r *http.Request, requireJSON bool) bool {
 	reject := func(msg string) {
 		w.WriteHeader(http.StatusForbidden)
 		json.NewEncoder(w).Encode(map[string]string{"error": msg})
 	}
 	ct := r.Header.Get("Content-Type")
-	if mt, _, err := mime.ParseMediaType(ct); ct == "" || err != nil || mt != "application/json" {
-		reject("Content-Type must be application/json")
-		return false
+	if requireJSON || ct != "" {
+		if mt, _, err := mime.ParseMediaType(ct); ct == "" || err != nil || mt != "application/json" {
+			reject("Content-Type must be application/json")
+			return false
+		}
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
 		u, err := url.Parse(origin)

@@ -597,6 +597,9 @@ func handleRefreshEpochs(db *sql.DB, token string) http.HandlerFunc {
 			json.NewEncoder(w).Encode(map[string]string{"error": "POST required"})
 			return
 		}
+		if !refreshCSRFCheck(w, r) {
+			return
+		}
 		/* a client that hung up while the poll was queued behind the hourly
 		   tick must not hold the lock through a fetch nobody will read */
 		if err := r.Context().Err(); err != nil {
