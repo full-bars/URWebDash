@@ -559,7 +559,7 @@ func loadPrice(force bool) (priceDoc, time.Duration, error) {
 	checked := time.Now()
 	liveTail.add(doc, checked)
 	taoLiveTail.add(doc, checked)
-	return doc, 0, nil
+	return doc, time.Since(at), nil
 }
 
 func handlePrice(w http.ResponseWriter, r *http.Request) {
