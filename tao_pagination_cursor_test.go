@@ -4,9 +4,15 @@ package main
 // cursor: the warmer and the gap filler can read the same place, and the slower
 // one must not save an earlier page over a newer one. The place and its
 // generation belong to one window, so a fill of another window of the same
-// timeframe must not clear or take over the cursor a fill is still using.
+// timeframe must not clear or take over the cursor a fill is still using. A
+// fill whose first missing slot has moved into a saved window resumes that
+// window at its page instead of paying again for pages it already fetched.
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+	"time"
+)
 
 func TestTaostatsCursorCannotMoveBack(t *testing.T) {
 	const tf = "1h"
@@ -111,5 +117,77 @@ func TestTaostatsCursorIsOwnedPerWindow(t *testing.T) {
 	}
 	if page, _, _, _, _ := taostatsResume(tf, bFrom, bTo); page != 1 {
 		t.Fatalf("window A's save moved window B's cursor: resume = page %d", page)
+	}
+}
+
+// A fill that stored the buckets a saved window already completed must resume
+// that window at its page: the first missing slot has moved past the saved
+// start, and page 1 of the narrower window would pay again for pages the
+// earlier fill already fetched.
+func TestTaostatsResumeKeepsTheWindowAfterStoredBuckets(t *testing.T) {
+	restCooldowns.reset()
+	taostatsForgetPage("30m")
+	t.Cleanup(func() {
+		restCooldowns.reset()
+		taostatsForgetPage("30m")
+	})
+	const step = int64(1800)
+	now := time.Unix(1_700_100_000, 0) /* exactly a 30m boundary */
+	slotA := now.Unix() - 3*step
+	slotB := slotA + step
+	slotC := slotB + step
+	/* page 1 lands in bucket A, page 2 in bucket B, page 3 is the short end
+	   of bucket C */
+	at := func(i int) int64 {
+		switch {
+		case i < taostatsLimit:
+			return slotA + int64(i)
+		case i < 2*taostatsLimit:
+			return slotB + int64(i-taostatsLimit)
+		default:
+			return slotC + int64(i-2*taostatsLimit)
+		}
+	}
+	s, srv := newTaostatsPageServer(t, 2*taostatsLimit+60, at, nil)
+	var budget int
+	admit := func() error {
+		if budget <= 0 {
+			return errTaoBudgetExhausted
+		}
+		budget--
+		return nil
+	}
+
+	/* the budget pays for two pages: A completes, and B is still cut off */
+	budget = 2
+	first, _, err := fetchTaostatsTaoWindow(srv.Client(), "k", "30m", step, []int64{slotA, slotB, slotC}, now, admit)
+	if err != nil {
+		t.Fatalf("first fill: %v", err)
+	}
+	if len(first) != 1 || first[0].T != slotA {
+		t.Fatalf("first fill returned %+v, want only the completed bucket %d", first, slotA)
+	}
+	/* the fill stores A, so the next fill's first missing slot is B, inside
+	   the window the saved place is pinned to */
+	budget = 3
+	second, _, err := fetchTaostatsTaoWindow(srv.Client(), "k", "30m", step, []int64{slotB, slotC}, now, admit)
+	if err != nil {
+		t.Fatalf("second fill: %v", err)
+	}
+	if len(s.pages) != 3 || s.pages[2] != 3 {
+		t.Fatalf("the resumed fill asked pages %v, want page 3 with no page-1 restart", s.pages)
+	}
+	want := [2]string{strconv.FormatInt(slotA, 10), strconv.FormatInt(slotC+step-1, 10)}
+	if got := s.bounds[2]; got != want {
+		t.Fatalf("the resumed fill asked bounds %v, want the saved window %v", got, want)
+	}
+	seen := map[int64]bool{}
+	for _, c := range second {
+		seen[c.T] = true
+	}
+	for _, slot := range []int64{slotA, slotB, slotC} {
+		if !seen[slot] {
+			t.Fatalf("second fill returned %+v, missing bucket %d", second, slot)
+		}
 	}
 }

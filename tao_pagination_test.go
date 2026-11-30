@@ -22,12 +22,16 @@ type taostatsPageServer struct {
 	total  int
 	at     func(i int) int64 /* created_at of row i */
 	pages  []int
+	bounds [][2]string  /* timestamp_start and timestamp_end of each request */
 	refuse map[int]bool /* page -> answer 429 */
 }
 
 func (s *taostatsPageServer) serve(w http.ResponseWriter, r *http.Request) {
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	s.pages = append(s.pages, page)
+	s.bounds = append(s.bounds, [2]string{
+		r.URL.Query().Get("timestamp_start"), r.URL.Query().Get("timestamp_end"),
+	})
 	if s.refuse[page] {
 		w.Header().Set("Retry-After", "60")
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -217,5 +221,54 @@ func TestTaoFillStoresCompletedBucketsFromAFailedPage(t *testing.T) {
 	}
 	if !failed {
 		t.Fatalf("the 429 is not on record: attempts %+v", attempts)
+	}
+}
+
+// A paged source that reaches the published budget after some pages returns
+// their completed buckets with the quota outcome: the fill stores them on the
+// quota path too, so nothing already paid for is lost and the attempt is still
+// reported as a quota skip rather than success.
+func TestTaoFillStoresCompletedBucketsFromTheQuotaPath(t *testing.T) {
+	taoResetGlobals(t)
+	db := taoTestDB(t)
+	now := time.Unix(1_700_100_000, 0)
+	missing := taoWindowSlots(t, "30m", now)
+	slot := missing[0]
+	src := taoHistorySource{
+		ID: "quota:history", Source: sourceTaostats, Endpoint: "/quota",
+		Kind: taoKindPriceSample, Verified: true, ClosedFinal: true,
+		PerMinLimit: 30, MaxSlotsPerCall: 10,
+		SupportsTF: func(string) bool { return true },
+		Fetch: func(client *http.Client, tf string, step int64, missing []int64, at time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+			if err := admit(); err != nil {
+				return nil, 0, err
+			}
+			return []taoCandle{{
+				T: slot, Timeframe: tf, Source: sourceTaostats, Endpoint: "/quota",
+				Kind: taoKindPriceSample, Open: 1, High: 1, Low: 1, Close: 1, FetchedAt: at.Unix(),
+			}}, 0, errTaoBudgetExhausted
+		},
+	}
+	rep, err := fillTaoTimeframe(db, nil, []taoHistorySource{src}, "30m", now)
+	if err != nil {
+		t.Fatalf("fill: %v", err)
+	}
+	if rep.Stored != 1 {
+		t.Fatalf("stored %d rows from the completed bucket, want 1", rep.Stored)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM tao_price_candles WHERE timeframe = '30m' AND ts = ? AND source = ?`,
+		slot, sourceTaostats).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("completed bucket in the archive: %d rows, %v", n, err)
+	}
+	attempts, _, _ := taoHistState.getAttempts("30m")
+	skipped := false
+	for _, a := range attempts {
+		if a.Outcome == "skipped" && strings.Contains(a.Reason, "rate limit") {
+			skipped = true
+		}
+	}
+	if !skipped {
+		t.Fatalf("the quota stop is not on record as a skip: attempts %+v", attempts)
 	}
 }

@@ -317,6 +317,78 @@ func TestFetchCoinbaseTaoWindowKeepsCompletedBucketsOnPageFailure(t *testing.T) 
 	}
 }
 
+// A failed reservation is the attempt's outcome, not a provider quota skip and
+// not success: a local request-log failure must surface as itself, a real quota
+// stop must surface as the quota, and the buckets the fetched pages completed
+// come back with either error so the fill stores them.
+func TestFetchCoinbaseTaoWindowReturnsReservationOutcome(t *testing.T) {
+	taoResetGlobals(t)
+	now := taoTestNow()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		gran, err := strconv.ParseInt(q.Get("granularity"), 10, 64)
+		if err != nil || gran <= 0 {
+			http.Error(w, "granularity", http.StatusBadRequest)
+			return
+		}
+		start, err1 := time.Parse(time.RFC3339, q.Get("start"))
+		end, err2 := time.Parse(time.RFC3339, q.Get("end"))
+		if err1 != nil || err2 != nil {
+			http.Error(w, "range", http.StatusBadRequest)
+			return
+		}
+		var rows [][]float64
+		for ts := start.Unix(); ts <= end.Unix(); ts += gran {
+			rows = append(rows, []float64{float64(ts), 99.5, 100.5, 100, 100.2, 3})
+		}
+		_ = json.NewEncoder(w).Encode(rows)
+	}))
+	defer srv.Close()
+	old := taoCoinbaseBaseURL
+	taoCoinbaseBaseURL = srv.URL + taoEndpointCoinbaseCandles
+	t.Cleanup(func() { taoCoinbaseBaseURL = old })
+
+	missing := taoWindowSlots(t, "4h", now)
+	cases := []struct {
+		name    string
+		fail    error
+		allow   int /* admissions before the failure */
+		wantErr error
+	}{
+		{"first page reservation failed", errTaoReserveFailed, 0, errTaoReserveFailed},
+		{"first page budget spent", errTaoBudgetExhausted, 0, errTaoBudgetExhausted},
+		{"later page reservation failed", errTaoReserveFailed, 1, errTaoReserveFailed},
+		{"later page budget spent", errTaoBudgetExhausted, 1, errTaoBudgetExhausted},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			admitted := 0
+			rerr := fmt.Errorf("%w: disk I/O error", tc.fail)
+			got, _, err := fetchCoinbaseTaoWindow(srv.Client(), "4h", 14400, missing, now, func() error {
+				if admitted >= tc.allow {
+					return rerr
+				}
+				admitted++
+				return nil
+			})
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+			}
+			if tc.allow == 0 {
+				if len(got) != 0 {
+					t.Fatalf("returned %d buckets with no page fetched", len(got))
+				}
+				return
+			}
+			/* one full page is the published 300 hourly rows: 75 complete 4h
+			   buckets, and the bucket cut by the next page stays out */
+			if want := taoCoinbaseMaxCandles / 4; len(got) != want {
+				t.Fatalf("kept %d completed buckets, want %d", len(got), want)
+			}
+		})
+	}
+}
+
 // Kraken serves only the newest 720 rows, whatever since says: one request is
 // all it makes, recent slots are filled, and slots older than that rolling
 // window stay missing for another source. The test lowers the published row cap

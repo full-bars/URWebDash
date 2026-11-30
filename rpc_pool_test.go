@@ -791,7 +791,9 @@ func TestPoolEmptyQuoteUsesTheFirstPublicationNotTheGate(t *testing.T) {
 
 // With the pool still empty and a refill holding the gate, a quote must give
 // up at its own deadline instead of blocking, and must not cool the endpoint
-// down for the caller's deadline.
+// down for the caller's deadline. The quote runs in its own goroutine and the
+// test waits on an independent timeout: a quote that stops observing ctx would
+// otherwise wedge the test at the call and its cleanup would never run.
 func TestPoolQuoteHonoursDeadlineWhilePoolIsEmpty(t *testing.T) {
 	h := newPoolHarness(t, "A", "B")
 	firstDial := make(chan struct{})
@@ -811,13 +813,29 @@ func TestPoolQuoteHonoursDeadlineWhilePoolIsEmpty(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	start := time.Now()
-	_, err := h.pool.quote(ctx)
-	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("quote = %v, want the caller deadline", err)
+	type quoteResult struct {
+		q   rpcQuote
+		err error
 	}
-	if took := time.Since(start); took > time.Second {
-		t.Fatalf("quote waited %s for the connection gate", took)
+	quoted := make(chan quoteResult, 1)
+	start := time.Now()
+	go func() {
+		q, err := h.pool.quote(ctx)
+		quoted <- quoteResult{q, err}
+	}()
+	select {
+	case res := <-quoted:
+		if res.err == nil || !errors.Is(res.err, context.DeadlineExceeded) {
+			t.Fatalf("quote = %v, want the caller deadline", res.err)
+		}
+		if took := time.Since(start); took > time.Second {
+			t.Fatalf("quote waited %s for the connection gate", took)
+		}
+	case <-time.After(3 * time.Second):
+		/* the quote ignored the deadline: unblock it before failing, so the
+		   dial guard and this test's cleanup can run */
+		releaseDials()
+		t.Fatal("quote blocked past the caller's deadline instead of returning")
 	}
 	h.sel.mu.Lock()
 	for url, hs := range h.sel.health {
