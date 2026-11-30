@@ -2471,16 +2471,9 @@ window.URFORMATS['bullets'] = {
 let D = __D__;
 const HIST = __HIST__;
 let PAY = __PAY__;
-/* the page is rendered on the server: if it went out before the cache was warm
-   the payout section has no rows, so ask again and re-render once */
-if (!PAY || !PAY.length) {
-  fetch('/api/payout-stats').then(r => r.json()).then(d => {
-    if (d && d.payments && d.payments.length) {
-      PAY = d.payments;
-      if (typeof renderPayoutRows === 'function') renderPayoutRows();
-    }
-  }).catch(() => {});
-}
+/* the page is rendered on the server, so a cold payout cache arrives as an
+   empty table. refreshPayoutData below asks again when that happens, and the
+   five-minute cycle keeps a tab that stays open from going stale. */
 const TOKENS = {"legacy": {"name": "Legacy", "bg": "#111827", "panel": "#1f2937", "panel2": "#162032", "line": "#374151", "text": "#e5e7eb", "head": "#f9fafb", "muted": "#9ca3af", "faint": "#6b7280", "accent": "#10b981", "accent2": "#f59e0b", "accent3": "#3b82f6", "badge": "#065f46", "radius": "10px", "font": "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif", "mono": "'SF Mono','Fira Code',monospace", "labels": "uppercase", "navw": "220px", "chart": {"type": "area", "c1": "#10b981", "c2": "#f59e0b", "c3": "#3b82f6", "grid": "#1f2937", "tick": "#6b7280", "tension": 0.25, "points": 0}, "note": "The shipped dashboard, unchanged. Keeps the original line charts.", "accents": ["#10b981", "#87FB67", "#ED8FFF", "#638BFC", "#FF6C58", "#aa59f7", "#22D3EE", "#F5B03A", "#c0e635"]}, "hero": {"name": "Hero", "bg": "#0b1220", "panel": "#0d1526", "panel2": "#101a2e", "line": "#26395d", "text": "#e2e8f0", "head": "#eaf1fb", "muted": "#7c8aa5", "faint": "#5b6b88", "accent": "#3b82f6", "accent2": "#8b5cf6", "accent3": "#5fd6a4", "badge": "#12233f", "radius": "14px", "font": "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "uppercase", "navw": "224px", "chart": {"type": "area", "c1": "#3b82f6", "c2": "#8b5cf6", "c3": "#5fd6a4", "grid": "#152039", "tick": "#5b6b88", "tension": 0.35, "points": 0}, "note": "Epoch as the headline, gradient progress, quiet chips.", "accents": ["#638BFC", "#87FB67", "#ED8FFF", "#FF6C58", "#A855F7", "#22D3EE", "#F5B03A", "#c0e635"]}, "console": {"name": "Console", "bg": "#08090b", "panel": "#0d1013", "panel2": "#11161b", "line": "#2d3641", "text": "#c9d1d9", "head": "#f0f6fc", "muted": "#8b98a5", "faint": "#5c6873", "accent": "#3ecf8e", "accent2": "#e3b341", "accent3": "#2f81f7", "badge": "#0f2a22", "radius": "0px", "font": "ui-monospace,SFMono-Regular,Menlo,monospace", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "uppercase", "navw": "210px", "chart": {"type": "bar", "c1": "#3ecf8e", "c2": "#e3b341", "c3": "#2f81f7", "grid": "#161b21", "tick": "#5c6873", "tension": 0, "points": 0}, "note": "Operator console: monospace, hard edges, bars instead of curves.", "accents": ["#87FB67", "#ED8FFF", "#638BFC", "#FF6C58", "#A855F7", "#22D3EE", "#F5B03A", "#c0e635"]}, "urnetwork": {"name": "URnetwork", "bg": "#050505", "panel": "#171717", "panel2": "#1c1c1c", "line": "#383838", "text": "#F8F8F8", "head": "#FFFFFF", "muted": "#989898", "faint": "#606060", "accent": "#ED8FFF", "accent2": "#87FB67", "accent3": "#638BFC", "badge": "#1B119A", "radius": "12px", "font": "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "uppercase", "navw": "228px", "chart": {"type": "line", "c1": "#638BFC", "c2": "#ED8FFF", "c3": "#87FB67", "grid": "#1e1e1e", "tick": "#5A5A5A", "tension": 0.3, "points": 2}, "note": "The house brand: black ground, blue primary, pink and green signals.", "accents": ["#ED8FFF", "#87FB67", "#638BFC", "#FF6C58", "#A855F7", "#22D3EE", "#F5B03A", "#c0e635"]}, "ledger": {"name": "Ledger", "bg": "#261b18", "panel": "#2f221e", "panel2": "#33251f", "line": "#594038", "text": "#f0e5d9", "head": "#fff5e9", "muted": "#cdb3a3", "faint": "#a76e50", "accent": "#df9e73", "accent2": "#f0c5a6", "accent3": "#aa7051", "badge": "#3d2b23", "radius": "6px", "font": "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "uppercase", "navw": "214px", "chart": {"type": "line", "c1": "#df9e73", "c2": "#f0c5a6", "c3": "#a76e50", "grid": "#3a2b25", "tick": "#a76e50", "tension": 0.15, "points": 1}, "note": "Table-first ledger in warm copper. Numbers lead, prose follows.", "accents": ["#F5B03A", "#87FB67", "#ED8FFF", "#638BFC", "#FF6C58", "#ac5df7", "#22D3EE", "#c0e635"]}, "editorial": {"name": "Editorial", "bg": "#17130f", "panel": "#2a231b", "panel2": "#241d16", "line": "#42392e", "text": "#e6dccb", "head": "#f3ead8", "muted": "#bfb29c", "faint": "#6d6252", "accent": "#d9694a", "accent2": "#e98a6c", "accent3": "#a69a86", "badge": "#33261d", "radius": "3px", "font": "Georgia,'Iowan Old Style','Palatino Linotype',serif", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "none", "navw": "226px", "chart": {"type": "bar", "c1": "#d9694a", "c2": "#e98a6c", "c3": "#a69a86", "grid": "#33291f", "tick": "#6d6252", "tension": 0, "points": 0}, "note": "Sentence-led editorial in warm ink and brick, serif throughout.", "accents": ["#FF6C58", "#87FB67", "#ED8FFF", "#638BFC", "#A855F7", "#22D3EE", "#F5B03A", "#c0e635"]}, "tidal": {"name": "Tidal", "bg": "#102522", "panel": "#16302c", "panel2": "#193833", "line": "#31524a", "text": "#e2eee7", "head": "#f2fbf7", "muted": "#a7c2b5", "faint": "#537268", "accent": "#91d6bb", "accent2": "#a8eacb", "accent3": "#8fd0bb", "badge": "#1c3b35", "radius": "8px", "font": "Georgia,serif", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "none", "navw": "222px", "chart": {"type": "area", "c1": "#91d6bb", "c2": "#a8eacb", "c3": "#8fd0bb", "grid": "#1f3c37", "tick": "#49645b", "tension": 0.4, "points": 0}, "note": "Airy weekly journal in deep green, serif, wide margins.", "accents": ["#87FB67", "#ED8FFF", "#638BFC", "#FF6C58", "#b065f8", "#22D3EE", "#F5B03A", "#c0e635"]}, "route": {"name": "Route", "bg": "#211725", "panel": "#2a1d2f", "panel2": "#2e1f33", "line": "#604669", "text": "#f0e7ef", "head": "#fdf4fb", "muted": "#c8afc6", "faint": "#7d5a84", "accent": "#dd9ccd", "accent2": "#e8b6dc", "accent3": "#c8afc6", "badge": "#38263e", "radius": "10px", "font": "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "uppercase", "navw": "216px", "chart": {"type": "bar", "c1": "#dd9ccd", "c2": "#e8b6dc", "c3": "#a06c96", "grid": "#33243a", "tick": "#76557d", "tension": 0, "points": 0}, "note": "Phase-first route with plum reward tiles.", "accents": ["#aa59f7", "#87FB67", "#ED8FFF", "#638BFC", "#FF6C58", "#22D3EE", "#F5B03A", "#c0e635"]}, "orbit": {"name": "Orbit", "bg": "#081a19", "panel": "#0b2120", "panel2": "#0e2725", "line": "#214340", "text": "#d6ebe7", "head": "#f1fffc", "muted": "#6fb5aa", "faint": "#3d6d65", "accent": "#34e0c0", "accent2": "#f0b26b", "accent3": "#a9f5e6", "badge": "#0f3330", "radius": "20px", "font": "ui-rounded,'SF Pro Rounded','Segoe UI',sans-serif", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "uppercase", "navw": "224px", "chart": {"type": "area", "c1": "#34e0c0", "c2": "#6fb5aa", "c3": "#a9f5e6", "grid": "#123330", "tick": "#3c6a63", "tension": 0.45, "points": 3}, "note": "One hero ring drawn to block scale, soft rounded panels, teal and pink.", "accents": ["#22D3EE", "#87FB67", "#ED8FFF", "#638BFC", "#FF6C58", "#A855F7", "#F5B03A", "#c0e635"]}, "timeline": {"name": "Timeline", "bg": "#3a2745", "panel": "#452f52", "panel2": "#28161d", "line": "#6b4b52", "text": "#efdde0", "head": "#fff0f2", "muted": "#b99aa0", "faint": "#a68489", "accent": "#ff9db0", "accent2": "#8fd3c4", "accent3": "#b99aa0", "badge": "#3a1e26", "radius": "4px", "font": "'Avenir Next',Avenir,'Trebuchet MS',sans-serif", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "uppercase", "navw": "218px", "chart": {"type": "bar", "c1": "#ff9db0", "c2": "#8fd3c4", "c3": "#b99aa0", "grid": "#331d24", "tick": "#a68489", "tension": 0, "points": 0}, "note": "Timeline-first in wine and rose; the block track leads.", "accents": ["#ED8FFF", "#87FB67", "#6b91fc", "#FF6C58", "#f978cc", "#22D3EE", "#F5B03A", "#c0e635"]}};
 
 /* ---------- nav ---------- */
@@ -2497,6 +2490,14 @@ function go(name){
   /* the webhook card has to show the stored state, not a blank field */
   if(name==='webhook' && typeof loadWebhook==='function') loadWebhook();
   if(name==='payouts' && typeof renderPayoutReport==='function') renderPayoutReport();
+  if(name==='wallet' && typeof svFill==='function') svFill();
+  /* the bittensor markup is painted only while its section is open, and the
+     mount fills the slots itself when it rebuilds; otherwise the slot inside
+     it can be stale from while the section was closed */
+  if(name==='bittensor'){
+    const painted=typeof renderMountedTheme==='function' && renderMountedTheme();
+    if(!painted && typeof svFill==='function') svFill();
+  }
   if(name==='payouts' && typeof paLoad==='function') paLoad();
   if(name==='markets' && typeof mkOpen==='function') mkOpen();
   if(name==='markets' && typeof taoOpen==='function') taoOpen();
@@ -2526,13 +2527,15 @@ async function fakeRefresh(btn){
     if(!res.ok||d.error) throw new Error(d.error||('HTTP '+res.status));
     await fetch('/api/refresh-epochs',{method:'POST'}).catch(()=>{});
     if(typeof refreshDashData==='function') await refreshDashData();
+    await refreshPayoutData();
     await epLiveStats();
     if(typeof WALLETROWS!=='undefined' && WALLETROWS) await loadAllHistory();
   }catch(e){ err=e.message||'refresh failed'; }
   finally{
     btn.disabled=false;
-    btn.innerHTML=err ? ('\u26a0 '+err) : label;
-    if(err) setTimeout(()=>{ btn.innerHTML=label; }, 2500);
+    /* textContent, not innerHTML: the message comes from an upstream error body */
+    if(err){ btn.textContent='\u26a0 '+err; setTimeout(()=>{ btn.innerHTML=label; }, 2500); }
+    else btn.innerHTML=label;
   }
 }
 
@@ -2717,7 +2720,7 @@ function renderPayoutRows(){
   (PAY||[]).slice(0,40).forEach((p,i)=>{
   const tr=document.createElement('tr');
   tr.innerHTML='<td>'+(i+1)+'</td>'+
-    '<td class="text-right text-green">'+money(p.amount||0)+' '+esc(p.type||'')+'</td>'+
+    '<td class="text-right text-green">'+money(p.amount)+' '+esc(p.type||'')+'</td>'+
     '<td class="text-right text-gray">' + (p.points == null ? '&mdash;' : Number(p.points).toLocaleString()) + '</td>' +
     '<td class="text-right text-gray text-mono">'+(p.bytes?fmtBytes(p.bytes):'&mdash;')+'</td>'+
     '<td class="text-gray">'+((p.pay||p.create||'').slice(0,10))+'</td>'+
@@ -2729,6 +2732,60 @@ function renderPayoutRows(){
 }
 renderPayoutRows();
 renderPayoutSummary();
+
+/* ---- payout refresh ----
+   The server paints PAY into the page, but a tab can stay open for days. The
+   endpoint is re-read on the five-minute cadence the README documents and from
+   the Refresh button, so a new payment appears without a reload. */
+let payoutPolling=false, payoutSig=null, payoutReadAt=0;
+/* /api/payout-stats speaks the coordinator's field names; the injected PAY and
+   the table speak the page's. Read both, so one endpoint's shape cannot blank
+   the table: a missing amount must stay missing, never become $0.00. */
+function payRecord(p){
+  if(!p||typeof p!=='object') return null;
+  const num=v=>(typeof v==='number'&&isFinite(v))?v:null;
+  const pick=(a,b)=>p[a]!=null?p[a]:p[b];
+  return {amount:num(pick('amount','token_amount')),
+    type:pick('type','token_type')||'USDC',
+    chain:pick('chain','blockchain')||'SOL',
+    completed:!!p.completed,
+    create:pick('create','create_time')||'',
+    pay:pick('pay','payment_time')||'',
+    tx:pick('tx','tx_hash')||'',
+    bytes:num(pick('bytes','payout_byte_count')),
+    points:num(pick('points','points_earned'))};
+}
+function payRows(payments){
+  const out=[];
+  (payments||[]).forEach(p=>{ const r=payRecord(p); if(r) out.push(r); });
+  return out;
+}
+function paySignature(rows){
+  /* built by payRows in a fixed key order, so equal data gives an equal string */
+  try{ return JSON.stringify(rows||[]); }catch(_){ return null; }
+}
+/* Due when the last read is older than the documented five minutes. The tick
+   and the tab regaining focus both go through here, so neither doubles up. */
+function payoutDue(now){ return !payoutReadAt || (now||Date.now())-payoutReadAt>=300000; }
+async function refreshPayoutData(){
+  if(payoutPolling) return;
+  payoutPolling=true;
+  try{
+    const res=await fetch('/api/payout-stats',{cache:'no-store'});
+    if(!res.ok) throw new Error('payout stats HTTP '+res.status);
+    const d=await res.json();
+    if(!d||!Array.isArray(d.payments)) throw new Error('invalid payout data');
+    const rows=payRows(d.payments), sig=paySignature(rows);
+    if(payoutSig===null) payoutSig=paySignature(payRows(PAY));
+    payoutReadAt=Date.now();
+    if(sig===payoutSig) return;
+    PAY=rows;
+    payoutSig=sig;
+    if(typeof renderPayoutRows==='function') renderPayoutRows();
+  }catch(_){
+    /* a failed read leaves the last good rows in place, as before */
+  }finally{ payoutPolling=false; }
+}
 
 /* balances live beside the coldkey: respect hideBal and use money() so currency
    conversions and privacy match the rest of the page */
@@ -4379,24 +4436,62 @@ function servedTopHTML(D){
   return out;
 }
 
+/* Replace a container's markup only when the markup changed. A rebuild throws
+   away focus, hover and selection, so a tick that carries the same figures must
+   leave the DOM alone. When a real change does force a rebuild, the control
+   that had focus comes back. */
+function domKey(n){
+  return [n.tagName,n.id||'',n.getAttribute?n.getAttribute('data-sv')||'':'',n.getAttribute?n.getAttribute('onclick')||'':'',
+          n.getAttribute?n.getAttribute('data-tip')||'':'',n.getAttribute?n.getAttribute('href')||'':''].join('\u0001');
+}
+function setHTML(el, html){
+  if(el.__html===html) return false;
+  const a=document.activeElement, keep=(a&&a!==el&&el.contains&&el.contains(a))?domKey(a):null;
+  el.innerHTML=html;
+  el.__html=html;
+  if(keep){
+    const back=Array.from(el.querySelectorAll('*')).find(n=>domKey(n)===keep);
+    /* preventScroll: a data change must not yank the page back to the control */
+    if(back){ try{ back.focus({preventScroll:true}); }catch(_){ try{ back.focus(); }catch(_){} } }
+  }
+  return true;
+}
+/* A slot in a section that is not on screen needs no repaint, but a slot that
+   has never been painted does: a section the user has not opened yet must be
+   ready the first time it is shown. */
+function pageVisible(el){
+  if(el.__html===undefined) return true;
+  const sec=el.closest?el.closest('.section'):null;
+  return !sec||sec.classList.contains('active');
+}
+
 /* Fill every served slot and pop the figures that changed since the last fill. */
 function svFill(){
   const slots=document.querySelectorAll('[data-srvd-slot]');
   if(!slots.length) return;
   if(typeof ctHide==='function') ctHide();
   const prev=window.__srvdPrev||{};
-  const now={};
-  const full=servedPanelHTML(D,true), lean=servedPanelHTML(D,false), top=servedTopHTML(D);
+  const now={}, built={};
+  /* built once per kind, and only for a slot that is actually repainted */
+  const htmlFor=kind=>{
+    const k=kind==='top'?'top':(kind==='lean'?'lean':'full');
+    if(!(k in built)) built[k]=k==='top'?servedTopHTML(D):servedPanelHTML(D,k==='full');
+    return built[k];
+  };
+  let painted=0;
   slots.forEach(el=>{
+    if(!pageVisible(el)) return;
     const kind=el.getAttribute('data-srvd-slot');
-    el.innerHTML=kind==='top'?top:(kind==='lean'?lean:full);
+    setHTML(el, htmlFor(kind));
+    painted++;
     el.querySelectorAll('[data-sv]').forEach(v=>{
       const key=v.getAttribute('data-sv'), val=v.textContent;
       now[key]=val;
       if(prev[key]!==undefined&&prev[key]!==val){ v.classList.remove('ep-grow-flash'); void v.offsetWidth; v.classList.add('ep-grow-flash'); }
     });
   });
-  window.__srvdPrev=now;
+  if(!painted) return;
+  window.__srvdPrev=Object.assign({},prev,now);
   const S=D&&D.served;
   const lu=document.getElementById('last-updated');
   if(lu&&S&&S.block) lu.textContent=svTime(S.block.asOfMillis)+' '+svTz()+' ('+svAgo(S.block.asOfMillis)+')';
@@ -4501,6 +4596,8 @@ function prRowHtml(r){
 }
 function renderPayoutReport(){
   const tb=document.getElementById('pr-table'); if(!tb) return;
+  /* once painted, a closed section is repainted when it opens, not every tick */
+  if(!pageVisible(tb)) return;
   const rows=prRows(D), s=prSummary(D,rows);
   const set=(id,v)=>{ const el=document.getElementById(id); if(el) el.textContent=v; };
   set('pr-alpha-epochs',String(s.alphaEpochs));
@@ -4508,8 +4605,8 @@ function renderPayoutReport(){
   set('pr-alpha-total',s.alphaTotal==null?'—':prNum(s.alphaTotal,4)+' α');
   set('pr-points',prNum(s.points,2));
   set('pr-info',rows.length?rows.length+' epochs, newest first':'No epochs reported yet.');
-  tb.innerHTML=rows.length?rows.map(prRowHtml).join(''):
-    '<tr><td colspan="10" class="text-gray">No epochs reported yet.</td></tr>';
+  setHTML(tb, rows.length?rows.map(prRowHtml).join(''):
+    '<tr><td colspan="10" class="text-gray">No epochs reported yet.</td></tr>');
 }
 /* ---- end payout report ---- */
 
@@ -7932,21 +8029,27 @@ function srcStatusOpen(){ srcStatusRender(); return srcStatusLoad(); }
 function renderMountedTheme(){
   const t=(window.URTHEMES||{})[currentTheme]; if(!t) return;
   const mount=document.getElementById('theme-mount'); if(!mount) return;
-  mount.innerHTML=t.render(D);
-  mount.insertAdjacentHTML('beforeend', '<div data-srvd-slot></div>');
-  svFill();
-  setTimeout(enhanceEpochBar, 0);
-  setTimeout(enhanceOrbit, 0);
-  setTimeout(epWalletBalance, 0);
-  setTimeout(()=>{ const b=document.getElementById('hide-bal'); if(b) b.dataset.hidden=hideBal?'1':'0'; }, 0);
-  setTimeout(epTextTrack, 0);
+  /* the mount lives on the Bittensor section: once it has been painted, a tick
+     while that section is closed must not rebuild it. Opening the section
+     paints it again (go() calls this function). */
+  if(!pageVisible(mount)) return;
+  let html=t.render(D)+'<div data-srvd-slot></div>';
   if(D.epoch&&!D.epoch.known){
-    const warn=document.createElement('div');
-    warn.className='webhook-warning';
-    warn.style.margin='0 0 14px';
-    warn.textContent='No epoch data yet - the coordinator has not been reached, so the epoch figures below are blank, not zero.';
-    mount.insertBefore(warn, mount.firstChild);
+    html='<div class="webhook-warning" style="margin:0 0 14px">No epoch data yet - the coordinator has not been reached, so the epoch figures below are blank, not zero.</div>'+html;
   }
+  const rebuilt=setHTML(mount, html);
+  if(rebuilt) svFill();
+  /* the decorations and timers belong to the markup that was just built */
+  if(rebuilt){
+    setTimeout(enhanceEpochBar, 0);
+    setTimeout(enhanceOrbit, 0);
+    setTimeout(epWalletBalance, 0);
+    setTimeout(()=>{ const b=document.getElementById('hide-bal'); if(b) b.dataset.hidden=hideBal?'1':'0'; }, 0);
+    setTimeout(epTextTrack, 0);
+  }
+  /* the caller fills the served slots when this returns false, so a tick fills
+     them once whichever path the theme mount takes */
+  return rebuilt;
 }
 
 function updateEpochSub(){
@@ -7983,10 +8086,13 @@ async function refreshDashData(){
     }
     updateEpochSub();
     renderPrice();
-    renderMountedTheme();
+    const themePainted=renderMountedTheme();
     renderPayoutReport();
     renderMarkets();
     if(typeof renderTaoMarkets==='function') renderTaoMarkets();
+    /* the theme mount repaints only while its section is open, and fills the
+       slots itself when it rebuilds; otherwise they need their own pass */
+    if(!themePainted) svFill();
     dashRefreshFailed=false;
     showDashRefreshFailed(false);
   }catch(e){
@@ -7998,6 +8104,10 @@ async function refreshDashData(){
 }
 setInterval(()=>{ if(!document.hidden) refreshDashData(); }, 15000);
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden) refreshDashData(); });
+/* paycheck rows do not move at the stats cadence: five minutes, and a tab that
+   was in the background catches up the moment it is shown again */
+setInterval(()=>{ if(!document.hidden&&payoutDue()) refreshPayoutData(); }, 300000);
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&payoutDue()) refreshPayoutData(); });
 
 loadPrefs();
 applyTheme(currentTheme||'legacy');
@@ -8005,6 +8115,8 @@ updateEpochSub();
 /* refresh and back land where you were, not on the first section */
 setTimeout(epLiveStats, 1200);
 setTimeout(refreshDashData, 2000);
+/* a cold start can beat the payout cache; ask once now, then on the cycle */
+if(!PAY||!PAY.length) refreshPayoutData();
 renderPayoutReport();
 (function restoreSection(){
   const fromHash=(location.hash||'').replace('#','');
