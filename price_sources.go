@@ -238,11 +238,24 @@ func clearPendingSourceState(source string, at int64) {
 	}
 }
 
-func getSourceState(db *sql.DB, source string) (sourceState, bool) {
-	s := sourceState{Source: source}
-	err := db.QueryRow(`SELECT state, detail, until, updated_at FROM price_source_state WHERE source = ?`, source).
-		Scan(&s.State, &s.Detail, &s.Until, &s.UpdatedAt)
-	return s, err == nil
+/*
+getSourceState reads one source's stored state. ok is false when no row is
+
+	stored, which is a source never asked; err is a read failure, and a caller
+	must not take it for a missing row: a block hidden by a failed read would
+	let the next automatic run contact a provider that already refused it.
+*/
+func getSourceState(db *sql.DB, source string) (st sourceState, ok bool, err error) {
+	st = sourceState{Source: source}
+	err = db.QueryRow(`SELECT state, detail, until, updated_at FROM price_source_state WHERE source = ?`, source).
+		Scan(&st.State, &st.Detail, &st.Until, &st.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sourceState{Source: source}, false, nil
+	}
+	if err != nil {
+		return sourceState{Source: source}, false, err
+	}
+	return st, true, nil
 }
 
 /*
@@ -250,7 +263,8 @@ sourceGate tells whether one more request to a source is allowed now. A
 
 	stored block stops automatic runs, and only an explicit refresh may try
 	again. A Retry-After wait and the daily and minute budgets hold even
-	for a refresh.
+	for a refresh. A state that cannot be read keeps the source closed: it may
+	hide a block, so no automatic run may spend a request on it.
 */
 func sourceGate(db *sql.DB, source string, refresh bool, now time.Time) (bool, string) {
 	/* a block whose write failed is newer than anything stored: retry that
@@ -261,7 +275,11 @@ func sourceGate(db *sql.DB, source string, refresh bool, now time.Time) (bool, s
 		}
 		clearPendingSourceState(source, st.UpdatedAt)
 	}
-	if st, ok := getSourceState(db, source); ok {
+	st, ok, err := getSourceState(db, source)
+	if err != nil {
+		return false, "source state not readable"
+	}
+	if ok {
 		if st.State == stateUnavailable && !refresh {
 			return false, "unavailable for this install (" + st.Detail + "), set the refresh flag to try again"
 		}
@@ -335,6 +353,22 @@ func noteSourceFailure(db *sql.DB, source string, err error, now time.Time) (sto
 }
 
 /*
+storedSourceState reads one source's state for the page. A read fault is
+
+	reported as an error state, never as a source that was never asked
+*/
+func storedSourceState(db *sql.DB, source string) (sourceState, bool) {
+	if db == nil {
+		return sourceState{}, false
+	}
+	st, ok, err := getSourceState(db, source)
+	if err != nil {
+		return sourceState{Source: source, State: stateError, Detail: "source state not readable"}, true
+	}
+	return st, ok
+}
+
+/*
 priceSourceStates lists every source in priority order for the page. A keyed
 
 	source with no key in this install's environment is "no key", whatever an
@@ -350,10 +384,7 @@ func priceSourceStates(db *sql.DB, getenv func(string) string) []sourceState {
 			out = append(out, sourceState{Source: src.name, State: stateNoKey})
 			continue
 		}
-		st, ok := sourceState{}, false
-		if db != nil {
-			st, ok = getSourceState(db, src.name)
-		}
+		st, ok := storedSourceState(db, src.name)
 		/* a state whose write is still pending is the newest truth: the page
 		   must not show an older state while the gate refuses the source */
 		if pending, pok := pendingSourceState(src.name); pok {
@@ -364,10 +395,7 @@ func priceSourceStates(db *sql.DB, getenv func(string) string) []sourceState {
 		}
 		out = append(out, st)
 	}
-	gecko, ok := sourceState{}, false
-	if db != nil {
-		gecko, ok = getSourceState(db, sourceGecko)
-	}
+	gecko, ok := storedSourceState(db, sourceGecko)
 	if pending, pok := pendingSourceState(sourceGecko); pok {
 		gecko, ok = pending, true
 	}

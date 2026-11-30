@@ -404,8 +404,15 @@ func taostatsRatePages(client *http.Client, key string, q url.Values, windowEnd 
 			page++
 			continue
 		}
-		if body.Pagination.NextPage == nil || *body.Pagination.NextPage <= page {
+		if body.Pagination.NextPage == nil {
 			complete = true /* an explicit terminal page */
+			break
+		}
+		if *body.Pagination.NextPage <= page {
+			/* a page that repeats its own number cannot be read further: no
+			   later page is reachable, so the read stays incomplete and a
+			   bucket cut at this page keeps its samples pending instead of
+			   being priced with the nearest point fetched so far */
 			break
 		}
 		page = *body.Pagination.NextPage

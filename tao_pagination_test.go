@@ -8,10 +8,12 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -169,6 +171,68 @@ func TestTaostatsPagingResumesAfterTheBudgetRefills(t *testing.T) {
 	}
 	if !strings.EqualFold(second[0].Source, sourceTaostats) {
 		t.Fatalf("source = %q", second[0].Source)
+	}
+}
+
+// A page that reports another page follows but does not advance the cursor is
+// a malformed answer, not the end of the window: the read stops with an error,
+// the buckets the earlier pages completed are returned, and the place is kept
+// so the next fill resumes at the page that stalled.
+func TestTaostatsTaoPageThatDoesNotAdvanceIsRejected(t *testing.T) {
+	restCooldowns.reset()
+	taostatsForgetPage("30m")
+	t.Cleanup(func() {
+		restCooldowns.reset()
+		taostatsForgetPage("30m")
+	})
+	const step = int64(1800)
+	now := time.Unix(1_700_100_000, 0) /* exactly a 30m boundary */
+	slotA, slotB, slotD := now.Unix()-3*step, now.Unix()-2*step, now.Unix()-step
+	var pages atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		pages.Add(1)
+		var rows []string
+		at := func(n int) int64 {
+			switch {
+			case page > 1:
+				/* the stalled page jumps to the newest bucket: trusting it
+				   would make the bucket page 1 cut look complete */
+				return slotD + int64(n)
+			case n < 150:
+				return slotA + int64(n)
+			default:
+				return slotB + int64(n-150)
+			}
+		}
+		for i := 0; i < taostatsLimit; i++ {
+			rows = append(rows, fmt.Sprintf(`{"created_at":%q,"price":"2.0"}`,
+				time.Unix(at(i), 0).UTC().Format(time.RFC3339)))
+		}
+		/* every page says page 2 follows, so page 2 cannot advance */
+		_, _ = w.Write([]byte(`{"data":[` + strings.Join(rows, ",") + `],"pagination":{"next_page":2}}`))
+	}))
+	t.Cleanup(srv.Close)
+	old := taostatsPriceURL
+	taostatsPriceURL = srv.URL
+	t.Cleanup(func() { taostatsPriceURL = old })
+
+	got, _, err := fetchTaostatsTaoWindow(srv.Client(), "k", "30m", step, []int64{slotA, slotB, slotD}, now,
+		func() error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "does not advance") {
+		t.Fatalf("err = %v, want the stalled cursor named", err)
+	}
+	if pages.Load() != 2 {
+		t.Fatalf("pages asked = %d, want the stalled page read once", pages.Load())
+	}
+	/* the stalled page is not trusted: only the bucket page 1 completed is
+	   kept, and the bucket it cut stays out */
+	if len(got) != 1 || got[0].T != slotA {
+		t.Fatalf("returned %+v, want only the completed bucket %d", got, slotA)
+	}
+	/* the place is kept, so the next fill resumes at the stalled page */
+	if page, _, _, _, _ := taostatsResume("30m", slotA, slotD+step-1); page != 2 {
+		t.Fatalf("resume = page %d, want the stalled page kept", page)
 	}
 }
 

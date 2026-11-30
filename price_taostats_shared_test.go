@@ -191,6 +191,7 @@ func TestTaostatsRatePagesTerminalPageAndRepeatedPage(t *testing.T) {
 	}{
 		{"explicit terminal page", full + `,"pagination":{"next_page":null}}`, 4000, false},
 		{"repeated page", full + `}`, 0, true},
+		{"repeated page with a cursor", full + `,"pagination":{"next_page":2}}`, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var pages atomic.Int32

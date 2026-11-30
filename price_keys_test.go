@@ -163,7 +163,7 @@ func envOf(m map[string]string) func(string) string { return func(k string) stri
 
 func stateOf(t *testing.T, db *sql.DB, source string) sourceState {
 	t.Helper()
-	st, _ := getSourceState(db, source)
+	st, _, _ := getSourceState(db, source)
 	return st
 }
 

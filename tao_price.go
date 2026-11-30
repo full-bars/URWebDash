@@ -1967,10 +1967,22 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 			page++
 			break
 		}
-		if body.Pagination.NextPage == nil || *body.Pagination.NextPage <= page {
+		if body.Pagination.NextPage == nil {
 			/* an explicit terminal page: the rows reach the window end */
 			complete = true
 			break
+		}
+		if *body.Pagination.NextPage <= page {
+			/* a page that says another page follows without advancing the
+			   cursor cannot be read further, and this page may be cut:
+			   treating it as terminal would store a bucket cut at it as a
+			   closed price. Only the pages before it are trusted: they are
+			   kept with the place, and the cut bucket stays out so a later
+			   fill can retry it. */
+			kept := rows[:len(rows)-len(body.Data)]
+			taostatsSavePage(tf, gen, taostatsPage{from: from, to: to, page: page, rows: kept})
+			return taostatsPriceCandles(kept, tf, step, now, false), time.Since(start),
+				fmt.Errorf("taostats tao price history: page %d does not advance past next_page %d", page, *body.Pagination.NextPage)
 		}
 		page = *body.Pagination.NextPage
 	}
