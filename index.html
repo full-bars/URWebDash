@@ -6085,21 +6085,36 @@ function mkDownload(){
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),0);
 }
+/* A stored-data read that outlives the deadline is abandoned: the abort
+   covers the body as well as the headers, so a response that stalls mid-body
+   rejects instead of holding a panel's in-flight slot past the next tick.
+   The archive, the price cache and the trade-mix reads all go through here. */
+let STORED_READ_DEADLINE=15000;
+function panelRead(url){
+  let ctl=null;
+  if(typeof AbortController==='function') ctl=new AbortController();
+  let timer=0;
+  const read=fetch(url,{cache:'no-store',signal:ctl?ctl.signal:undefined})
+    .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)));
+  const late=new Promise((_,reject)=>{
+    timer=setTimeout(()=>{ if(ctl) ctl.abort(); reject(new Error('stored read timed out')); },STORED_READ_DEADLINE);
+  });
+  return Promise.race([read,late]).finally(()=>{ clearTimeout(timer); });
+}
 /* The archive for the range and the hourly candles for the 24h high and
    low. The cache is asked only when the archive has no candle for the range.
    The two archive reads are independent: a failed hourly summary must not
    discard the range's own archive, and a failed range archive must not hide
-   the hourly strip. A dashboard tick that lands while a load for the same
-   range is still in flight must not restart it: the restart bumps MK.seq and
-   throws away the answer the first read is about to deliver. A changed range
-   still supersedes. */
+   the hourly strip. The hourly summary is additive, so it never holds the
+   range's own read, its paint or the in-flight slot. A dashboard tick that
+   lands while a load for the same range is still in flight must not restart
+   it: the restart bumps MK.seq and throws away the answer the first read is
+   about to deliver. A changed range still supersedes. */
 let MK_LOAD_PENDING=null, MK_LOAD_PENDING_RANGE='';
 function mkLoad(){
   const range=MK_RANGE, R=MK_RANGES[range], seq=++MK.seq;
-  const get=u=>fetch(u,{cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)));
-  const tfs=R.tf==='1h'?['1h']:[R.tf,'1h'];
   MK.hiloErr='';
-  const load=tf=>get('/api/price-archive?timeframe='+tf)
+  const load=tf=>panelRead('/api/price-archive?timeframe='+tf)
     .then(d=>{
       if(seq!==MK.seq) return false;
       if(!d||d.timeframe!==tf||!Array.isArray(d.candles)) throw new Error('bad archive');
@@ -6112,16 +6127,17 @@ function mkLoad(){
       if(tf==='1h'&&R.tf!=='1h') MK.hiloErr='Could not load the hourly intervals.';
       return false;
     });
-  const req=Promise.all(tfs.map(load))
+  let shown=false;
+  const req=load(R.tf)
     .then(ok=>{
       if(seq!==MK.seq) return;
-      if(!ok[0]){
+      if(!ok){
         MK.err='Could not load the price archive.';
         return;
       }
       MK.err='';
       if(mkView(range,mkNow()).source==='archive') return;
-      return get('/api/price-history?range='+R.hist).then(p=>{
+      return panelRead('/api/price-history?range='+R.hist).then(p=>{
         if(seq!==MK.seq) return;
         if(Array.isArray(p)) MK.hist[R.hist]=p;
       }).catch(()=>{
@@ -6132,11 +6148,16 @@ function mkLoad(){
     .then(()=>{
       if(seq!==MK.seq) return;
       MK.loadedAt=Date.now();
-      if(seq===MK.seq) mkRender();
+      shown=true;
+      mkRender();
     })
     .finally(()=>{ if(MK_LOAD_PENDING===req){ MK_LOAD_PENDING=null; MK_LOAD_PENDING_RANGE=''; } });
+  /* the summary repaints only once the range's own read has painted */
+  const hourly=R.tf==='1h'?Promise.resolve(true):load('1h').then(()=>{
+    if(shown&&seq===MK.seq) mkRender();
+  });
   MK_LOAD_PENDING=req; MK_LOAD_PENDING_RANGE=range;
-  return req;
+  return Promise.all([req,hourly]);
 }
 /* One live read per feed. A read that outlives the deadline is abandoned so a
    stalled request cannot hold the five-second tick forever; an answer that
@@ -6504,13 +6525,14 @@ function tfPointer(e){
   if(best!==TF.idx||TF.gap>=0) tfFocus(best);
 }
 /* The tick may not restart a read that is still in flight for the same window:
-   the restart would be given the newer sequence and the first answer dropped. */
+   the restart would be given the newer sequence and the first answer dropped.
+   A read that outlives STORED_READ_DEADLINE is abandoned, so a stalled body
+   releases the slot and the next tick or window click can retry. */
 let TF_LOAD_PENDING=null, TF_LOAD_PENDING_KEY='';
 function tfLoadKey(){ return TF.win+'|'+TF.hours; }
 function tfLoad(){
   const seq=++TF.seq, win=TF.win, hours=TF.hours;
-  const req=fetch('/api/trade-flow?window='+win+'&hours='+hours,{cache:'no-store'})
-    .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
+  const req=panelRead('/api/trade-flow?window='+win+'&hours='+hours)
     .then(d=>{
       /* a throw here must land in the catch below, not skip the render */
       if(!d||d.window!==win||!Array.isArray(d.history)) throw new Error('bad trade flow');
@@ -7404,14 +7426,15 @@ function taoArchCommit(tf,issue,d){
   TAO.archAt[tf]=Date.now();
   return true;
 }
-/* The tick may not restart a read that is still in flight for the same range. */
+/* The tick may not restart a read that is still in flight for the same range.
+   A read that outlives STORED_READ_DEADLINE is abandoned, so a stalled body
+   releases the slot and a later range click or tick can retry. */
 let TAO_LOAD_PENDING=null, TAO_LOAD_PENDING_RANGE='';
 function taoLoad(){
   const R=TAO_RANGES[TAO_RANGE], seq=++TAO.seq;
   if(!R) return Promise.resolve();
   const issue=taoArchIssue();
-  const req=fetch('/api/tao-archive?timeframe='+R.tf,{cache:'no-store'})
-    .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
+  const req=panelRead('/api/tao-archive?timeframe='+R.tf)
     .then(d=>{
       if(seq!==TAO.seq) return;
       if(!d||!Array.isArray(d.candles)||(d.timeframe&&d.timeframe!==R.tf)) throw new Error('bad tao archive');
