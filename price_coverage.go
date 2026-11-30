@@ -63,6 +63,16 @@ func ensureCoverageSchema(db *sql.DB) error {
 			checked_at INTEGER NOT NULL,
 			PRIMARY KEY (timeframe, ts, source)
 		)`,
+		/* a source returned a row for this interval start that the archive
+		   refused: the start stays askable, but the source is asked for it
+		   only after the starts it has never rejected */
+		`CREATE TABLE IF NOT EXISTS price_slot_rejections (
+			timeframe TEXT NOT NULL,
+			ts INTEGER NOT NULL,
+			source TEXT NOT NULL,
+			rejected_at INTEGER NOT NULL,
+			PRIMARY KEY (timeframe, ts, source)
+		)`,
 	} {
 		if _, err := db.Exec(stmt); err != nil {
 			return fmt.Errorf("price coverage schema: %w", err)
@@ -261,6 +271,98 @@ type fillWindow struct {
 
 func (w fillWindow) slots() int { return int((w.To-w.From)/w.Step) + 1 }
 
+/* slotRejections returns, per start, when this source last had a row refused */
+func slotRejections(db *sql.DB, source, tf string, from, to int64) map[int64]int64 {
+	out := map[int64]int64{}
+	if db == nil {
+		return out
+	}
+	rows, err := db.Query(`SELECT ts, rejected_at FROM price_slot_rejections
+		WHERE source = ? AND timeframe = ? AND ts >= ? AND ts <= ?`, source, tf, from, to)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ts, at int64
+		if rows.Scan(&ts, &at) == nil {
+			out[ts] = at
+		}
+	}
+	return out
+}
+
+/*
+noteSlotRejections records the starts this source returned a row for that the
+
+	archive refused. The start stays missing, so the source may be asked again,
+	but only after the starts it has never rejected: a source with a small daily
+	allowance must not spend it retrying the same rows.
+*/
+func noteSlotRejections(db *sql.DB, source, tf string, starts []int64, at time.Time) {
+	if db == nil || len(starts) == 0 {
+		return
+	}
+	for _, ts := range starts {
+		_, _ = db.Exec(`INSERT INTO price_slot_rejections (timeframe, ts, source, rejected_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT(timeframe, ts, source) DO UPDATE SET rejected_at = excluded.rejected_at`,
+			tf, ts, source, at.Unix())
+	}
+	/* only the retry order of the current window matters */
+	_, _ = db.Exec(`DELETE FROM price_slot_rejections WHERE rejected_at < ?`, at.Add(-30*24*time.Hour).Unix())
+}
+
+/*
+orderGapsForSource puts the gaps holding a start this source has never rejected
+
+	first, then the ones it rejected longest ago. A start a source rejected is
+	still askable, but it must not spend the source's small daily allowance
+	ahead of a start the source has not answered for yet.
+*/
+func orderGapsForSource(db *sql.DB, source, tf string, gaps []gapRun) []gapRun {
+	if len(gaps) < 2 {
+		return gaps
+	}
+	from, to := gaps[0].From, gaps[0].To
+	for _, g := range gaps[1:] {
+		if g.From < from {
+			from = g.From
+		}
+		if g.To > to {
+			to = g.To
+		}
+	}
+	rej := slotRejections(db, source, tf, from, to)
+	step := candleSteps[tf]
+	if step <= 0 {
+		return gaps
+	}
+	keys := make(map[int64]int64, len(gaps))
+	for _, g := range gaps {
+		var oldest int64
+		for ts := g.From; ts <= g.To; ts += step {
+			at, seen := rej[ts]
+			if !seen {
+				oldest = 0 /* a start this source never rejected */
+				break
+			}
+			if oldest == 0 || at < oldest {
+				oldest = at
+			}
+		}
+		keys[g.From] = oldest
+	}
+	out := append([]gapRun(nil), gaps...)
+	sort.SliceStable(out, func(i, j int) bool {
+		ki, kj := keys[out[i].From], keys[out[j].From]
+		if ki != kj {
+			return ki < kj
+		}
+		return out[i].From < out[j].From
+	})
+	return out
+}
+
 /* errGateClosed means a request was not sent: no budget, a block, or a Retry-After wait */
 var errGateClosed = errors.New("source gate closed")
 
@@ -362,6 +464,12 @@ runGapFill fills the gaps of every timeframe once. It reads local coverage
 	for it is recorded and the next source is tried. A source that hits a
 	block, a 429 or its budget is skipped for the rest of the run, and the run
 	falls through to the next source without a retry.
+
+	The sources are asked one at a time, and each source's gaps are ordered for
+	it: the gaps holding a start it has never rejected come first, then the ones
+	it rejected longest ago. A start a source rejected stays askable, but it
+	cannot spend the source's small daily allowance ahead of a start the source
+	has not answered for yet.
 */
 func runGapFill(db *sql.DB, sources []gapSource, now func() time.Time, sleep func(time.Duration)) (gapFillRun, error) {
 	run := gapFillRun{Stored: map[string]int{}, Disabled: map[string]string{}}
@@ -380,29 +488,27 @@ func runGapFill(db *sql.DB, sources []gapSource, now func() time.Time, sleep fun
 			errs = append(errs, err)
 			continue
 		}
-		for _, g := range gaps {
-			/* the starts of this run that no source has filled yet */
-			missing := map[int64]bool{}
-			for ts := g.From; ts <= g.To; ts += candleSteps[tf] {
-				missing[ts] = true
+		for _, s := range sources {
+			if _, off := run.Disabled[s.name]; off || !s.timeframes[tf] {
+				continue
 			}
-			for _, s := range sources {
-				if len(missing) == 0 {
+			for _, g := range orderGapsForSource(db, s.name, tf, gaps) {
+				if _, off := run.Disabled[s.name]; off {
 					break
 				}
-				if _, off := run.Disabled[s.name]; off || !s.timeframes[tf] || containsStr(g.Checked, s.name) {
+				if containsStr(g.Checked, s.name) {
 					continue
+				}
+				missing := map[int64]bool{}
+				for ts := g.From; ts <= g.To; ts += candleSteps[tf] {
+					missing[ts] = true
 				}
 				for _, w := range splitWindows(tf, missing, s.maxSlotsFor(tf)) {
 					if _, off := run.Disabled[s.name]; off {
 						break
 					}
-					got, err := fillOne(db, s, w, now, sleep, &run)
-					if err != nil {
+					if _, err := fillOne(db, s, w, now, sleep, &run); err != nil {
 						errs = append(errs, err)
-					}
-					for ts := range got {
-						delete(missing, ts)
 					}
 				}
 			}
@@ -574,6 +680,7 @@ func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep 
 		for _, ts := range res.Rejected {
 			rejected[ts] = true
 		}
+		var rejectedStarts []int64
 		for ts := w.From; ts <= w.To; ts += w.Step {
 			/* a returned row is not a "no row" answer, even when the archive
 			   refused it: it must stay askable, not be recorded as checked.
@@ -583,7 +690,14 @@ func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep 
 				_, _ = db.Exec(`INSERT OR IGNORE INTO price_slot_checks (timeframe, ts, source, checked_at) VALUES (?, ?, ?, ?)`,
 					w.TF, ts, s.name, at)
 			}
+			if rejected[ts] {
+				rejectedStarts = append(rejectedStarts, ts)
+			}
 		}
+		/* the start stays askable, but this source is asked for it only after
+		   the starts it has never rejected: a small daily allowance must not
+		   be spent retrying the same rows ahead of a new gap */
+		noteSlotRejections(db, s.name, w.TF, rejectedStarts, now())
 		setSourceState(db, sourceState{Source: s.name, State: stateOK, UpdatedAt: at})
 		noteCoverageSuccess(db, s.name, w.TF, now())
 		return got, nil

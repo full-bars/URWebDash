@@ -865,6 +865,65 @@ func serverFrameBytes(fin bool, op byte, p []byte) []byte {
 	return append(hdr, p...)
 }
 
+/* wsUpgradeHead writes a valid 101 for the request's key, without the final blank line */
+func wsUpgradeHead(r *http.Request) string {
+	sum := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + wsGUID))
+	return "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+		base64.StdEncoding.EncodeToString(sum[:]) + "\r\n"
+}
+
+// The upgrade response headers are read before the frame reader's message cap
+// applies, so a peer cannot make the dial allocate an unbounded header block.
+func TestWSDialCapsUpgradeResponseHeaders(t *testing.T) {
+	big := strings.Repeat("a", wsMaxHeaderBytes+1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = rw.WriteString(wsUpgradeHead(r) + "X-Big: " + big + "\r\n\r\n")
+		_ = rw.Flush()
+		time.Sleep(200 * time.Millisecond)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := wsDial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), 10*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "response headers over") {
+		t.Fatalf("err = %v, want the header cap to refuse the upgrade", err)
+	}
+}
+
+// The cap covers the headers only: a frame the server sends right behind them
+// stays buffered for the frame reader.
+func TestWSDialKeepsFramesBufferedBehindTheHeaders(t *testing.T) {
+	payload := []byte(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = rw.WriteString(wsUpgradeHead(r) + "\r\n")
+		_, _ = rw.Write(serverFrameBytes(true, wsOpText, payload))
+		_ = rw.Flush()
+		time.Sleep(200 * time.Millisecond)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := wsDial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), 10*time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer c.close()
+	msg, err := c.readMessage()
+	if err != nil || string(msg) != string(payload) {
+		t.Fatalf("frame = %q, %v; want the buffered frame read after the headers", msg, err)
+	}
+}
+
 /* ---------- source labelling, in the page ---------- */
 
 func TestRPCSourceLabels(t *testing.T) {

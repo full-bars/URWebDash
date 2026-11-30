@@ -226,9 +226,17 @@ func sourceGate(db *sql.DB, source string, refresh bool, now time.Time) (bool, s
 noteSourceFailure stores what a failed request means for the next start and
 
 	tells whether the run must stop. A 429 or a block stops the run, any other
-	failure only skips that interval.
+	failure only skips that interval. A request skipped inside a shared host
+	cooldown is a rate limit too: the wait is already running, so the source
+	stops for the run with that same end.
 */
 func noteSourceFailure(db *sql.DB, source string, err error, now time.Time) (stop bool) {
+	var rl *restRateLimitedError
+	if errors.As(err, &rl) {
+		setSourceState(db, sourceState{Source: source, State: stateRateLimited, Detail: rl.Error(),
+			Until: rl.Until.Unix(), UpdatedAt: now.Unix()})
+		return true
+	}
 	var fe *sourceFetchError
 	if !errors.As(err, &fe) {
 		setSourceState(db, sourceState{Source: source, State: stateError, Detail: err.Error(), UpdatedAt: now.Unix()})
