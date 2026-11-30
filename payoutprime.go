@@ -47,6 +47,7 @@ func primePayoutCache(token string) (bool, error) {
 		payoutPrimeMu.Unlock()
 	}()
 
+	started := time.Now()
 	resp, err := payoutSource(token)
 	if err != nil {
 		payoutCacheMu.Lock()
@@ -62,34 +63,17 @@ func primePayoutCache(token string) (bool, error) {
 	}
 
 	/* points and reliability are a separate endpoint; the payout table is still
-	   worth showing without them */
-	pointsByPayment := map[string]float64{}
-	reliabilityByPayment := map[string]float64{}
-	var totalPoints float64
-	if pointEntries, perr := fetchPoints(token); perr == nil {
-		for _, pe := range pointEntries {
-			pointsByPayment[pe.AccountPaymentID] += float64(pe.PointValue) / 1e6
-			totalPoints += float64(pe.PointValue) / 1e6
-			if pe.Event == "payout_reliability" {
-				reliabilityByPayment[pe.AccountPaymentID] += float64(pe.PointValue) / 1e6
-			}
-		}
-	}
-	for i := range resp.AccountPayments {
-		p := &resp.AccountPayments[i]
-		p.PointsEarned = pointsByPayment[p.PaymentID]
-		p.ReliabilityPts = reliabilityByPayment[p.PaymentID]
+	   worth showing without them, and a failure carries the last known figures
+	   forward instead of zeroing them */
+	entries, perr := fetchPoints(token)
+	totalPoints := applyPoints(resp.AccountPayments, entries, perr == nil)
+	if !storePayoutCache(resp.AccountPayments, totalPoints, started) {
+		/* a fetch that began earlier landed after a newer one: keep the newer */
+		return true, nil
 	}
 
 	fmt.Printf("[payout] prime: %d payments from %s\n", len(resp.AccountPayments),
 		map[bool]string{true: "fixture", false: "coordinator"}[strings.TrimSpace(os.Getenv("PAYOUT_FIXTURE_FILE")) != ""])
-	payoutCacheMu.Lock()
-	payoutCache = resp.AccountPayments
-	payoutCacheTime = time.Now()
-	payoutLastError = ""
-	payoutLastUpdate = time.Now().UTC().Format(time.RFC3339)
-	payoutLastPoints = totalPoints
-	payoutCacheMu.Unlock()
 
 	/* Seed the store, never announce from it. The prime runs at startup and
 	   re-reads the whole payment list, so announcing here turns every restart
@@ -101,6 +85,66 @@ func primePayoutCache(token string) (bool, error) {
 	}
 	syncPayoutNotifyStore(resp.AccountPayments, false)
 	return true, nil
+}
+
+/*
+applyPoints fills each payment's points and reliability from the points
+endpoint's answer and returns the total. When ok is false the endpoint failed:
+the previous cache's figures are carried forward by payment id, so a transient
+failure does not turn a section that already had correct numbers into zeros.
+*/
+func applyPoints(payments []payoutRecord, entries []pointEntry, ok bool) float64 {
+	if !ok {
+		payoutCacheMu.RLock()
+		prev := make(map[string]payoutRecord, len(payoutCache))
+		for _, p := range payoutCache {
+			prev[p.PaymentID] = p
+		}
+		total := payoutLastPoints
+		payoutCacheMu.RUnlock()
+		for i := range payments {
+			if old, found := prev[payments[i].PaymentID]; found {
+				payments[i].PointsEarned = old.PointsEarned
+				payments[i].ReliabilityPts = old.ReliabilityPts
+			}
+		}
+		return total
+	}
+	pointsByPayment := make(map[string]float64)
+	reliabilityByPayment := make(map[string]float64)
+	var total float64
+	for _, pe := range entries {
+		pointsByPayment[pe.AccountPaymentID] += float64(pe.PointValue) / 1e6
+		total += float64(pe.PointValue) / 1e6
+		if pe.Event == "payout_reliability" {
+			reliabilityByPayment[pe.AccountPaymentID] += float64(pe.PointValue) / 1e6
+		}
+	}
+	for i := range payments {
+		payments[i].PointsEarned = pointsByPayment[payments[i].PaymentID]
+		payments[i].ReliabilityPts = reliabilityByPayment[payments[i].PaymentID]
+	}
+	return total
+}
+
+/*
+storePayoutCache installs a fetched payment list and reports whether it did.
+started is when that fetch began: a slow fetch whose answer lands after a newer
+one must not replace the newer list and mark it fresh.
+*/
+func storePayoutCache(payments []payoutRecord, points float64, started time.Time) bool {
+	payoutCacheMu.Lock()
+	defer payoutCacheMu.Unlock()
+	if !payoutCacheTime.IsZero() && started.Before(payoutCacheTime) {
+		return false
+	}
+	now := time.Now()
+	payoutCache = payments
+	payoutCacheTime = now
+	payoutLastError = ""
+	payoutLastUpdate = now.UTC().Format(time.RFC3339)
+	payoutLastPoints = points
+	return true
 }
 
 // startPayoutPrimer keeps the cache warm for as long as the server runs. The
