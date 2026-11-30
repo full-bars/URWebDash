@@ -7,6 +7,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -292,8 +293,8 @@ func TestTaoSourceStateGainsTheSubSecondStamp(t *testing.T) {
 }
 
 // A reservation that cannot be written is a local database failure: the fill
-// reports it, keeps the buckets the fetched pages completed, and does not cool
-// the provider down or call the budget spent.
+// reports it with the partial report, keeps the buckets the fetched pages
+// completed, and does not cool the provider down or call the budget spent.
 func TestTaoFillReportsAReservationWriteFailure(t *testing.T) {
 	taoResetGlobals(t)
 	db := taoTestDB(t)
@@ -322,8 +323,10 @@ func TestTaoFillReportsAReservationWriteFailure(t *testing.T) {
 		},
 	}
 	rep, ferr := fillTaoTimeframe(db, nil, []taoHistorySource{src}, "30m", now)
-	if ferr != nil {
-		t.Fatalf("fill: %v", ferr)
+	/* the completed bucket is stored, and the local failure still comes back
+	   with the partial report: the warmer must not read it as a clean finish */
+	if !errors.Is(ferr, errTaoReserveFailed) {
+		t.Fatalf("fill: %v, want the local reservation failure", ferr)
 	}
 	if rep.Stored != 1 {
 		t.Fatalf("stored = %d, want the completed bucket kept", rep.Stored)
@@ -352,5 +355,51 @@ func TestTaoFillReportsAReservationWriteFailure(t *testing.T) {
 	}
 	if _, blocked := restCooldowns.blocked("taostats.example", now); blocked {
 		t.Fatal("a local write failure parked the provider host")
+	}
+}
+
+// A storage failure after an earlier page was stored comes back with the
+// partial report too: the stored bucket is kept, and the progress already made
+// does not hide the failure from the warmer.
+func TestTaoFillReturnsAStorageFailureAfterPartialProgress(t *testing.T) {
+	taoResetGlobals(t)
+	db := taoTestDB(t)
+	now := time.Unix(1_700_100_000, 0)
+	missing := taoWindowSlots(t, "30m", now)
+	slotA, slotB := missing[0], missing[1]
+	src := func(id string, slot int64, breakWrites bool) taoHistorySource {
+		return taoHistorySource{
+			ID: id, Source: sourceTaostats, Endpoint: "/" + id,
+			Kind: taoKindPriceSample, Verified: true, ClosedFinal: true,
+			PerMinLimit: 30, MaxSlotsPerCall: 10,
+			SupportsTF: func(string) bool { return true },
+			Fetch: func(client *http.Client, tf string, step int64, _ []int64, at time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+				if err := admit(); err != nil {
+					return nil, 0, err
+				}
+				if breakWrites {
+					/* the database starts refusing writes after the first page */
+					if _, err := db.Exec(`CREATE TRIGGER deny_candle_writes BEFORE INSERT ON tao_price_candles
+						BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`); err != nil {
+						return nil, 0, err
+					}
+				}
+				return []taoCandle{{
+					T: slot, Timeframe: tf, Source: sourceTaostats, Endpoint: "/" + id,
+					Kind: taoKindPriceSample, Open: 1, High: 1, Low: 1, Close: 1, FetchedAt: at.Unix(),
+				}}, 0, nil
+			},
+		}
+	}
+	rep, err := fillTaoTimeframe(db, nil, []taoHistorySource{src("a", slotA, false), src("b", slotB, true)}, "30m", now)
+	if err == nil || !strings.Contains(err.Error(), "disk I/O error") {
+		t.Fatalf("fill err = %v, want the storage failure returned with the partial report", err)
+	}
+	if rep.Stored != 1 {
+		t.Fatalf("stored = %d, want the first page's bucket kept", rep.Stored)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM tao_price_candles WHERE timeframe = '30m' AND ts = ?`, slotA).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("first bucket in the archive: %d rows, %v", n, err)
 	}
 }

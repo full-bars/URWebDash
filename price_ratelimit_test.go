@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -111,7 +113,9 @@ func TestTaostatsMinuteBudgetRecovers(t *testing.T) {
 }
 
 // A 429 from Taostats makes it unavailable for the run: no retry, the
-// Retry-After is stored, and GeckoTerminal fills the gap.
+// Retry-After is stored, and GeckoTerminal fills the gap. GeckoTerminal runs on
+// its own host here: a Taostats 429 parks the Taostats host in the shared
+// registry, and the fixture's one server would otherwise be that same host.
 func TestTaostats429FallsThrough(t *testing.T) {
 	hourlyWindow(t)
 	db := priceArchiveDB(t)
@@ -119,13 +123,28 @@ func TestTaostats429FallsThrough(t *testing.T) {
 		ts: func(*http.Request) (int, http.Header, []byte) {
 			return 429, http.Header{"Retry-After": {"30"}}, []byte(`{"message":"Too Many Requests"}`)
 		},
-		gk: geckoHourReply,
 	}
 	startSourceServer(t, srv)
+	gkHits := atomic.Int32{}
+	gk := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gkHits.Add(1)
+		status, h, body := geckoHourReply(r)
+		for k, v := range h {
+			w.Header()[k] = v
+		}
+		if status != 0 {
+			w.WriteHeader(status)
+		}
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(gk.Close)
+	oldGK := ohlcvBaseURL
+	ohlcvBaseURL = gk.URL + "/gk/ohlcv/"
+	t.Cleanup(func() { ohlcvBaseURL = oldGK })
 	storeHours(t, db, allButHours(7, 9)...)
 	run := fillWith(t, db, map[string]string{"TAOSTATS_API_KEY": tsKey}, &clock{keysNow})
-	if srv.countPrefix("/ts/") != 1 || srv.countPrefix("/gk/") != 2 {
-		t.Fatalf("requests: %v", srv.paths())
+	if srv.countPrefix("/ts/") != 1 || gkHits.Load() != 2 {
+		t.Fatalf("requests: %v gecko=%d", srv.paths(), gkHits.Load())
 	}
 	if _, off := run.Disabled[sourceTaostats]; !off {
 		t.Errorf("taostats not skipped for the run: %v", run.Disabled)

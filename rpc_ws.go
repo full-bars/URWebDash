@@ -82,6 +82,35 @@ func (e *rpcError) Error() string {
 	return fmt.Sprintf("rpc error %d", e.Code)
 }
 
+/* the largest upgrade response header block accepted, status line included */
+const wsMaxHeaderBytes = 64 << 10
+
+/* wsHeaderCap bounds the bytes the upgrade parser may read from the socket */
+type wsHeaderCap struct {
+	r io.Reader
+	/* bytes left under the cap, negative once it is lifted */
+	left int
+}
+
+var errWSHeaderTooLarge = fmt.Errorf("websocket upgrade: response headers over %d bytes", wsMaxHeaderBytes)
+
+func (h *wsHeaderCap) Read(p []byte) (int, error) {
+	if h.left == 0 {
+		return 0, errWSHeaderTooLarge
+	}
+	if h.left > 0 && len(p) > h.left {
+		p = p[:h.left]
+	}
+	n, err := h.r.Read(p)
+	if h.left > 0 {
+		h.left -= n
+	}
+	return n, err
+}
+
+/* lift removes the cap: only the upgrade headers are bounded, never the frames */
+func (h *wsHeaderCap) lift() { h.left = -1 }
+
 type wsConn struct {
 	conn    net.Conn
 	br      *bufio.Reader
@@ -197,7 +226,18 @@ func (c *wsConn) upgrade(u *url.URL) error {
 	if _, err := io.WriteString(c.conn, req); err != nil {
 		return err
 	}
-	resp, err := http.ReadResponse(c.br, &http.Request{Method: "GET"})
+	/* the response headers are read before the frame reader's message cap can
+	   apply, and the standard parser puts no practical bound on them: a peer
+	   that never ends its header block could make the process allocate it all
+	   before the dial deadline. The cap covers the status line and the headers
+	   only; whatever the parser read past them stays buffered for the frames. */
+	capped := &wsHeaderCap{r: c.br, left: wsMaxHeaderBytes}
+	br := bufio.NewReader(capped)
+	resp, err := http.ReadResponse(br, &http.Request{Method: "GET"})
+	/* the frame reader takes over this buffer, and the cap is lifted before
+	   anything past the headers is read */
+	c.br = br
+	capped.lift()
 	if err != nil {
 		return err
 	}

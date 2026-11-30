@@ -2274,7 +2274,7 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 
 	tried := map[string]bool{}
 	seenSkip := map[string]bool{}
-	var lastErr, covErr error
+	var lastErr, covErr, localErr error
 
 	for len(missing) > 0 {
 		remaining := make([]taoHistorySource, 0, len(sources))
@@ -2346,7 +2346,10 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 			}
 			added, serr := storeTaoCandles(db, tf, step, candles, now)
 			if serr != nil {
-				lastErr = serr
+				/* a local write: kept apart from the provider failures, so the
+				   partial report this fill returns still carries it even though
+				   an earlier page was stored */
+				lastErr, localErr = serr, serr
 				return 0, false
 			}
 			rep.Stored += added
@@ -2380,8 +2383,9 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 			/* the local request log refused the reservation: a database
 			   failure, not the provider's quota and not its answer. The
 			   buckets the fetched pages completed are kept, and no provider
-			   cooldown is applied for a local write. */
-			lastErr = ferr
+			   cooldown is applied for a local write. The failure is returned
+			   with the partial report even when those buckets were stored. */
+			lastErr, localErr = ferr, ferr
 			storeFetched()
 			rep.Attempted = append(rep.Attempted, taoSourceAttempt{
 				Source: best.Source, Endpoint: best.Endpoint, Kind: best.Kind,
@@ -2463,6 +2467,12 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 	if rep.Stored == 0 && lastErr != nil {
 		failMsg = lastErr.Error()
 	}
+	if localErr != nil {
+		/* a local write failed even though earlier pages were stored: the
+		   status and the warmer log must say so instead of reading the
+		   partial report as a clean finish */
+		failMsg = localErr.Error()
+	}
 	if covErr != nil {
 		/* the stored rows are real, but the recheck failed and the fill stopped:
 		   the status and the warmer log must say why, not look finished */
@@ -2471,6 +2481,9 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 	taoHistState.setOutcome(tf, now, rep.Attempted, failMsg)
 	if covErr != nil {
 		return rep, covErr
+	}
+	if localErr != nil {
+		return rep, localErr
 	}
 	if rep.Stored == 0 && lastErr != nil {
 		return rep, lastErr

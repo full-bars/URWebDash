@@ -1030,6 +1030,8 @@ func TestGetJSONBodyRateLimitOn200(t *testing.T) {
 }
 
 func TestArchiveSourcesClassifyHTTP200RateLimit(t *testing.T) {
+	restCooldowns.reset()
+	t.Cleanup(restCooldowns.reset)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"error":{"code":"RATE_LIMITED","message":"synthetic-secret","retry_after":600}}`)
 	}))
@@ -1055,6 +1057,9 @@ func TestArchiveSourcesClassifyHTTP200RateLimit(t *testing.T) {
 		{sourceGecko, func() error { _, err := fetchGeckoWindow(srv.Client(), window, ask, now); return err }},
 	}
 	for _, tc := range cases {
+		/* every source is served by this one host here, and a 429 parks the
+		   host for the other callers: each case starts from a clear registry */
+		restCooldowns.reset()
 		err := tc.fetch()
 		var e *sourceFetchError
 		if !errors.As(err, &e) || e.Source != tc.source || e.RetryAfter != 600*time.Second || strings.Contains(err.Error(), "synthetic-secret") {

@@ -221,6 +221,13 @@ func taostatsGet(client *http.Client, key, base string, q url.Values, what strin
 	req.Header.Set("Authorization", key)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", taostatsUserAgent)
+	/* the SN25 window read and the TAO/USD history read ask this endpoint:
+	   a Retry-After either path got is published here, and neither path may
+	   reserve a request inside it */
+	host := restHost(base)
+	if until, blocked := restCooldowns.blocked(host, now); blocked {
+		return nil, &restRateLimitedError{Host: host, Until: until}
+	}
 	if err := ask(); err != nil {
 		return nil, err
 	}
@@ -235,6 +242,7 @@ func taostatsGet(client *http.Client, key, base string, q url.Values, what strin
 	if resp.StatusCode != http.StatusOK {
 		e := classifySourceResponse(sourceTaostats, resp, now)
 		e.Detail = what + ": " + e.Detail
+		taostatsPublishCooldown(host, e, now)
 		sourceTelemetry.record("rest:taostats", sanitizeHost(base), "api", dur, e, now)
 		return nil, e
 	}
@@ -245,11 +253,25 @@ func taostatsGet(client *http.Client, key, base string, q url.Values, what strin
 	}
 	if e := classifySourceBodyRateLimit(sourceTaostats, resp.Header, raw, now); e != nil {
 		e.Detail = what + ": " + e.Detail
+		taostatsPublishCooldown(host, e, now)
 		sourceTelemetry.record("rest:taostats", sanitizeHost(base), "api", dur, e, now)
 		return nil, e
 	}
 	sourceTelemetry.record("rest:taostats", sanitizeHost(base), "api", dur, nil, now)
 	return raw, nil
+}
+
+/*
+taostatsPublishCooldown shares a rate-limit answer with both history paths.
+
+	The SN25 window read and the TAO/USD history read ask the same endpoint, so
+	the host registry is the one place both check before reserving a request.
+*/
+func taostatsPublishCooldown(host string, e *sourceFetchError, now time.Time) {
+	if e == nil || e.RetryAfter <= 0 {
+		return
+	}
+	restCooldowns.set(host, now.Add(e.RetryAfter))
 }
 
 /*
@@ -320,10 +342,12 @@ returns them as one answer, with how far the read got. A page that fills the
 published limit can end before the window does, so the read continues while the
 points are short of the window end, the page carries another page, and the page
 budget lasts. A short page, an explicit terminal page or a point that reaches
-the window end ends the read and marks it complete. A read the budget stops
-short is incomplete: a later page may hold a point closer to a sample near the
-cut, so the matcher leaves those samples pending instead of pricing them with
-the nearest point fetched.
+the window end ends the read and marks it complete. A full page with no
+pagination object is not an end: it may be cut before the window does, so the
+next page is asked while the budget lasts, and a read the budget stops short is
+incomplete: a later page may hold a point closer to a sample near the cut, so
+the matcher leaves those samples pending instead of pricing them with the
+nearest point fetched.
 */
 func taostatsRatePages(client *http.Client, key string, q url.Values, windowEnd int64, ask func() error, now time.Time) (taostatsRateRead, error) {
 	var rows []json.RawMessage
@@ -337,7 +361,7 @@ func taostatsRatePages(client *http.Client, key string, q url.Values, windowEnd 
 			return taostatsRateRead{}, err
 		}
 		var body struct {
-			Data       []json.RawMessage `json:"data"`
+			Data       json.RawMessage `json:"data"`
 			Pagination *struct {
 				NextPage *int `json:"next_page"`
 			} `json:"pagination"`
@@ -345,11 +369,22 @@ func taostatsRatePages(client *http.Client, key string, q url.Values, windowEnd 
 		if err := json.Unmarshal(bytes.TrimSpace(raw), &body); err != nil {
 			return taostatsRateRead{}, fmt.Errorf("taostats tao price: %w", err)
 		}
-		rows = append(rows, body.Data...)
-		if stamp := taostatsNewestStamp(body.Data); stamp > newest {
+		/* a 200 that carries no point list is a failed read, not the end of the
+		   window: a zero-length answer would mark the read complete and the
+		   matcher would price samples from the points of the first page only */
+		if len(body.Data) == 0 || string(bytes.TrimSpace(body.Data)) == "null" {
+			return taostatsRateRead{}, fmt.Errorf("taostats tao price: response has no point list")
+		}
+		var pageRows []json.RawMessage
+		if err := json.Unmarshal(body.Data, &pageRows); err != nil {
+			return taostatsRateRead{}, fmt.Errorf("taostats tao price: %w", err)
+		}
+		prevNewest := newest
+		rows = append(rows, pageRows...)
+		if stamp := taostatsNewestStamp(pageRows); stamp > newest {
 			newest = stamp
 		}
-		if len(body.Data) < taostatsLimit {
+		if len(pageRows) < taostatsLimit {
 			complete = true /* a short page reaches the end of the window */
 			break
 		}
@@ -357,8 +392,20 @@ func taostatsRatePages(client *http.Client, key string, q url.Values, windowEnd 
 			complete = true /* the points reach the window end */
 			break
 		}
-		if body.Pagination == nil || body.Pagination.NextPage == nil || *body.Pagination.NextPage <= page {
-			complete = true /* no further page is offered */
+		if body.Pagination == nil {
+			/* a full page with no pagination metadata may be cut before the
+			   window does: only an explicit terminal page ends the read. The
+			   next page is asked while the budget lasts; a page that does not
+			   move the newest point is the same page again, so no later page
+			   is reachable and the read stays incomplete. */
+			if newest <= prevNewest {
+				break
+			}
+			page++
+			continue
+		}
+		if body.Pagination.NextPage == nil || *body.Pagination.NextPage <= page {
+			complete = true /* an explicit terminal page */
 			break
 		}
 		page = *body.Pagination.NextPage

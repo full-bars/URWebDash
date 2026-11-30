@@ -85,6 +85,93 @@ func TestCoverageScansRejectUnservableCandle(t *testing.T) {
 	}
 }
 
+// A start bittensor.ai rejected stays askable, but it must not spend the
+// source's small daily allowance ahead of a later start the source has never
+// answered for: once the allowance renews, the untried gap is asked first.
+func TestGapFillAsksUntriedStartsBeforeRejectedOnes(t *testing.T) {
+	hourlyWindow(t)
+	db := priceArchiveDB(t)
+	/* four older one-hour gaps the source rejects, and one it can fill */
+	storeHours(t, db, allButHours(0, 2, 4, 6, 23)...)
+	var asked []int64
+	src := gapSource{name: sourceBittensorAI, refresh: true, maxSlots: 10,
+		timeframes: map[string]bool{"1h": true},
+		fetch: func(w fillWindow, ask func() error) (fillResult, error) {
+			if err := ask(); err != nil {
+				return fillResult{}, err
+			}
+			asked = append(asked, w.From)
+			if w.From == slotH(23) {
+				return fillResult{Candles: []priceCandle{{T: w.From, Open: 2, High: 3, Low: 1, Close: 2}}}, nil
+			}
+			return fillResult{Rejected: []int64{w.From}}, nil
+		}}
+	now := func() time.Time { return keysNow }
+	run, err := runGapFill(db, []gapSource{src}, now, noSleep)
+	if err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	/* the four older rejected gaps spend the whole daily allowance, so the
+	   fillable gap is never asked in this run */
+	if len(asked) != 4 || run.Requests != 4 {
+		t.Fatalf("first run asked %v (%d requests), want the four older gaps", asked, run.Requests)
+	}
+	for _, ts := range asked {
+		if ts == slotH(23) {
+			t.Fatal("the fillable gap was asked inside the spent allowance")
+		}
+	}
+	/* the rolling window renews */
+	if _, err := db.Exec(`DELETE FROM price_source_requests`); err != nil {
+		t.Fatal(err)
+	}
+	asked = nil
+	if _, err := runGapFill(db, []gapSource{src}, now, noSleep); err != nil {
+		t.Fatalf("second run: %v", err)
+	}
+	/* the start the source never answered for comes before the rejected ones */
+	if len(asked) == 0 || asked[0] != slotH(23) {
+		t.Fatalf("second run asked %v, want the untried start first", asked)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM price_candles WHERE timeframe = '1h' AND ts = ?`, slotH(23)).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("the untried start was not stored: %d rows", n)
+	}
+	/* a rejected start is still not a durable "no row" answer */
+	var checks int
+	if err := db.QueryRow(`SELECT count(*) FROM price_slot_checks WHERE timeframe = '1h' AND source = ?`, sourceBittensorAI).Scan(&checks); err != nil {
+		t.Fatal(err)
+	}
+	if checks != 0 {
+		t.Fatalf("%d rejected starts were recorded as no-row answers", checks)
+	}
+}
+
+// The gap order follows the rejection record: a gap holding a start the source
+// never rejected comes first, then the gaps it rejected longest ago.
+func TestGapOrderPutsUntriedAndOldestRejectionsFirst(t *testing.T) {
+	db := priceArchiveDB(t)
+	gaps := []gapRun{
+		{From: 100, To: 100, End: 200, Slots: 1},
+		{From: 200, To: 200, End: 300, Slots: 1},
+		{From: 300, To: 300, End: 400, Slots: 1},
+	}
+	noteSlotRejections(db, sourceBittensorAI, "1h", []int64{100}, keysNow)
+	noteSlotRejections(db, sourceBittensorAI, "1h", []int64{200}, keysNow.Add(-time.Hour))
+	got := orderGapsForSource(db, sourceBittensorAI, "1h", gaps)
+	/* 300 was never rejected, then the older rejection at 200, then 100 */
+	if len(got) != 3 || got[0].From != 300 || got[1].From != 200 || got[2].From != 100 {
+		t.Fatalf("order = %+v, want the untried gap then the oldest rejection", got)
+	}
+	/* another source's rejections do not move these gaps */
+	if other := orderGapsForSource(db, sourceTaostats, "1h", gaps); other[0].From != 100 {
+		t.Fatalf("another source's order = %+v, want the scan order kept", other)
+	}
+}
+
 // A row the store refuses is neither coverage nor a "no row" answer: the start
 // stays missing so another source may fill it, and it is never recorded as
 // checked for the source that returned it.
