@@ -114,7 +114,7 @@ func TestTaoCandidateRankingNoFixedPriority(t *testing.T) {
 		}
 		return ""
 	})
-	ranked, _ := rankTaoCandidates(db, sources, "4d", step, missing, now)
+	ranked, _, _ := rankTaoCandidates(db, sources, "4d", step, missing, now)
 	if len(ranked) != 5 {
 		t.Fatalf("got %d ranked candidates, want 5", len(ranked))
 	}
@@ -149,7 +149,7 @@ func TestTaoCandidateRankingNoFixedPriority(t *testing.T) {
 
 	/* 2. Equal coverage: true OHLC candles beat price samples. */
 	recentOnly := []int64{recentSlot}
-	ranked2, _ := rankTaoCandidates(db, sources, "4d", step, recentOnly, now)
+	ranked2, _, _ := rankTaoCandidates(db, sources, "4d", step, recentOnly, now)
 	if len(ranked2) != 5 {
 		t.Fatalf("got %d ranked candidates, want 5", len(ranked2))
 	}
@@ -184,7 +184,7 @@ func TestTaoCandidateRankingNoFixedPriority(t *testing.T) {
 	/* Measured latency breaks ties when coverage/fidelity/finality/alignment/freshness match. */
 	sourceTelemetry.record("rest:fast", "fast.example", "api", 35*time.Millisecond, nil, now)
 	sourceTelemetry.record("rest:slow", "slow.example", "api", 240*time.Millisecond, nil, now)
-	latRanked, _ := rankTaoCandidates(db, []taoHistorySource{
+	latRanked, _, _ := rankTaoCandidates(db, []taoHistorySource{
 		mkCand("a-slow", "slow", true, true, true, time.Minute, 30),
 		mkCand("z-fast", "fast", true, true, true, time.Minute, 30),
 	}, "30m", 1800, []int64{now.Unix() - 3600}, now)
@@ -200,7 +200,7 @@ func TestTaoCandidateRankingNoFixedPriority(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		recordTaoSourceRequest(db, "tight", time.Now().Add(-10*time.Second))
 	}
-	headRanked, _ := rankTaoCandidates(db, []taoHistorySource{
+	headRanked, _, _ := rankTaoCandidates(db, []taoHistorySource{
 		mkCand("a-tight", "tight", true, true, true, time.Minute, 5),
 		mkCand("z-roomy", "roomy", true, true, true, time.Minute, 5),
 	}, "30m", 1800, []int64{now.Unix() - 3600}, now)
@@ -213,7 +213,7 @@ func TestTaoCandidateRankingNoFixedPriority(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		recordTaoSourceRequest(db, sourceTaostats, now.Add(-10*time.Minute))
 	}
-	tsOnly, _ := rankTaoCandidates(db, sources, "30m", 1800, []int64{now.Unix() - 3600}, now)
+	tsOnly, _, _ := rankTaoCandidates(db, sources, "30m", 1800, []int64{now.Unix() - 3600}, now)
 	foundTS := false
 	for _, r := range tsOnly {
 		if r.Source.Source == sourceTaostats {

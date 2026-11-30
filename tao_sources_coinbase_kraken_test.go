@@ -586,7 +586,7 @@ func TestTaoRoundRobinFairnessPersists(t *testing.T) {
 	if err != nil || len(missing) == 0 {
 		t.Fatalf("missing slots = %d, err = %v", len(missing), err)
 	}
-	ranked, _ := rankTaoCandidates(db, sources, "30m", 1800, missing[:1], now)
+	ranked, _, _ := rankTaoCandidates(db, sources, "30m", 1800, missing[:1], now)
 	if len(ranked) != 3 {
 		t.Fatalf("ranked %d candidates", len(ranked))
 	}
@@ -624,7 +624,7 @@ func TestTaoCooldownSkipsAndFeedsRegistry(t *testing.T) {
 	missing := taoWindowSlots(t, "30m", now)[:1]
 
 	restCooldowns.set(host, now.Add(5*time.Minute))
-	ranked, skipped := rankTaoCandidates(db, []taoHistorySource{src}, "30m", 1800, missing, now)
+	ranked, skipped, _ := rankTaoCandidates(db, []taoHistorySource{src}, "30m", 1800, missing, now)
 	if len(ranked) != 0 || calls.Load() != 0 {
 		t.Fatalf("a cooling source was ranked or called: ranked=%d calls=%d", len(ranked), calls.Load())
 	}
@@ -739,7 +739,7 @@ func TestTaoKeylessSourcesRotate(t *testing.T) {
 
 	var picks []string
 	for i := 0; i < 3; i++ {
-		ranked, _ := rankTaoCandidates(db, sources, "4d", 345600, missing, now)
+		ranked, _, _ := rankTaoCandidates(db, sources, "4d", 345600, missing, now)
 		if len(ranked) == 0 {
 			t.Fatal("no ranked candidates")
 		}
