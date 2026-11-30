@@ -301,7 +301,7 @@ func TestParseTaostatsPoolsMarksPending(t *testing.T) {
 		at(hourTs(6)+300), at(hourTs(7)+600), at(hourTs(12)))
 	rates := fmt.Sprintf(`{"data":[{"created_at":%q,"price":"400"}]}`, at(hourTs(6)+300))
 	w := fillWindow{TF: "1h", Step: 3600, From: hourTs(6), To: hourTs(12)}
-	res, err := parseTaostatsPools([]byte(pools), []byte(rates), w, srcNow)
+	res, err := parseTaostatsPools([]byte(pools), taostatsRateRead{raw: []byte(rates), complete: true}, w, srcNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +334,7 @@ func TestParseTaostatsPoolsUsesLatestSampleBeforeRate(t *testing.T) {
 		{"created_at":%q,"price":"400"}]}`,
 		at(early-skew), at(hourTs(5)+20))
 	w := fillWindow{TF: "1h", Step: 3600, From: hourTs(5), To: slot}
-	res, err := parseTaostatsPools([]byte(pools), []byte(rates), w, srcNow)
+	res, err := parseTaostatsPools([]byte(pools), taostatsRateRead{raw: []byte(rates), complete: true}, w, srcNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestParseTaostatsPoolsLatestUnpricedSampleStaysPending(t *testing.T) {
 		{"timestamp":%q,"price":null}]}`, at(slot+1000), at(slot+2000))
 	rates := fmt.Sprintf(`{"data":[{"created_at":%q,"price":"400"}]}`, at(slot+1000))
 	w := fillWindow{TF: "1h", Step: 3600, From: slot, To: slot}
-	res, err := parseTaostatsPools([]byte(pools), []byte(rates), w, srcNow)
+	res, err := parseTaostatsPools([]byte(pools), taostatsRateRead{raw: []byte(rates), complete: true}, w, srcNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +375,7 @@ func TestParseTaostatsPoolsUnusablePriceKeepsTheWindow(t *testing.T) {
 		{"timestamp":%q,"price":"N/A"}]}`, at(hourTs(6)+300), at(hourTs(7)+300))
 	rates := fmt.Sprintf(`{"data":[{"created_at":%q,"price":"400"}]}`, at(hourTs(6)+300))
 	w := fillWindow{TF: "1h", Step: 3600, From: hourTs(6), To: hourTs(7)}
-	res, err := parseTaostatsPools([]byte(pools), []byte(rates), w, srcNow)
+	res, err := parseTaostatsPools([]byte(pools), taostatsRateRead{raw: []byte(rates), complete: true}, w, srcNow)
 	if err != nil {
 		t.Fatalf("one unusable price must not fail the window: %v", err)
 	}
