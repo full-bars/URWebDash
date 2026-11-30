@@ -17,7 +17,7 @@ func TestIndexHTML_PayoutReportWiring(t *testing.T) {
 		`<div id="section-payouts" class="section">`,
 		`payouts:'Payout Report'`,
 		`if(name==='payouts' && typeof renderPayoutReport==='function') renderPayoutReport();`,
-		"    renderMountedTheme();\n    renderPayoutReport();\n",
+		"    const themePainted=renderMountedTheme();\n    renderPayoutReport();\n",
 		"renderPayoutReport();\n(function restoreSection(){",
 		`onclick="prDownload('csv')"`,
 		`onclick="prDownload('json')"`,
@@ -85,6 +85,9 @@ func TestPayoutReportRenderAndExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	code := sliceBetween(t, indexHTML, "/* ---- payout report ---- */", "/* ---- end payout report ---- */")
+	/* the report now shares the compare-before-write helpers with the served
+	   panels, so the harness needs them too */
+	dom := sliceBetween(t, indexHTML, "/* Replace a container's markup only when the markup changed.", "/* ---- payout report ---- */")
 	helpers := sliceBetween(t, indexHTML, "function EP_PENDING(D_){", "function EP_NOTE(p){") +
 		sliceBetween(t, indexHTML, "function svBytes(b){", "function svSparkline(")
 	escFn := sliceBetween(t, indexHTML, "const esc=s=>", "\n")
@@ -92,7 +95,7 @@ func TestPayoutReportRenderAndExport(t *testing.T) {
 let D = `+string(payload)+`;
 const els = {};
 const document = {getElementById(id){ return els[id] || (els[id] = {textContent: '', innerHTML: ''}); }};
-`+helpers+code+`
+`+helpers+dom+code+`
 const assert = (ok, msg) => { if (!ok) throw Error(msg); };
 const full = JSON.parse(JSON.stringify(D));
 
@@ -154,6 +157,22 @@ renderPayoutReport();
 html = els['pr-table'].innerHTML;
 assert(!html.includes('finalizing') && (html.match(/>finalized</g) || []).length === 3, 'refresh did not redraw: ' + html);
 assert(html.includes('SETTLED_Z') && els['pr-alpha-total'].textContent === '1.7500 α', 'refreshed alpha total: ' + els['pr-alpha-total'].textContent);
+
+/* a tick that carries the same rows must not rebuild the table */
+const pr = els['pr-table'];
+let prHtml = pr.innerHTML, prWrites = 0;
+Object.defineProperty(pr, 'innerHTML', { get() { return prHtml; }, set(v) { prHtml = v; prWrites++; } });
+renderPayoutReport();
+assert(prWrites === 0, 'an unchanged payout table was rebuilt');
+/* a closed section is painted when it opens, not on every tick */
+pr.closest = () => ({ classList: { contains: () => false } });
+D = JSON.parse(JSON.stringify(full));
+D.epochs.unshift({ epoch: 13, points: 9, shareBps: 1, alpha: 0.1, settlement: 'SETTLED_13', servedBytes: p.bytes, startMillis: p.startMillis, endMillis: p.endMillis });
+renderPayoutReport();
+assert(prWrites === 0, 'a closed section rebuilt the payout table');
+pr.closest = () => ({ classList: { contains: () => true } });
+renderPayoutReport();
+assert(prWrites === 1 && prHtml.includes('SETTLED_13'), 'reopening the section did not repaint the table');
 
 /* no epochs at all: a message, never a zero */
 D = {epochs: [], served: {pending: null}, points: {}};
