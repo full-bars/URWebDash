@@ -100,6 +100,11 @@ const (
 	/* a runaway guard on the Taostats page loop, not a history cap: the published
 	   per-minute budget stops the loop far sooner */
 	taostatsMaxHistoryPages = 20
+
+	/* CoinGecko Demo revises OHLC values for up to two days after a candle
+	   closes. A row fetched inside that window is provisional: a later fetch
+	   may replace its close. A row fetched after it is final and is kept. */
+	coingeckoRevisionWindow = 48 * time.Hour
 )
 
 /* errTaoBudgetExhausted means the published per-minute budget was spent before a request */
@@ -601,7 +606,11 @@ func storeTaoCandles(db *sql.DB, tf string, step int64, candles []taoCandle, now
 	}
 	defer tx.Rollback()
 	/* Never overwrite a closed OHLC candle or another source's row; allow
-	   upgrading a same-source price sample or carried row to a closed OHLC candle. */
+	   upgrading a same-source price sample or carried row to a closed OHLC candle.
+	   CoinGecko can still revise a candle for two days after it closes, so a
+	   CoinGecko close fetched inside that window is provisional: a later close
+	   for the slot may replace it. A row fetched after the window is final and
+	   is kept, and every other source's closed candles stay immutable. */
 	stmt, err := tx.Prepare(`INSERT INTO tao_price_candles
 		(timeframe, ts, source, endpoint, kind, open, high, low, close, fetched_at, carried, granularity)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -616,11 +625,17 @@ func storeTaoCandles(db *sql.DB, tf string, step int64, candles []taoCandle, now
 			carried = excluded.carried,
 			granularity = excluded.granularity
 		WHERE (excluded.kind = 'OHLC candle' AND tao_price_candles.kind != 'OHLC candle')
-		   OR (excluded.carried = 0 AND tao_price_candles.carried != 0)`)
+		   OR (excluded.carried = 0 AND tao_price_candles.carried != 0)
+		   OR (excluded.kind = 'OHLC candle' AND tao_price_candles.kind = 'OHLC candle'
+		       AND tao_price_candles.source = ?
+		       AND tao_price_candles.fetched_at < tao_price_candles.ts + ?)`)
 	if err != nil {
 		return 0, err
 	}
 	defer stmt.Close()
+	/* the candle's own width plus the provider's revision window: a row
+	   fetched before its close time plus this many seconds is provisional */
+	revisable := step + int64(coingeckoRevisionWindow/time.Second)
 	added := 0
 	for _, c := range candles {
 		if c.T <= 0 || c.T+step > now.Unix() || !(c.Close > 0) || !finite(c.Close) {
@@ -660,7 +675,7 @@ func storeTaoCandles(db *sql.DB, tf string, step int64, candles []taoCandle, now
 		if fetchedAt <= 0 {
 			fetchedAt = now.Unix()
 		}
-		res, err := stmt.Exec(tf, c.T, src, ep, kind, o, h, l, c.Close, fetchedAt, carried, gran)
+		res, err := stmt.Exec(tf, c.T, src, ep, kind, o, h, l, c.Close, fetchedAt, carried, gran, sourceCoinGecko, revisable)
 		if err != nil {
 			return 0, err
 		}
@@ -994,7 +1009,9 @@ func taoExpectedWindow(tf string, now time.Time) (first, last int64, ok bool) {
 findTaoMissingSlots inspects cached rows as the coverage map and validation
 base. Any already-closed historical slot satisfied by a verified (non-carried,
 non-outlier) cached row is excluded from missing slots, avoiding unnecessary
-REST calls.
+REST calls. A CoinGecko close still inside its revision window counts too: the
+minute budget must not refetch the same slots on every fill, and the next fetch
+that covers the slot replaces the provisional close instead.
 */
 func findTaoMissingSlots(db *sql.DB, tf string, now time.Time) ([]int64, error) {
 	first, last, ok := taoExpectedWindow(tf, now)
@@ -1717,16 +1734,31 @@ var taostatsPages = struct {
 /*
 taostatsResume returns the page to ask and the rows already fetched for a
 
-	window that has a place; otherwise it starts at page 1. The generation
-	identifies the place this read started from: a save or a clear only applies
-	while it still matches, and it is per window so one window's fills never
-	touch another window's place.
+	window that has a place; otherwise it starts at page 1. A saved place only
+	means the same rows under the bounds it was saved for, so it is resumed
+	while its window still covers the first missing slot: a fill that stored
+	some of the window's buckets starts where the saved read stopped instead of
+	paying again for the pages that produced them. The generation identifies
+	the place this read started from: a save or a clear only applies while it
+	still matches, and it is per window so one window's fills never touch
+	another window's place.
 */
 func taostatsResume(tf string, from, to int64) (int, []taostatsPriceRow, int64, int64, uint64) {
 	taostatsPages.mu.Lock()
 	defer taostatsPages.mu.Unlock()
-	if p, ok := taostatsPages.byTF[tf][from]; ok {
-		return p.page, append([]taostatsPriceRow(nil), p.rows...), p.from, p.to, p.gen
+	var best *taostatsPage
+	for _, p := range taostatsPages.byTF[tf] {
+		if from < p.from || from > p.to {
+			continue
+		}
+		/* the most recently advanced place wins when more than one still
+		   covers the slot */
+		if best == nil || p.gen > best.gen {
+			best = p
+		}
+	}
+	if best != nil {
+		return best.page, append([]taostatsPriceRow(nil), best.rows...), best.from, best.to, best.gen
 	}
 	return 1, nil, from, to, taostatsPages.gens[tf][from]
 }
@@ -2309,13 +2341,27 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 			return added, true
 		}
 		if errors.Is(ferr, errTaoBudgetExhausted) {
-			/* the shared budget ran out before a request: not the source's failure */
+			/* the shared budget ran out before a request: not the source's failure.
+			   A paged source can return the buckets its fetched pages completed
+			   with that outcome, so they are stored here like a failed page's:
+			   the next candidate is never asked for starts this call has. */
 			lastErr = ferr
 			rep.Attempted = append(rep.Attempted, taoSourceAttempt{
 				Source: best.Source, Endpoint: best.Endpoint, Kind: best.Kind,
 				Granularity: taoAttemptGranularity(best, tf),
 				Outcome:     "skipped", Reason: "published rate limit reached", LatencyMs: latPtr, At: now.Unix(),
 			})
+			if _, stored := storeFetched(); !stored {
+				break
+			}
+			if len(candles) > 0 {
+				nextMissing, merr := findTaoMissingSlots(db, tf, now)
+				if merr != nil {
+					covErr = merr
+					break
+				}
+				missing = nextMissing
+			}
 			continue
 		}
 		if errors.Is(ferr, errTaoReserveFailed) {

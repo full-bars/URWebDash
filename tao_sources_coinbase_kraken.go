@@ -370,10 +370,12 @@ func fetchCoinbaseTaoWindow(client *http.Client, tf string, step int64, missing 
 		/* reserved right before the request, not once for the whole fill: a fill
 		   of many pages spends many requests of the published minute budget */
 		if err := admitTaoRequest(admit); err != nil {
-			if len(all) == 0 {
-				return nil, time.Since(start), errTaoBudgetExhausted
-			}
-			break
+			/* the reservation's own error is the outcome: a spent budget is
+			   not the source's failure and a local request-log failure is
+			   not its quota. The pages that did arrive completed real
+			   buckets, and they go back with it so the fill stores them
+			   whatever the outcome. */
+			return aggregateTaoCandles(all, tf, step, now), time.Since(start), err
 		}
 		raw, _, err := taoKeylessGet(client, coinbasePageURL(pageFrom, pageTo, gran),
 			sourceCoinbase, "coinbase tao candles", now)
