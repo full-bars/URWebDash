@@ -225,8 +225,11 @@ func TestCoinGeckoBlockLiftsOnKeyChange(t *testing.T) {
 	if !ok || st.State != stateUnavailable {
 		t.Fatalf("state after 401 = %+v", st)
 	}
-	if st.Until != now.Add(taoBlockedCooldown).Unix() {
-		t.Fatalf("block expires at %d, want %d", st.Until, now.Add(taoBlockedCooldown).Unix())
+	/* the block's expiry is counted from the answer that caused it, not from
+	   the fill's own start */
+	if at := time.Now(); st.Until < at.Add(taoBlockedCooldown-time.Minute).Unix() ||
+		st.Until > at.Add(taoBlockedCooldown+time.Minute).Unix() {
+		t.Fatalf("block expires at %d, want %v from now", st.Until, taoBlockedCooldown)
 	}
 	if fp := taoKeyFingerprintIn(st.Detail); fp != keyFingerprint("old-key") {
 		t.Fatalf("fingerprint = %q, want %q", fp, keyFingerprint("old-key"))

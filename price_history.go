@@ -110,6 +110,9 @@ func fetchOHLCV(db *sql.DB, spec ohlcvSpec) ([]pricePoint, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Do(req)
 	dur := time.Since(start)
+	/* the cooldown starts when the answer arrived, not when the request left:
+	   a slow 429 must not shorten its own Retry-After by the response time */
+	recv := time.Now()
 	if err != nil {
 		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, err, now)
 		return nil, err
@@ -117,14 +120,14 @@ func fetchOHLCV(db *sql.DB, spec ohlcvSpec) ([]pricePoint, error) {
 	defer resp.Body.Close()
 	/* a rate limit becomes the shared cooldown error, like getJSON's */
 	cool := func(e *sourceFetchError) error {
-		until := now.Add(e.RetryAfter)
+		until := recv.Add(e.RetryAfter)
 		restCooldowns.set(host, until)
 		rerr := &restRateLimitedError{Host: host, Until: until, Fresh: true}
 		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, rerr, now)
 		return rerr
 	}
 	if resp.StatusCode != http.StatusOK {
-		e := classifySourceResponse(sourceGecko, resp, now)
+		e := classifySourceResponse(sourceGecko, resp, recv)
 		if e.RetryAfter > 0 {
 			return nil, cool(e)
 		}
@@ -133,7 +136,7 @@ func fetchOHLCV(db *sql.DB, spec ohlcvSpec) ([]pricePoint, error) {
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	/* a 200 can still be a rate-limit error object */
-	if e := classifySourceBodyRateLimit(sourceGecko, resp.Header, raw, now); e != nil {
+	if e := classifySourceBodyRateLimit(sourceGecko, resp.Header, raw, recv); e != nil {
 		return nil, cool(e)
 	}
 
@@ -286,6 +289,14 @@ func fetchGeckoWindow(client *http.Client, w fillWindow, ask func() error, now t
 	url := ohlcvBaseURL + spec.timeframe + "?aggregate=" + strconv.Itoa(spec.aggregate) +
 		"&before_timestamp=" + strconv.FormatInt(w.To+w.Step, 10) +
 		"&limit=" + strconv.Itoa(w.slots()) + "&currency=usd&token=base"
+	host := restHost(url)
+	/* the same gate as the other REST callers: a host parked by any caller's
+	   429 is not dialled from here either. Nothing was sent, so the fill sees
+	   a closed gate (no budget, a block, a Retry-After wait) and not a
+	   failure of this source. */
+	if _, blocked := restCooldowns.blocked(host, now); blocked {
+		return fillResult{}, errGateClosed
+	}
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return fillResult{}, err
@@ -297,14 +308,23 @@ func fetchGeckoWindow(client *http.Client, w fillWindow, ask func() error, now t
 	start := time.Now()
 	resp, err := client.Do(req)
 	dur := time.Since(start)
+	/* the cooldown starts when the answer arrived, not when it was asked for */
+	recv := time.Now()
 	if err != nil {
 		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, err, now)
 		return fillResult{}, err
 	}
 	defer resp.Body.Close()
+	/* a 429 here parks the host for the live poller too: one registry */
+	cool := func(e *sourceFetchError) {
+		if e.RetryAfter > 0 {
+			restCooldowns.set(host, recv.Add(e.RetryAfter))
+		}
+	}
 	if resp.StatusCode != http.StatusOK {
-		e := classifySourceResponse(sourceGecko, resp, now)
+		e := classifySourceResponse(sourceGecko, resp, recv)
 		e.Detail = w.TF + ": " + e.Detail
+		cool(e)
 		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, e, now)
 		return fillResult{}, e
 	}
@@ -313,8 +333,9 @@ func fetchGeckoWindow(client *http.Client, w fillWindow, ask func() error, now t
 		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, err, now)
 		return fillResult{}, err
 	}
-	if e := classifySourceBodyRateLimit(sourceGecko, resp.Header, raw, now); e != nil {
+	if e := classifySourceBodyRateLimit(sourceGecko, resp.Header, raw, recv); e != nil {
 		e.Detail = w.TF + ": " + e.Detail
+		cool(e)
 		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, e, now)
 		return fillResult{}, e
 	}

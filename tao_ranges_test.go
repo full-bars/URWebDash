@@ -192,11 +192,13 @@ func TestTaoCandidateRankingNoFixedPriority(t *testing.T) {
 		t.Fatalf("lower measured latency should win, got %s", latRanked[0].Source.ID)
 	}
 
-	/* Remaining published headroom breaks ties when latency matches. */
+	/* Remaining published headroom breaks ties when latency matches. The
+	   reservation log lives on the wall clock: a request made ten seconds ago
+	   is inside the minute window whatever the fill's own start time is. */
 	sourceTelemetry.record("rest:tight", "tight.example", "api", 50*time.Millisecond, nil, now)
 	sourceTelemetry.record("rest:roomy", "roomy.example", "api", 50*time.Millisecond, nil, now)
 	for i := 0; i < 4; i++ {
-		recordTaoSourceRequest(db, "tight", now.Add(-10*time.Second))
+		recordTaoSourceRequest(db, "tight", time.Now().Add(-10*time.Second))
 	}
 	headRanked, _ := rankTaoCandidates(db, []taoHistorySource{
 		mkCand("a-tight", "tight", true, true, true, time.Minute, 5),
