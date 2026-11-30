@@ -230,12 +230,23 @@ func fetchTaostatsWindow(client *http.Client, key string, w fillWindow, ask func
 		return fillResult{}, err
 	}
 	var probe struct {
-		Data []json.RawMessage `json:"data"`
+		Data json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(pools), &probe); err != nil {
 		return fillResult{}, fmt.Errorf("taostats pools: %w", err)
 	}
-	if len(probe.Data) == 0 {
+	/* a 200 that carries no sample list is a failed read, not a window with no
+	   samples: the filler would otherwise record a durable "no row" for every
+	   requested start while the source is broken. An explicit empty list is a
+	   real answer, and skips the TAO/USD request. */
+	if len(probe.Data) == 0 || string(bytes.TrimSpace(probe.Data)) == "null" {
+		return fillResult{}, fmt.Errorf("taostats pools: response has no sample list")
+	}
+	var samples []json.RawMessage
+	if err := json.Unmarshal(probe.Data, &samples); err != nil {
+		return fillResult{}, fmt.Errorf("taostats pools: %w", err)
+	}
+	if len(samples) == 0 {
 		return fillResult{}, nil
 	}
 	/* the TAO/USD points may sit up to taostatsRateMaxSkew outside the window */

@@ -88,7 +88,11 @@ type bittensorAIParse struct {
 	/* interval starts skipped because the row can still change (partial, not
 	   final, still open): a later request may get the final row */
 	Pending []int64
-	Carried int
+	/* interval starts whose row is final and closed but does not carry a
+	   usable price: the row may be corrected, so the start must stay askable
+	   rather than be recorded as a durable "no row" answer */
+	Rejected []int64
+	Carried  int
 }
 
 /*
@@ -139,8 +143,15 @@ func parseBittensorAICandles(raw []byte, step int64, now time.Time) (bittensorAI
 			t.Unix()+step > now.Unix() ||
 			!bittensorCandleOK(r) {
 			out.Skipped++
-			if r.Partial || r.Final == nil || !*r.Final || (r.Closed != nil && !*r.Closed) || t.Unix()+step > now.Unix() {
+			switch {
+			case r.Partial || r.Final == nil || !*r.Final || (r.Closed != nil && !*r.Closed) || t.Unix()+step > now.Unix():
+				/* the row can still change, so it is neither stored nor
+				   recorded as a "no row" answer */
 				out.Pending = append(out.Pending, t.Unix())
+			default:
+				/* closed and final, but its OHLC is not a candle: the source
+				   may correct the row, so the start stays askable */
+				out.Rejected = append(out.Rejected, t.Unix())
 			}
 			continue
 		}
@@ -216,5 +227,5 @@ func fetchBittensorAIWindow(client *http.Client, key string, w fillWindow, ask f
 		return fillResult{}, err
 	}
 	sourceTelemetry.record("rest:bittensor.ai", sanitizeHost(bittensorAIBaseURL), "api", dur, nil, now)
-	return fillResult{Candles: p.Candles, Pending: p.Pending}, nil
+	return fillResult{Candles: p.Candles, Pending: p.Pending, Rejected: p.Rejected}, nil
 }

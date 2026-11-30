@@ -155,6 +155,13 @@ func wsDial(ctx context.Context, rawURL string, timeout time.Duration) (*wsConn,
 	defer stop()
 	if err := c.upgrade(u); err != nil {
 		conn.Close()
+		var he *rpcHandshakeError
+		if errors.As(err, &he) {
+			/* the server answered with a refusal: that status and its
+			   Retry-After are the pool's cooldown hint, so they outrank a
+			   caller deadline that ran out while the refusal was read */
+			return nil, he
+		}
 		if cerr := ctx.Err(); cerr != nil {
 			/* the watcher closed the socket because the caller gave up */
 			return nil, cerr
@@ -195,15 +202,46 @@ func (c *wsConn) upgrade(u *url.URL) error {
 		return err
 	}
 	if resp.StatusCode != http.StatusSwitchingProtocols {
-		head, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		resp.Body.Close()
-		return &rpcHandshakeError{Status: resp.StatusCode, Head: string(head), RetryAfter: resp.Header.Get("Retry-After")}
+		/* Classify from the status line and the headers before touching the
+		   body. A refusal body can stall until the dial deadline, and closing a
+		   persistent response drains what is left of it, so either can turn a
+		   known 429 and its Retry-After into the caller's context error. The
+		   body is never drained: the socket is closed as soon as this error is
+		   returned. */
+		he := &rpcHandshakeError{Status: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After")}
+		if resp.StatusCode != http.StatusTooManyRequests {
+			/* the body is diagnostics only, and a 429 needs none of it */
+			he.Head = c.refusalHead()
+		}
+		return he
 	}
 	sum := sha1.Sum([]byte(key + wsGUID))
 	if resp.Header.Get("Sec-WebSocket-Accept") != base64.StdEncoding.EncodeToString(sum[:]) {
 		return errors.New("websocket upgrade: bad Sec-WebSocket-Accept")
 	}
 	return nil
+}
+
+/* how long a refused upgrade's body is waited for, as diagnostics only */
+const wsRefusalReadBudget = 250 * time.Millisecond
+
+/*
+refusalHead reads a short prefix of a refused upgrade body for the error text.
+
+	The status and the Retry-After are already known from the headers, so this
+	read never decides them: it is bounded by wsRefusalReadBudget, and whatever
+	did not arrive by then is left unread instead of waited for.
+*/
+func (c *wsConn) refusalHead() string {
+	if c.br == nil || c.conn == nil {
+		return ""
+	}
+	/* the dial's own deadline may be further away or already near: this read
+	   gets its own short window, so it cannot hold the dial or turn a refusal
+	   into the caller's deadline */
+	_ = c.conn.SetReadDeadline(time.Now().Add(wsRefusalReadBudget))
+	head, _ := io.ReadAll(io.LimitReader(c.br, 512))
+	return string(head)
 }
 
 /* writeFrame sends one final, masked frame, as RFC 6455 requires of a client */

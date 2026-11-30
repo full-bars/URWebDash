@@ -44,7 +44,12 @@ type rpcPool struct {
 	/* connectGate is held only around one connectOne, so a quote can use a slot the moment it is published */
 	connectOnce sync.Once
 	connectGate chan struct{}
-	mu          sync.Mutex
+	/* slotWake is closed and replaced every time a slot is published, so a
+	   quote waiting on an empty pool wakes on the first publication instead of
+	   the connection gate the refill holds while it dials the second slot */
+	slotWakeOnce sync.Once
+	slotWake     chan struct{}
+	mu           sync.Mutex
 	/* slots[0] is the next endpoint, slots[1] the warm alternative */
 	slots     []*poolSlot
 	refilling bool
@@ -178,10 +183,12 @@ func (p *rpcPool) connectOne(ctx context.Context, exclude map[string]bool) (*poo
 		c, err := p.dial(ctx, ep)
 		if err == nil {
 			rtt, herr := checkHealth(ctx, c)
-			if rtt > 0 {
-				sel.noteProbe(ep.URL, rtt, p.now())
-			}
 			if herr == nil {
+				/* a passed health check is the probe; a node that reports
+				   itself syncing is not a fresh measurement */
+				if rtt > 0 {
+					sel.noteProbe(ep.URL, rtt, p.now())
+				}
 				return &poolSlot{ep: ep, conn: c, exercisedAt: p.now()}, nil
 			}
 			c.close()
@@ -218,6 +225,24 @@ func (p *rpcPool) lockConnect(ctx context.Context) error {
 }
 
 func (p *rpcPool) unlockConnect() { <-p.gate() }
+
+/*
+slotPublished returns the channel closed when the next slot is published.
+
+	Caller holds p.mu, so a publication cannot slip between the caller's slot
+	check and its wait.
+*/
+func (p *rpcPool) slotPublished() <-chan struct{} {
+	p.slotWakeOnce.Do(func() { p.slotWake = make(chan struct{}) })
+	return p.slotWake
+}
+
+/* notifySlotPublished wakes every waiter after a slot is appended. Caller holds p.mu */
+func (p *rpcPool) notifySlotPublished() {
+	p.slotWakeOnce.Do(func() { p.slotWake = make(chan struct{}) })
+	close(p.slotWake)
+	p.slotWake = make(chan struct{})
+}
 
 /* gateOps returns the one-token gate that serialises operations on the open connections */
 func (p *rpcPool) gateOps() chan struct{} {
@@ -310,6 +335,7 @@ func (p *rpcPool) refill(ctx context.Context) {
 		if len(p.slots) < rpcPoolSize && !p.inPool(slot.ep.URL) {
 			p.slots = append(p.slots, slot)
 			p.rank()
+			p.notifySlotPublished()
 			added = true
 		}
 		p.mu.Unlock()
@@ -379,7 +405,9 @@ func (p *rpcPool) lookup(ctx context.Context, slot *poolSlot) (rpcQuote, error) 
 	start := time.Now()
 	q, err := quoteFromConn(ctx, slot.conn, sel.needsProbe(slot.ep.URL, p.now()))
 	dur := time.Since(start)
-	if q.RTT > 0 {
+	if q.Probed && q.RTT > 0 {
+		/* only a health check that passed counts as a fresh probe; a later call
+		   failing does not undo it */
 		sel.noteProbe(slot.ep.URL, q.RTT, p.now())
 	}
 	if err != nil {
@@ -389,6 +417,54 @@ func (p *rpcPool) lookup(ctx context.Context, slot *poolSlot) (rpcQuote, error) 
 	q.Endpoint = slot.ep
 	slot.exercisedAt = p.now()
 	return q, nil
+}
+
+/*
+connectWhenEmpty makes sure the pool holds a slot before a quote reads one. It
+
+	waits for the first slot a refill publishes, or for the connection gate,
+	whichever comes first: a refill publishes each slot before it dials the next
+	and holds the gate for that dial, so waiting only for the gate would leave a
+	ready connection unused for a whole dial timeout. The slots are rechecked
+	under the gate, so a quote still never opens a duplicate connection to an
+	endpoint a refill just published.
+*/
+func (p *rpcPool) connectWhenEmpty(ctx context.Context) error {
+	for {
+		p.mu.Lock()
+		ready := len(p.slots) > 0
+		published := p.slotPublished()
+		p.mu.Unlock()
+		if ready {
+			return nil
+		}
+		select {
+		case <-published:
+			/* a refill published a slot: use it instead of dialling one */
+		case p.gate() <- struct{}{}:
+			p.mu.Lock()
+			ready = len(p.slots) > 0
+			p.mu.Unlock()
+			if ready {
+				p.unlockConnect()
+				return nil
+			}
+			slot, err := p.connectOne(ctx, nil)
+			if err != nil {
+				p.unlockConnect()
+				p.kickRefill()
+				return err
+			}
+			p.mu.Lock()
+			p.slots = append(p.slots, slot)
+			p.notifySlotPublished()
+			p.mu.Unlock()
+			p.unlockConnect()
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 /*
@@ -423,24 +499,11 @@ func (p *rpcPool) quote(ctx context.Context) (rpcQuote, error) {
 		if hook := p.onEmptyWait; hook != nil {
 			hook()
 		}
-		if err := p.lockConnect(ctx); err != nil {
+		/* wait for the first published slot or the gate: a refill dialling its
+		   second endpoint must not hide the connection it already published */
+		if err := p.connectWhenEmpty(ctx); err != nil {
 			return rpcQuote{}, fmt.Errorf("bittensor-rpc: %w", err)
 		}
-		p.mu.Lock()
-		empty = len(p.slots) == 0
-		p.mu.Unlock()
-		if empty {
-			slot, err := p.connectOne(ctx, nil)
-			if err != nil {
-				p.unlockConnect()
-				p.kickRefill()
-				return rpcQuote{}, fmt.Errorf("bittensor-rpc: %s", err)
-			}
-			p.mu.Lock()
-			p.slots = append(p.slots, slot)
-			p.mu.Unlock()
-		}
-		p.unlockConnect()
 	}
 	p.kickRefill()
 	p.mu.Lock()

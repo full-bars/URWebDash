@@ -105,6 +105,14 @@ const (
 /* errTaoBudgetExhausted means the published per-minute budget was spent before a request */
 var errTaoBudgetExhausted = errors.New("published per-minute budget spent")
 
+/*
+errTaoReserveFailed means the local request log could not record a request that
+
+	was about to go out. It is a database failure, not the provider's quota, so a
+	fill must report it as its own failure instead of as a spent budget.
+*/
+var errTaoReserveFailed = errors.New("tao request reservation failed")
+
 var taoCandleSteps = map[string]int64{
 	"30m": 1800,
 	"4h":  14400,
@@ -1035,6 +1043,26 @@ func setTaoSourceState(db *sql.DB, s sourceState) {
 		s.Source, s.State, s.Detail, s.Until, s.UpdatedAt)
 }
 
+/*
+setTaoSourceStateIfNotOlder records a state that may not replace a newer one.
+
+	A success is stamped with the moment its request went out, and a refusal with
+	the moment its answer arrived, so the stamps order requests: a success from a
+	request that started before another fill's refusal must not clear the block
+	that refusal wrote. A success that is not older, such as a retry after a key
+	change or an expired block, still replaces the stored state.
+*/
+func setTaoSourceStateIfNotOlder(db *sql.DB, s sourceState) {
+	if db == nil {
+		return
+	}
+	_, _ = db.Exec(`INSERT INTO tao_source_state (source, state, detail, until, updated_at) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(source) DO UPDATE SET state = excluded.state, detail = excluded.detail,
+		until = excluded.until, updated_at = excluded.updated_at
+		WHERE excluded.updated_at >= tao_source_state.updated_at`,
+		s.Source, s.State, s.Detail, s.Until, s.UpdatedAt)
+}
+
 func getTaoSourceState(db *sql.DB, source string) (sourceState, bool) {
 	if db == nil {
 		return sourceState{}, false
@@ -1567,38 +1595,88 @@ type taostatsPage struct {
 	rows     []taostatsPriceRow
 }
 
+/*
+taostatsPages holds the saved place of one timeframe and a per-timeframe
+generation that changes whenever that place is replaced or cleared. The warmer
+and the gap filler can read the same place before either writes it; without the
+generation a fill that is behind could save an earlier page over a newer one, or
+clear another window's place, and the next fill would pay again for pages
+already fetched. The generation is per timeframe: a save of one timeframe must
+not invalidate another timeframe's place.
+*/
 var taostatsPages = struct {
 	mu   sync.Mutex
+	gens map[string]uint64
 	byTF map[string]*taostatsPage
-}{byTF: map[string]*taostatsPage{}}
+}{gens: map[string]uint64{}, byTF: map[string]*taostatsPage{}}
 
 /*
 taostatsResume returns the page to ask and the rows already fetched for a
 
-	window that starts where the saved read did; otherwise it starts at page 1
+	window that starts where the saved read did; otherwise it starts at page 1.
+	The generation identifies the place this read started from: a save or a
+	clear only applies while it still matches.
 */
-func taostatsResume(tf string, from, to int64) (int, []taostatsPriceRow, int64, int64) {
+func taostatsResume(tf string, from, to int64) (int, []taostatsPriceRow, int64, int64, uint64) {
 	taostatsPages.mu.Lock()
 	defer taostatsPages.mu.Unlock()
 	if p, ok := taostatsPages.byTF[tf]; ok && p.from == from {
-		return p.page, append([]taostatsPriceRow(nil), p.rows...), p.from, p.to
+		return p.page, append([]taostatsPriceRow(nil), p.rows...), p.from, p.to, taostatsPages.gens[tf]
 	}
-	return 1, nil, from, to
+	return 1, nil, from, to, taostatsPages.gens[tf]
 }
 
-func taostatsSavePage(tf string, p taostatsPage) {
+/*
+taostatsSavePage keeps the place this fill advanced from, when it is still
+
+	the current one. It reports whether the save applied.
+*/
+func taostatsSavePage(tf string, gen uint64, p taostatsPage) bool {
 	p.rows = append([]taostatsPriceRow(nil), p.rows...)
 	taostatsPages.mu.Lock()
 	defer taostatsPages.mu.Unlock()
+	if gen != taostatsPages.gens[tf] {
+		/* another fill replaced the place while this one worked: its page is
+		   further along, and this one must not move the cursor back */
+		return false
+	}
 	if taostatsPages.byTF == nil {
 		taostatsPages.byTF = map[string]*taostatsPage{}
 	}
+	if taostatsPages.gens == nil {
+		taostatsPages.gens = map[string]uint64{}
+	}
 	taostatsPages.byTF[tf] = &p
+	taostatsPages.gens[tf]++
+	return true
 }
 
+/*
+taostatsForgetPage clears the saved place regardless of who owns it: a reset,
+
+	used by tests and by a read that covers its window from the first page.
+*/
 func taostatsForgetPage(tf string) {
 	taostatsPages.mu.Lock()
 	delete(taostatsPages.byTF, tf)
+	if taostatsPages.gens == nil {
+		taostatsPages.gens = map[string]uint64{}
+	}
+	taostatsPages.gens[tf]++
+	taostatsPages.mu.Unlock()
+}
+
+/*
+taostatsForgetPageGen clears the place only while the generation that read it
+
+	is still current, so a completed read cannot drop another window's place.
+*/
+func taostatsForgetPageGen(tf string, gen uint64) {
+	taostatsPages.mu.Lock()
+	if gen == taostatsPages.gens[tf] {
+		delete(taostatsPages.byTF, tf)
+		taostatsPages.gens[tf]++
+	}
 	taostatsPages.mu.Unlock()
 }
 
@@ -1622,7 +1700,7 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 	}
 	start := time.Now()
 	from, to := missing[0], missing[len(missing)-1]+step-1
-	page, rows, from, to := taostatsResume(tf, from, to)
+	page, rows, from, to, gen := taostatsResume(tf, from, to)
 	complete := false
 	for fetched := 0; fetched < taostatsMaxHistoryPages; fetched++ {
 		q := url.Values{}
@@ -1639,7 +1717,7 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 			   next fill. A full page ended before this one can still hold a
 			   bucket cut mid-slot, so the newest bucket stays out. */
 			if len(rows) > 0 {
-				taostatsSavePage(tf, taostatsPage{from: from, to: to, page: page, rows: rows})
+				taostatsSavePage(tf, gen, taostatsPage{from: from, to: to, page: page, rows: rows})
 			}
 			candles := taostatsPriceCandles(rows, tf, step, now, false)
 			if errors.Is(err, errTaoBudgetExhausted) && len(rows) > 0 {
@@ -1659,7 +1737,7 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 			if len(rows) > 0 {
 				/* keep the pages already paid for: the same page is asked
 				   again by the next fill */
-				taostatsSavePage(tf, taostatsPage{from: from, to: to, page: page, rows: rows})
+				taostatsSavePage(tf, gen, taostatsPage{from: from, to: to, page: page, rows: rows})
 			}
 			return taostatsPriceCandles(rows, tf, step, now, false), time.Since(start), fmt.Errorf("taostats tao price history: %w", err)
 		}
@@ -1684,13 +1762,15 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 		page = *body.Pagination.NextPage
 	}
 	if complete {
-		taostatsForgetPage(tf)
+		/* this read reached the window end: only its own place is cleared, not a
+		   place another fill advanced or started for another window */
+		taostatsForgetPageGen(tf, gen)
 		return taostatsPriceCandles(rows, tf, step, now, true), time.Since(start), nil
 	}
 	/* stopped before the window end: keep the place and the rows. The newest
 	   bucket is out of the archive until a later fill sees the end of it. */
 	if len(rows) > 0 {
-		taostatsSavePage(tf, taostatsPage{from: from, to: to, page: page, rows: rows})
+		taostatsSavePage(tf, gen, taostatsPage{from: from, to: to, page: page, rows: rows})
 	}
 	return taostatsPriceCandles(rows, tf, step, now, false), time.Since(start), nil
 }
@@ -2071,7 +2151,9 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 				}
 			}
 			if err := recordTaoSourceRequest(db, best.Source, at); err != nil {
-				return errTaoBudgetExhausted
+				/* the request is not sent: the reservation failed, so its
+				   budget must not be spent and the failure is the log's */
+				return fmt.Errorf("%w: %w", errTaoReserveFailed, err)
 			}
 			rep.Requests++
 			return nil
@@ -2109,6 +2191,20 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 				Outcome:     "skipped", Reason: "published rate limit reached", LatencyMs: latPtr, At: now.Unix(),
 			})
 			continue
+		}
+		if errors.Is(ferr, errTaoReserveFailed) {
+			/* the local request log refused the reservation: a database
+			   failure, not the provider's quota and not its answer. The
+			   buckets the fetched pages completed are kept, and no provider
+			   cooldown is applied for a local write. */
+			lastErr = ferr
+			storeFetched()
+			rep.Attempted = append(rep.Attempted, taoSourceAttempt{
+				Source: best.Source, Endpoint: best.Endpoint, Kind: best.Kind,
+				Granularity: taoAttemptGranularity(best, tf),
+				Outcome:     "failed", Reason: "request log not writable", LatencyMs: latPtr, At: now.Unix(),
+			})
+			break
 		}
 		if ferr != nil {
 			lastErr = ferr
@@ -2160,7 +2256,7 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 			})
 			continue
 		}
-		setTaoSourceState(db, sourceState{Source: best.Source, State: stateOK, UpdatedAt: now.Unix()})
+		setTaoSourceStateIfNotOlder(db, sourceState{Source: best.Source, State: stateOK, UpdatedAt: now.Unix()})
 		rep.Attempted = append(rep.Attempted, taoSourceAttempt{
 			Source: best.Source, Endpoint: best.Endpoint, Kind: best.Kind,
 			Granularity: taoAttemptGranularity(best, tf),

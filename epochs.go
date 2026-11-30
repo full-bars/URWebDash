@@ -200,6 +200,18 @@ func storeEpochs(db *sql.DB, rows []epochRow, now time.Time) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := storeEpochsTx(tx, rows, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// storeEpochsTx is storeEpochs inside a caller's transaction, so the history can
+// be committed together with the geometry of the same poll.
+func storeEpochsTx(tx *sql.Tx, rows []epochRow, now time.Time) error {
+	if len(rows) == 0 {
+		return nil
+	}
 	stmt, err := tx.Prepare(`INSERT INTO epoch_stats
 		(epoch, points, share_bps, alpha_rao, settlement, start_millis, end_millis, finalized, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -263,11 +275,24 @@ func storeEpochs(db *sql.DB, rows []epochRow, now time.Time) error {
 			}
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func storeSNEpoch(db *sql.DB, e snEpoch, now time.Time) error {
-	_, err := db.Exec(`INSERT INTO sn_epoch_state
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := storeSNEpochTx(tx, e, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// storeSNEpochTx writes the live geometry inside a caller's transaction.
+func storeSNEpochTx(tx *sql.Tx, e snEpoch, now time.Time) error {
+	_, err := tx.Exec(`INSERT INTO sn_epoch_state
 		(id, epoch, start_block, earning_end_block, commit_block, finalize_block,
 		 t_epoch_blocks, chain_id, netuid, fetched_at)
 		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -279,6 +304,33 @@ func storeSNEpoch(db *sql.DB, e snEpoch, now time.Time) error {
 		e.Epoch, e.StartBlock, e.earningEndBlock(), e.CommitBlock, e.Finalize,
 		e.TEpochBlock, e.ChainID, e.Netuid, now.UTC().Format(time.RFC3339))
 	return err
+}
+
+/*
+storeEpochPoll commits one poll in one transaction: the epoch history, the
+
+	served figures carried on those rows and the live geometry. The read side
+	already holds one transaction, but a write split into two commits still lets
+	a read that starts between them see one poll's history next to another poll's
+	geometry. The poll status is written after the commit: it describes the
+	attempt, not the data.
+*/
+func storeEpochPoll(db *sql.DB, rows []epochRow, acc epochAPIAccount, state snEpoch, now time.Time) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := storeEpochsTx(tx, rows, now); err != nil {
+		return err
+	}
+	if err := storeEpochServed(tx, acc); err != nil {
+		return err
+	}
+	if err := storeSNEpochTx(tx, state, now); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // storeEpochAttempt records when the poll last ran and what it said, so a
@@ -569,8 +621,10 @@ func pollEpochs(db *sql.DB, token string, firstV2 int64) (err error) {
 	epochPollMu.Lock()
 	defer epochPollMu.Unlock()
 	defer func() { storeEpochAttempt(db, time.Now(), err) }()
-	/* fetch both before storing either: committing history and then failing on
-	   the state would leave a page showing epoch N+1 next to epoch N's geometry */
+	/* fetch both before storing either, then commit them together: committing
+	   the history before the geometry would let a read that starts between the
+	   two writes pair epoch N+1 with epoch N's geometry, even inside its own
+	   read transaction */
 	acc, err := fetchAccountEpochs(token, 104)
 	if err != nil {
 		return err
@@ -580,15 +634,16 @@ func pollEpochs(db *sql.DB, token string, firstV2 int64) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := storeEpochs(db, rows, time.Now()); err != nil {
+	if err := storeEpochPoll(db, rows, acc, state, time.Now()); err != nil {
 		return err
 	}
-	/* the served-byte figures ride on the same response; a failure here is
-	   reported but must not hide the epochs that were stored */
-	if err := ingestServed(db, acc, time.Now()); err != nil {
+	/* the block sample and its spike check serve the traffic pages, not this
+	   payload; a failure here is reported but must not hide the epochs that
+	   were stored */
+	if err := ingestServedBlock(db, acc, time.Now()); err != nil {
 		fmt.Printf("[served] %v\n", err)
 	}
-	return storeSNEpoch(db, state, time.Now())
+	return nil
 }
 
 // firstV2Epoch is the first epoch that settled under the v2 payout model. The

@@ -580,6 +580,135 @@ func TestProbeAtMostOncePerTTLAndSticky(t *testing.T) {
 	}
 }
 
+// A node that reports itself syncing still times its health call. That RTT is
+// not a fresh probe: recording it would skip the health check for rpcProbeTTL,
+// so the next attempt after the cooldown would accept a price from a node that
+// never passed.
+func TestFailedHealthCheckIsNotAFreshProbe(t *testing.T) {
+	syncing := newMockRPC(t, func(m *mockRPC) {
+		m.replies["system_health"] = rpcReply{result: map[string]any{"isSyncing": true, "peers": 3, "shouldHavePeers": true}}
+	})
+	clk := newClock()
+	sel := &rpcSelector{}
+	eps := []rpcEndpoint{ep("syncing", syncing.url, false)}
+	if _, err := fetchRPCQuote(context.Background(), sel, eps, clk.now); err == nil {
+		t.Fatal("a syncing node must fail the quote")
+	}
+	if !sel.needsProbe(syncing.url, clk.now()) {
+		t.Fatal("a failed health check was recorded as a fresh probe")
+	}
+	/* past the cooldown, inside the probe TTL: the health check must run again */
+	clk.add(rpcCooldown + time.Second)
+	if _, err := fetchRPCQuote(context.Background(), sel, eps, clk.now); err == nil {
+		t.Fatal("after the cooldown the still-syncing node was trusted without a health check")
+	}
+	if n := syncing.count("system_health"); n != 2 {
+		t.Fatalf("system_health calls = %d, want 2", n)
+	}
+}
+
+// A health check that passed is a real measurement even when the header or the
+// price call after it fails: the next lookup must not repeat it.
+func TestPassedHealthProbeSurvivesALaterCallFailure(t *testing.T) {
+	m := newMockRPC(t, func(m *mockRPC) {
+		m.replies["chain_getBlockHash"] = rpcReply{err: &rpcError{Code: -32000, Message: "node down"}}
+	})
+	clk := newClock()
+	sel := &rpcSelector{}
+	if _, err := fetchRPCQuote(context.Background(), sel, []rpcEndpoint{ep("a", m.url, false)}, clk.now); err == nil {
+		t.Fatal("the quote must fail on the header call")
+	}
+	if sel.needsProbe(m.url, clk.now()) {
+		t.Fatal("a health check that passed was thrown away with the later failure")
+	}
+	if n := m.count("system_health"); n != 1 {
+		t.Fatalf("system_health calls = %d, want 1", n)
+	}
+}
+
+// The warm pool's lookup records a probe on the same rule as the one-shot path.
+func TestPoolLookupProbeFollowsTheHealthCheck(t *testing.T) {
+	h := newPoolHarness(t, "A")
+	syncing := healthyReplies()
+	syncing["system_health"] = rpcReply{result: map[string]any{"isSyncing": true, "peers": 0, "shouldHavePeers": true}}
+	slot := &poolSlot{ep: h.eps[0], conn: &fakeConn{replies: syncing}}
+	if _, err := h.pool.lookup(context.Background(), slot); err == nil {
+		t.Fatal("a syncing node must fail the lookup")
+	}
+	if !h.sel.needsProbe(h.eps[0].URL, h.clk.now()) {
+		t.Fatal("a failed health check was recorded as a fresh probe")
+	}
+
+	headerFail := healthyReplies()
+	headerFail["chain_getBlockHash"] = rpcReply{err: &rpcError{Code: -32000, Message: "node down"}}
+	slot = &poolSlot{ep: h.eps[0], conn: &fakeConn{replies: headerFail}}
+	if _, err := h.pool.lookup(context.Background(), slot); err == nil {
+		t.Fatal("the lookup must fail on the header call")
+	}
+	if h.sel.needsProbe(h.eps[0].URL, h.clk.now()) {
+		t.Fatal("a health check that passed was thrown away with the later failure")
+	}
+}
+
+// A refused upgrade whose body stalls must still yield the refusal: the 429 and
+// its Retry-After are the pool's cooldown hint, and reading or draining the body
+// first can turn them into the dial's own deadline.
+func TestWSRefusalKeepsStatusWhenTheBodyStalls(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		reason string
+	}{
+		{"429", http.StatusTooManyRequests, "Too Many Requests"},
+		{"403", http.StatusForbidden, "Forbidden"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			hold := make(chan struct{})
+			defer close(hold)
+			go func() {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer c.Close()
+				br := bufio.NewReader(c)
+				for {
+					line, err := br.ReadString('\n')
+					if err != nil {
+						return
+					}
+					if line == "\r\n" {
+						break
+					}
+				}
+				/* headers promise a body that never arrives */
+				_, _ = fmt.Fprintf(c, "HTTP/1.1 %d %s\r\nRetry-After: 120\r\nContent-Length: 65536\r\n\r\n",
+					tc.status, tc.reason)
+				<-hold
+			}()
+
+			start := time.Now()
+			_, err = wsDial(context.Background(), "ws://"+ln.Addr().String(), 2*time.Second)
+			took := time.Since(start)
+			var he *rpcHandshakeError
+			if !errors.As(err, &he) {
+				t.Fatalf("err = %v, want the refused upgrade", err)
+			}
+			if he.Status != tc.status || he.RetryAfter != "120" {
+				t.Fatalf("handshake = %+v, want status %d and Retry-After 120", he, tc.status)
+			}
+			if took > time.Second {
+				t.Fatalf("the refusal took %s, want no wait for the stalled body", took)
+			}
+		})
+	}
+}
+
 func TestCandidateOrder(t *testing.T) {
 	clk := newClock()
 	eps := []rpcEndpoint{
