@@ -21,6 +21,7 @@ func resetPayoutState(t *testing.T) {
 		payoutCacheMu.Lock()
 		payoutCache = nil
 		payoutCacheTime = time.Time{}
+		payoutCacheFetchAt = time.Time{}
 		payoutLastError = ""
 		payoutLastUpdate = ""
 		payoutLastPoints = 0
@@ -190,5 +191,29 @@ func TestPayoutCacheKeepsTheNewerResponse(t *testing.T) {
 	payoutCacheMu.RUnlock()
 	if got != "new" {
 		t.Fatalf("the older response replaced the newer list: %q", got)
+	}
+
+	/* the other order: the newer fetch started later and lands after the older
+	   one, so it must still win */
+	payoutCacheMu.Lock()
+	payoutCache = nil
+	payoutCacheTime = time.Time{}
+	payoutCacheFetchAt = time.Time{}
+	payoutCacheMu.Unlock()
+	base := time.Now().Add(-time.Minute)
+	if !storePayoutCache([]payoutRecord{{PaymentID: "a"}}, 1, base) {
+		t.Fatal("the first fetch was refused")
+	}
+	if !storePayoutCache([]payoutRecord{{PaymentID: "b"}}, 2, base.Add(time.Second)) {
+		t.Fatal("a fetch that began later was refused after an earlier one landed")
+	}
+	payoutCacheMu.RLock()
+	got = payoutCache[0].PaymentID
+	payoutCacheMu.RUnlock()
+	if got != "b" {
+		t.Fatalf("cache = %q, want the later fetch", got)
+	}
+	if storePayoutCache([]payoutRecord{{PaymentID: "a2"}}, 1, base.Add(500*time.Millisecond)) {
+		t.Fatal("a fetch that began earlier replaced the newer list")
 	}
 }

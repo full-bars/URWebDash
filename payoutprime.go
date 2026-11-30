@@ -135,12 +135,13 @@ one must not replace the newer list and mark it fresh.
 func storePayoutCache(payments []payoutRecord, points float64, started time.Time) bool {
 	payoutCacheMu.Lock()
 	defer payoutCacheMu.Unlock()
-	if !payoutCacheTime.IsZero() && started.Before(payoutCacheTime) {
+	if !payoutCacheFetchAt.IsZero() && started.Before(payoutCacheFetchAt) {
 		return false
 	}
 	now := time.Now()
 	payoutCache = payments
 	payoutCacheTime = now
+	payoutCacheFetchAt = started
 	payoutLastError = ""
 	payoutLastUpdate = now.UTC().Format(time.RFC3339)
 	payoutLastPoints = points

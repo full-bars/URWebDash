@@ -96,12 +96,15 @@ var (
 	Version   = "dev"
 	startTime = time.Now()
 
-	payoutCache      []payoutRecord
-	payoutCacheMu    sync.RWMutex
-	payoutCacheTime  time.Time
-	payoutLastError  string
-	payoutLastUpdate string
-	payoutLastPoints float64
+	payoutCache     []payoutRecord
+	payoutCacheMu   sync.RWMutex
+	payoutCacheTime time.Time
+	/* when the fetch that produced payoutCache began: an older fetch that
+	   lands later must not replace it */
+	payoutCacheFetchAt time.Time
+	payoutLastError    string
+	payoutLastUpdate   string
+	payoutLastPoints   float64
 
 	httpClient = &http.Client{Timeout: statsFetchTimeout}
 	cachedJWT  string
