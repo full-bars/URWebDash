@@ -244,3 +244,79 @@ func TestRateLimitTokenDoesNotMatchBareDigits(t *testing.T) {
 		t.Error("an RPC 429 message is not rate limited")
 	}
 }
+
+// A gap fill must recheck coverage before spending a request: when the history
+// warmer stores the whole window during the spacing wait, nothing is sent and
+// no budget is charged.
+func TestGapFillSkipsWindowFilledDuringTheWait(t *testing.T) {
+	db := priceArchiveDB(t)
+	now := func() time.Time { return keysNow }
+	w := fillWindow{TF: "1h", Step: 3600, From: slotH(8), To: slotH(9)}
+	sent := 0
+	s := gapSource{name: sourceGecko, refresh: true, maxSlots: 10,
+		timeframes: map[string]bool{"1h": true},
+		fetch: func(w fillWindow, ask func() error) (fillResult, error) {
+			if err := ask(); err != nil {
+				return fillResult{}, err
+			}
+			sent++
+			return fillResult{}, nil
+		}}
+	run := &gapFillRun{Stored: map[string]int{}, Disabled: map[string]string{}, Requests: 1}
+	sleep := func(time.Duration) {
+		if _, err := storeCandles(db, "1h", 3600, []priceCandle{
+			{T: slotH(8), Open: 1, High: 1, Low: 1, Close: 1},
+			{T: slotH(9), Open: 1, High: 1, Low: 1, Close: 1},
+		}, keysNow); err != nil {
+			t.Fatalf("seed during the wait: %v", err)
+		}
+	}
+	got, err := fillOne(db, s, w, now, sleep, run)
+	if err != nil || len(got) != 0 || sent != 0 || run.Requests != 1 {
+		t.Fatalf("got=%v err=%v sent=%d requests=%d, want no request for a filled window", got, err, sent, run.Requests)
+	}
+}
+
+// A partly filled window is split: the request asks only for the starts still
+// missing, so the source's budget is not spent on rows the archive holds.
+func TestGapFillSplitsPartlyFilledWindow(t *testing.T) {
+	db := priceArchiveDB(t)
+	now := func() time.Time { return keysNow }
+	w := fillWindow{TF: "1h", Step: 3600, From: slotH(8), To: slotH(9)}
+	var asked []fillWindow
+	s := gapSource{name: sourceGecko, refresh: true, maxSlots: 10,
+		timeframes: map[string]bool{"1h": true},
+		fetch: func(w fillWindow, ask func() error) (fillResult, error) {
+			if err := ask(); err != nil {
+				return fillResult{}, err
+			}
+			asked = append(asked, w)
+			return fillResult{Candles: []priceCandle{{T: w.From, Open: 2, High: 2, Low: 2, Close: 2}}}, nil
+		}}
+	run := &gapFillRun{Stored: map[string]int{}, Disabled: map[string]string{}, Requests: 1}
+	seeded := false
+	sleep := func(time.Duration) {
+		if seeded {
+			return
+		}
+		seeded = true
+		if _, err := storeCandles(db, "1h", 3600, []priceCandle{
+			{T: slotH(8), Open: 1, High: 1, Low: 1, Close: 1},
+		}, keysNow); err != nil {
+			t.Fatalf("seed during the wait: %v", err)
+		}
+	}
+	got, err := fillOne(db, s, w, now, sleep, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || asked[0].From != slotH(9) || asked[0].To != slotH(9) {
+		t.Fatalf("asked windows %+v, want only the start still missing", asked)
+	}
+	if len(got) != 1 || !got[slotH(9)] {
+		t.Fatalf("stored %v, want only slot 9", got)
+	}
+	if n := countCandles(t, db, "1h"); n != 2 {
+		t.Fatalf("archive holds %d rows, want the seeded one and the new one", n)
+	}
+}

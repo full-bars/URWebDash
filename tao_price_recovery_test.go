@@ -89,6 +89,48 @@ func TestParseTaoOHLCShiftsTheLiveFixture(t *testing.T) {
 	}
 }
 
+// CoinGecko's 4-day candles sit one day off the epoch grid. Their real interval
+// start is stored, not snapped, and a row off both grids is still skipped.
+func TestParseTaoOHLCAcceptsCoinGecko4dOffsetGrid(t *testing.T) {
+	raw, err := os.ReadFile("testdata/coingecko_tao_ohlc_4d_offset.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_765_843_200, 0)
+	step := taoCandleSteps["4d"]
+	got, err := parseCoinGeckoTaoOHLC(raw, "4d", step, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("parsed %d rows, want the 4 provider-grid candles: %+v", len(got), got)
+	}
+	for _, c := range got {
+		if c.T%step != coingecko4dOffset {
+			t.Errorf("interval start %d is not on the provider's 4-day grid", c.T)
+		}
+		if c.T+c.Granularity > now.Unix() {
+			t.Errorf("open interval stored: %+v", c)
+		}
+	}
+
+	/* the epoch grid is accepted too, and a row off both grids is dropped */
+	body, err := json.Marshal([][]float64{
+		{float64(1_764_633_600) * 1000, 1, 2, 0.5, 1.5},
+		{float64(1_764_720_900) * 1000, 1, 2, 0.5, 1.5},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = parseCoinGeckoTaoOHLC(body, "4d", step, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].T != 1_764_288_000 {
+		t.Fatalf("parsed %+v, want the epoch-grid start %d only", got, int64(1_764_288_000))
+	}
+}
+
 // Rows written by earlier builds of this branch stored the close time as the
 // slot start. The schema setup purges them once and then leaves later rows
 // alone.

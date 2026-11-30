@@ -13,6 +13,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -78,6 +79,35 @@ func priceHistTTL(r string) time.Duration {
 var ohlcvBaseURL = "https://api.geckoterminal.com/api/v2/networks/bittensor/pools/0-25/ohlcv/"
 
 /*
+decodeGeckoOHLCV requires the provider's data.attributes.ohlcv_list array. A
+
+	200 without it (an error object, say) is a failed read, not an empty answer:
+	the filler would otherwise record every requested slot as checked with no
+	row while the source is still down, and the warmer would treat a broken
+	payload as "no samples yet". An explicit empty array is a real answer.
+*/
+func decodeGeckoOHLCV(raw []byte) ([][]float64, error) {
+	var out struct {
+		Data struct {
+			Attributes struct {
+				List json.RawMessage `json:"ohlcv_list"`
+			} `json:"attributes"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	if len(out.Data.Attributes.List) == 0 || string(out.Data.Attributes.List) == "null" {
+		return nil, errors.New("response has no ohlcv_list")
+	}
+	var list [][]float64
+	if err := json.Unmarshal(out.Data.Attributes.List, &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+/*
 geckoCloseGrace keeps a candle that closed this recently out of the archive.
 GeckoTerminal indexes late trades, so the last minutes of a candle can still
 change after the boundary; a fetch that starts just before it must not freeze
@@ -140,20 +170,14 @@ func fetchOHLCV(db *sql.DB, spec ohlcvSpec) ([]pricePoint, error) {
 		return nil, cool(e)
 	}
 
-	var out struct {
-		Data struct {
-			Attributes struct {
-				List [][]float64 `json:"ohlcv_list"`
-			} `json:"attributes"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, err, time.Now())
-		return nil, err
+	list, err := decodeGeckoOHLCV(raw)
+	if err != nil {
+		perr := fmt.Errorf("geckoterminal ohlcv: %w", err)
+		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, perr, time.Now())
+		return nil, perr
 	}
 	sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, nil, time.Now())
 	/* rows arrive newest first: [ts, open, high, low, close, volume] */
-	list := out.Data.Attributes.List
 	tf, step := candleTimeframe(spec)
 	candles := make([]priceCandle, 0, len(list))
 	pts := make([]pricePoint, 0, len(list))
@@ -339,15 +363,9 @@ func fetchGeckoWindow(client *http.Client, w fillWindow, ask func() error, now t
 		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, e, now)
 		return fillResult{}, e
 	}
-	var out struct {
-		Data struct {
-			Attributes struct {
-				List [][]float64 `json:"ohlcv_list"`
-			} `json:"attributes"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		perr := fmt.Errorf("geckoterminal ohlcv: %w", err)
+	list, lerr := decodeGeckoOHLCV(raw)
+	if lerr != nil {
+		perr := fmt.Errorf("geckoterminal ohlcv: %w", lerr)
 		sourceTelemetry.record("rest:geckoterminal", sanitizeHost(url), "api", dur, perr, now)
 		return fillResult{}, perr
 	}
@@ -356,7 +374,7 @@ func fetchGeckoWindow(client *http.Client, w fillWindow, ask func() error, now t
 	/* the same grace as the warmer: a candle that closed within the last
 	   minute can still take a late trade, so it stays pending */
 	closed := now.Add(-geckoCloseGrace).Unix()
-	for _, row := range out.Data.Attributes.List {
+	for _, row := range list {
 		if len(row) < 6 || row[4] <= 0 {
 			continue
 		}
