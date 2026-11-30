@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -307,17 +308,64 @@ func storeSourceCandlesAt(db *sql.DB, source, timeframe string, step int64, cand
 }
 
 /*
+the most interval starts one interactive archive read serves. The 5m archive
+grows by about 105,000 rows per source per year, so a read that served the
+whole timeframe would buffer a year of candles for a page that draws a day.
+The cap is wider than every range the markets page draws from that timeframe;
+older starts stay reachable with before=, which pages backwards.
+*/
+var priceArchiveReadSlots = map[string]int{"5m": 288, "1h": 744, "4h": 720, "1d": 1095}
+
+/*
 readCandles returns every stored row of one timeframe, oldest first, and
 
-	for one interval the sources in name order
+	for one interval the sources in name order. It is the full read: the
+	interactive handler serves readCandlesWindow, so no request buffers the
+	whole archive.
 */
 func readCandles(db *sql.DB, timeframe string) ([]priceCandle, error) {
+	return readCandlesQuery(db, timeframe, `SELECT ts, source, open, high, low, close, volume, fetched_at, trades, carried
+		FROM price_candles WHERE timeframe = ? ORDER BY ts ASC, source ASC`, timeframe)
+}
+
+/*
+readCandlesWindow returns the stored rows of one timeframe for at most slots
+interval starts: the newest starts older than before, or the newest stored
+starts when before is zero. Every source row of those starts is returned,
+oldest first. This is the read an interactive request uses, so the archive
+never buffers more than the requested window, and before pages older rows.
+*/
+func readCandlesWindow(db *sql.DB, timeframe string, before int64, slots int) ([]priceCandle, error) {
+	if slots <= 0 {
+		return []priceCandle{}, nil
+	}
+	/* the oldest start the window keeps: slots distinct starts, newest first */
+	q := `SELECT ts, source, open, high, low, close, volume, fetched_at, trades, carried
+		FROM price_candles WHERE timeframe = ?`
+	args := []any{timeframe}
+	if before > 0 {
+		q += ` AND ts < ?`
+		args = append(args, before)
+	}
+	q += ` AND ts >= (
+			SELECT min(ts) FROM (
+				SELECT DISTINCT ts FROM price_candles WHERE timeframe = ?`
+	args = append(args, timeframe)
+	if before > 0 {
+		q += ` AND ts < ?`
+		args = append(args, before)
+	}
+	q += ` ORDER BY ts DESC LIMIT ?)) ORDER BY ts ASC, source ASC`
+	args = append(args, slots)
+	return readCandlesQuery(db, timeframe, q, args...)
+}
+
+func readCandlesQuery(db *sql.DB, timeframe, q string, args ...any) ([]priceCandle, error) {
 	out := []priceCandle{}
 	if db == nil {
 		return out, nil
 	}
-	rows, err := db.Query(`SELECT ts, source, open, high, low, close, volume, fetched_at, trades, carried
-		FROM price_candles WHERE timeframe = ? ORDER BY ts ASC, source ASC`, timeframe)
+	rows, err := db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -416,6 +464,11 @@ handlePriceArchive serves the stored candles of one timeframe (daily by
 	default), one row per interval with its source named. view=all serves every
 	stored row instead, ordered by time and then source. An empty archive is
 	count 0 and an empty list, never null.
+
+	The read is bounded: it serves the newest intervals of the timeframe (per
+	priceArchiveReadSlots), fewer with limit=, and before= pages backwards
+	through older starts, so an interactive request never reads and buffers the
+	whole archive.
 */
 func handlePriceArchive(db *sql.DB) http.HandlerFunc {
 	return handlePriceArchiveEnv(db, os.Getenv)
@@ -448,7 +501,29 @@ func handlePriceArchiveFill(db *sql.DB, getenv func(string) string, filler *gapF
 		if r.URL.Query().Get("view") == "all" {
 			view = "all"
 		}
-		rows, err := readCandles(db, tf)
+		slots := priceArchiveReadSlots[tf]
+		if v := strings.TrimSpace(r.URL.Query().Get("limit")); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n <= 0 {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "limit must be a positive interval count"})
+				return
+			}
+			if n < slots {
+				slots = n
+			}
+		}
+		var before int64
+		if v := strings.TrimSpace(r.URL.Query().Get("before")); v != "" {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || n <= 0 {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "before must be a unix second"})
+				return
+			}
+			before = n
+		}
+		rows, err := readCandlesWindow(db, tf, before, slots)
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "price archive read failed"})

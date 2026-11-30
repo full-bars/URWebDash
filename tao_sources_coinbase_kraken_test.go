@@ -725,15 +725,15 @@ console.log('ok');
 
 // One provider can hold two rows in one archive bucket: a CoinGecko 4-day OHLC
 // candle on the offset grid and a market_chart sample on the epoch grid group
-// together. The agreement check counts the provider once, so a CoinGecko price
-// against a single Kraken price is a two-source dispute, not a three-row vote
-// that labels Kraken an outlier.
-func TestTaoValidationCountsEachProviderOncePerBucket(t *testing.T) {
+// together. The agreement check counts the provider once per interval, so a
+// CoinGecko price against a single Kraken price on the same interval is a
+// two-source dispute, not a three-row vote that labels Kraken an outlier.
+func TestTaoValidationCountsEachProviderOncePerInterval(t *testing.T) {
 	now := taoTestNow()
 	slot := (now.Unix() / 345600) * 345600
 	rows := []taoCandle{
-		/* the offset-grid OHLC candle groups into the same bucket */
-		{T: slot - coingecko4dOffset, Timeframe: "4d", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+		/* both CoinGecko rows observe the epoch interval */
+		{T: slot - 345600, Timeframe: "4d", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
 			Kind: taoKindOHLC, Open: 300, High: 305, Low: 295, Close: 300, FetchedAt: 100},
 		{T: slot - 345600, Timeframe: "4d", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoMarketChart,
 			Kind: taoKindPriceSample, Open: 300, High: 300, Low: 300, Close: 300, FetchedAt: 100},
@@ -759,5 +759,46 @@ func TestTaoValidationCountsEachProviderOncePerBucket(t *testing.T) {
 	}
 	if len(sum.Disputed) != 1 {
 		t.Fatalf("disputed slots = %v, want the one bucket", sum.Disputed)
+	}
+}
+
+// A CoinGecko 4-day candle sits one day off the epoch grid. It shares the
+// display bucket with an epoch-grid candle, but its close observes a different
+// four days, so the two must not be compared: a price that moved in the extra
+// day would otherwise dispute two correct candles.
+func TestTaoValidationDoesNotCompareDifferentIntervals(t *testing.T) {
+	now := taoTestNow()
+	slot := (now.Unix() / 345600) * 345600
+	rows := []taoCandle{
+		{T: slot, Timeframe: "4d", Source: sourceCoinbase, Endpoint: taoEndpointCoinbaseCandles,
+			Kind: taoKindOHLC, Open: 100, High: 100, Low: 100, Close: 100, FetchedAt: 100},
+		{T: slot + coingecko4dOffset, Timeframe: "4d", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+			Kind: taoKindOHLC, Open: 120, High: 120, Low: 120, Close: 120, FetchedAt: 100},
+	}
+	all, merged, sum := validateTaoRows(rows)
+	if len(all) != 2 || len(merged) != 1 {
+		t.Fatalf("raw %d rows, merged %d rows; want both raw rows and one bucket", len(all), len(merged))
+	}
+	if merged[0].Disputed || all[0].Disputed || all[1].Disputed {
+		t.Fatalf("closes of different intervals disputed: merged=%+v sum=%+v", merged[0], sum)
+	}
+	if len(sum.Disputed) != 0 || sum.Outliers != 0 {
+		t.Fatalf("summary = %+v, want no dispute between different intervals", sum)
+	}
+	if merged[0].Compared != 1 || merged[0].Agreed != 1 {
+		t.Fatalf("the served row compared %d of %d: each interval holds one provider",
+			merged[0].Agreed, merged[0].Compared)
+	}
+
+	/* the same two closes on one interval are still a dispute */
+	same := []taoCandle{
+		{T: slot, Timeframe: "4d", Source: sourceCoinbase, Endpoint: taoEndpointCoinbaseCandles,
+			Kind: taoKindOHLC, Open: 100, High: 100, Low: 100, Close: 100, FetchedAt: 100},
+		{T: slot, Timeframe: "4d", Source: sourceKraken, Endpoint: taoEndpointKrakenOHLC,
+			Kind: taoKindOHLC, Open: 120, High: 120, Low: 120, Close: 120, FetchedAt: 100},
+	}
+	_, mergedSame, sumSame := validateTaoRows(same)
+	if len(mergedSame) != 1 || !mergedSame[0].Disputed || len(sumSame.Disputed) != 1 {
+		t.Fatalf("rows of one interval must still dispute: %+v %+v", mergedSame, sumSame)
 	}
 }

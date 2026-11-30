@@ -741,34 +741,16 @@ func taoRowBetter(a, b taoCandle) bool {
 	return a.Endpoint < b.Endpoint
 }
 
-func validateTaoSlot(group []taoCandle) ([]taoCandle, int, bool) {
-	rows := append([]taoCandle(nil), group...)
-	/* One eligible row per provider for the agreement check. The same provider
-	   can hold two rows in one bucket (a 4-day GeckoTerminal candle on the
-	   offset grid and a market_chart sample on the epoch grid describe the same
-	   interval); counting both would turn two independent providers into a
-	   three-row vote and could label the other provider an outlier. Both rows
-	   stay in the raw view, and the better one speaks for its provider. */
-	perProvider := map[string]int{}
-	for i := range rows {
-		c := rows[i].Close
-		if rows[i].Carried || !(c > 0) || !finite(c) {
-			continue
-		}
-		if j, ok := perProvider[rows[i].Source]; !ok || taoRowBetter(rows[i], rows[j]) {
-			perProvider[rows[i].Source] = i
-		}
-	}
-	valid := make([]int, 0, len(perProvider))
-	for _, i := range perProvider {
-		valid = append(valid, i)
-	}
-	sort.Slice(valid, func(i, j int) bool { return valid[i] < valid[j] })
+/*
+taoSlotDisputed flags the outlier rows inside one interval and reports whether
 
-	disputed := false
+	that interval has no majority. Only rows of the same interval may be passed
+	here: a close from another interval is not evidence about this one.
+*/
+func taoSlotDisputed(rows []taoCandle, valid []int) bool {
 	switch {
 	case len(valid) == 2:
-		disputed = taoTwoSourceDisputed(rows[valid[0]].Close, rows[valid[1]].Close)
+		return taoTwoSourceDisputed(rows[valid[0]].Close, rows[valid[1]].Close)
 	case len(valid) >= 3:
 		closes := make([]float64, len(valid))
 		for k, i := range valid {
@@ -784,18 +766,70 @@ func validateTaoSlot(group []taoCandle) ([]taoCandle, int, bool) {
 			}
 		}
 		if agree*2 <= len(valid) {
-			disputed = true
 			for _, i := range valid {
 				rows[i].Outlier = false
 			}
+			return true
 		}
 	}
+	return false
+}
 
+/*
+validateTaoSlot checks one display bucket. Agreement is only between rows that
+
+	observe the same interval: a CoinGecko 4-day candle starts one day off the
+	epoch grid, so it belongs to the same bucket as an epoch-grid candle while
+	its close is a day later, and comparing the two would dispute two correct
+	candles. The bucket's rows are therefore split by their own interval start,
+	and inside one start one row per provider speaks: a provider can hold both
+	an OHLC candle and a sample for the same interval, and counting both would
+	turn two independent providers into a three-row vote that could label the
+	other provider an outlier. Both rows stay in the raw view, the better one
+	speaks for its provider, and the served row is the best row of any start.
+*/
+func validateTaoSlot(group []taoCandle) ([]taoCandle, int, bool) {
+	rows := append([]taoCandle(nil), group...)
+	starts := make([]int64, 0, 2)
+	byStart := map[int64][]int{}
+	for i := range rows {
+		c := rows[i].Close
+		if rows[i].Carried || !(c > 0) || !finite(c) {
+			continue
+		}
+		if _, seen := byStart[rows[i].T]; !seen {
+			starts = append(starts, rows[i].T)
+		}
+		byStart[rows[i].T] = append(byStart[rows[i].T], i)
+	}
+	sort.Slice(starts, func(i, j int) bool { return starts[i] < starts[j] })
+
+	type agreement struct {
+		/* one row per provider that speaks for it in this interval */
+		valid []int
+		/* the interval's sources disagree with no majority */
+		disputed bool
+	}
+	groups := make(map[int64]agreement, len(starts))
 	/* Choose ONE real stored row; never average or blend. */
 	chosen := -1
-	for _, i := range valid {
-		if !rows[i].Outlier && (chosen < 0 || taoRowBetter(rows[i], rows[chosen])) {
-			chosen = i
+	for _, start := range starts {
+		perProvider := map[string]int{}
+		for _, i := range byStart[start] {
+			if j, ok := perProvider[rows[i].Source]; !ok || taoRowBetter(rows[i], rows[j]) {
+				perProvider[rows[i].Source] = i
+			}
+		}
+		valid := make([]int, 0, len(perProvider))
+		for _, i := range perProvider {
+			valid = append(valid, i)
+		}
+		sort.Slice(valid, func(i, j int) bool { return valid[i] < valid[j] })
+		groups[start] = agreement{valid: valid, disputed: taoSlotDisputed(rows, valid)}
+		for _, i := range valid {
+			if !rows[i].Outlier && (chosen < 0 || taoRowBetter(rows[i], rows[chosen])) {
+				chosen = i
+			}
 		}
 	}
 	if chosen < 0 {
@@ -806,23 +840,25 @@ func validateTaoSlot(group []taoCandle) ([]taoCandle, int, bool) {
 		}
 	}
 	for i := range rows {
-		rows[i].Disputed = disputed
+		rows[i].Disputed = groups[rows[i].T].disputed
 	}
 	if chosen < 0 {
 		return rows, -1, false
 	}
 
 	best := &rows[chosen]
-	best.Compared = len(valid)
+	/* the served row reports the agreement of the interval it closes */
+	own := groups[best.T]
+	best.Compared = len(own.valid)
 	if best.Carried || best.Outlier {
 		best.Agreed = 0
 	} else {
 		best.Agreed = 1
-		for _, i := range valid {
+		for _, i := range own.valid {
 			if i == chosen || rows[i].Outlier {
 				continue
 			}
-			if disputed {
+			if own.disputed {
 				if !taoTwoSourceDisputed(rows[i].Close, best.Close) {
 					best.Agreed++
 				}
@@ -876,10 +912,11 @@ validateTaoRows validates overlapping cached TAO rows without making any API
 calls. Two sources compare directly with a 10% dispute threshold; three or
 more use median outlier. Values are never averaged or blended.
 
-Rows are grouped by the archive bucket start, not by the raw stored
-timestamp: CoinGecko reports 4-day intervals one day off the epoch grid, and
-a source that folds 1-day rows into a 4-day candle starts on the grid. Both
-describe the same interval, so they must compare with each other.
+Rows are grouped by the archive bucket start for display, not by the raw stored
+timestamp: CoinGecko reports 4-day intervals one day off the epoch grid, and a
+source that folds 1-day rows into a 4-day candle starts on the grid. Both
+belong in one bucket for the chart, but their closes are a day apart, so the
+agreement check inside validateTaoSlot only compares rows of the same interval.
 */
 func validateTaoRows(rows []taoCandle) (all []taoCandle, merged []taoCandle, sum validationSummary) {
 	all = make([]taoCandle, 0, len(rows))
@@ -903,7 +940,11 @@ func validateTaoRows(rows []taoCandle) (all []taoCandle, merged []taoCandle, sum
 			j++
 		}
 		labelled, chosen, ok := validateTaoSlot(rows[i:j])
+		disputed := false
 		for _, c := range labelled {
+			if c.Disputed {
+				disputed = true
+			}
 			if c.Outlier {
 				v := sum.BySource[c.Source]
 				v.Outliers++
@@ -914,7 +955,7 @@ func validateTaoRows(rows []taoCandle) (all []taoCandle, merged []taoCandle, sum
 			row.AlsoStored, row.Excluded, row.Choice, row.Agreed, row.Compared = nil, nil, "", 0, 0
 			all = append(all, row)
 		}
-		if len(labelled) > 0 && labelled[0].Disputed {
+		if len(labelled) > 0 && disputed {
 			sum.Disputed = append(sum.Disputed, slot)
 		}
 		if ok {
@@ -1587,95 +1628,125 @@ taostatsPage is a paged Taostats read kept between fills. One bucket can span
 more pages than the shared minute budget pays for, and a fill that restarted at
 page 1 every time would never reach the end of the bucket, so it would never
 store anything. The window is pinned with the page number so the pages keep
-meaning the same rows; a read that starts somewhere else replaces the place.
+meaning the same rows. gen is the generation that owns the place: a save or a
+clear only applies while its window and generation still match.
 */
 type taostatsPage struct {
 	from, to int64
 	page     int
 	rows     []taostatsPriceRow
+	gen      uint64
 }
 
+/* the most windows of one timeframe whose saved place is kept */
+const taostatsPageKeep = 3
+
 /*
-taostatsPages holds the saved place of one timeframe and a per-timeframe
-generation that changes whenever that place is replaced or cleared. The warmer
-and the gap filler can read the same place before either writes it; without the
-generation a fill that is behind could save an earlier page over a newer one, or
-clear another window's place, and the next fill would pay again for pages
-already fetched. The generation is per timeframe: a save of one timeframe must
-not invalidate another timeframe's place.
+taostatsPages holds the saved place of each window of a timeframe, and a
+generation per window that changes whenever that window's place is replaced or
+cleared. The warmer and the gap filler can read the same place before either
+writes it; without the generation a fill that is behind could save an earlier
+page over a newer one, or clear another fill's place, and the next fill would
+pay again for pages already fetched.
+
+The generation and the place are kept per window: two fills reading different
+windows of one timeframe each own their own place, so a fill that finishes
+window B cannot clear the cursor window A is still filling, and a fill that
+starts window B does not inherit A's generation. They are kept per timeframe
+too, so a save of one timeframe must not invalidate another timeframe's place.
 */
 var taostatsPages = struct {
-	mu   sync.Mutex
-	gens map[string]uint64
-	byTF map[string]*taostatsPage
-}{gens: map[string]uint64{}, byTF: map[string]*taostatsPage{}}
+	mu    sync.Mutex
+	gens  map[string]map[int64]uint64
+	byTF  map[string]map[int64]*taostatsPage
+	saved uint64
+}{gens: map[string]map[int64]uint64{}, byTF: map[string]map[int64]*taostatsPage{}}
 
 /*
 taostatsResume returns the page to ask and the rows already fetched for a
 
-	window that starts where the saved read did; otherwise it starts at page 1.
-	The generation identifies the place this read started from: a save or a
-	clear only applies while it still matches.
+	window that has a place; otherwise it starts at page 1. The generation
+	identifies the place this read started from: a save or a clear only applies
+	while it still matches, and it is per window so one window's fills never
+	touch another window's place.
 */
 func taostatsResume(tf string, from, to int64) (int, []taostatsPriceRow, int64, int64, uint64) {
 	taostatsPages.mu.Lock()
 	defer taostatsPages.mu.Unlock()
-	if p, ok := taostatsPages.byTF[tf]; ok && p.from == from {
-		return p.page, append([]taostatsPriceRow(nil), p.rows...), p.from, p.to, taostatsPages.gens[tf]
+	if p, ok := taostatsPages.byTF[tf][from]; ok {
+		return p.page, append([]taostatsPriceRow(nil), p.rows...), p.from, p.to, p.gen
 	}
-	return 1, nil, from, to, taostatsPages.gens[tf]
+	return 1, nil, from, to, taostatsPages.gens[tf][from]
 }
 
 /*
-taostatsSavePage keeps the place this fill advanced from, when it is still
-
-	the current one. It reports whether the save applied.
+taostatsSavePage keeps the place this fill advanced from, when its window and
+generation are still the current ones. It reports whether the save applied.
 */
 func taostatsSavePage(tf string, gen uint64, p taostatsPage) bool {
 	p.rows = append([]taostatsPriceRow(nil), p.rows...)
 	taostatsPages.mu.Lock()
 	defer taostatsPages.mu.Unlock()
-	if gen != taostatsPages.gens[tf] {
-		/* another fill replaced the place while this one worked: its page is
-		   further along, and this one must not move the cursor back */
+	if gen != taostatsPages.gens[tf][p.from] {
+		/* another fill replaced or cleared this window's place while this one
+		   worked: its page is further along, and this one must not move the
+		   cursor back */
 		return false
 	}
 	if taostatsPages.byTF == nil {
-		taostatsPages.byTF = map[string]*taostatsPage{}
+		taostatsPages.byTF = map[string]map[int64]*taostatsPage{}
 	}
 	if taostatsPages.gens == nil {
-		taostatsPages.gens = map[string]uint64{}
+		taostatsPages.gens = map[string]map[int64]uint64{}
 	}
-	taostatsPages.byTF[tf] = &p
-	taostatsPages.gens[tf]++
+	if taostatsPages.byTF[tf] == nil {
+		taostatsPages.byTF[tf] = map[int64]*taostatsPage{}
+	}
+	if taostatsPages.gens[tf] == nil {
+		taostatsPages.gens[tf] = map[int64]uint64{}
+	}
+	taostatsPages.saved++
+	p.gen = taostatsPages.saved
+	taostatsPages.byTF[tf][p.from] = &p
+	taostatsPages.gens[tf][p.from] = p.gen
+	/* a stalled window keeps its place, so the kept set must not grow with every
+	   window ever tried: the oldest place goes first */
+	for len(taostatsPages.byTF[tf]) > taostatsPageKeep {
+		oldest, oldestGen := int64(0), uint64(0)
+		first := true
+		for w, q := range taostatsPages.byTF[tf] {
+			if first || q.gen < oldestGen {
+				oldest, oldestGen, first = w, q.gen, false
+			}
+		}
+		delete(taostatsPages.byTF[tf], oldest)
+		delete(taostatsPages.gens[tf], oldest)
+	}
 	return true
 }
 
 /*
-taostatsForgetPage clears the saved place regardless of who owns it: a reset,
-
-	used by tests and by a read that covers its window from the first page.
+taostatsForgetPage clears every saved place of a timeframe regardless of who
+owns it: a reset, used by tests and by a read that covers its window from the
+first page.
 */
 func taostatsForgetPage(tf string) {
 	taostatsPages.mu.Lock()
 	delete(taostatsPages.byTF, tf)
-	if taostatsPages.gens == nil {
-		taostatsPages.gens = map[string]uint64{}
-	}
-	taostatsPages.gens[tf]++
+	delete(taostatsPages.gens, tf)
 	taostatsPages.mu.Unlock()
 }
 
 /*
-taostatsForgetPageGen clears the place only while the generation that read it
-
-	is still current, so a completed read cannot drop another window's place.
+taostatsForgetPageGen clears one window's place only while the generation that
+read it is still current, so a completed read cannot drop another window's
+place.
 */
-func taostatsForgetPageGen(tf string, gen uint64) {
+func taostatsForgetPageGen(tf string, from int64, gen uint64) {
 	taostatsPages.mu.Lock()
-	if gen == taostatsPages.gens[tf] {
-		delete(taostatsPages.byTF, tf)
-		taostatsPages.gens[tf]++
+	if gen == taostatsPages.gens[tf][from] {
+		delete(taostatsPages.byTF[tf], from)
+		delete(taostatsPages.gens[tf], from)
 	}
 	taostatsPages.mu.Unlock()
 }
@@ -1762,9 +1833,9 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 		page = *body.Pagination.NextPage
 	}
 	if complete {
-		/* this read reached the window end: only its own place is cleared, not a
-		   place another fill advanced or started for another window */
-		taostatsForgetPageGen(tf, gen)
+		/* this read reached the window end: only its own window's place is
+		   cleared, not the place another window of this timeframe holds */
+		taostatsForgetPageGen(tf, from, gen)
 		return taostatsPriceCandles(rows, tf, step, now, true), time.Since(start), nil
 	}
 	/* stopped before the window end: keep the place and the rows. The newest
