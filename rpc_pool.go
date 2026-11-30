@@ -59,6 +59,9 @@ type rpcPool struct {
 	/* bg runs the refill. It is a goroutine in the app, and tests replace it */
 	bg   func(func())
 	logf func(format string, a ...any)
+	/* a test hook, called just before an empty pool waits for the connect
+	   gate, so a test can prove the concurrent-refill path was taken */
+	onEmptyWait func()
 }
 
 func dialWS(ctx context.Context, ep rpcEndpoint) (rpcConn, error) {
@@ -366,6 +369,9 @@ func (p *rpcPool) quote(ctx context.Context) (rpcQuote, error) {
 	empty := len(p.slots) == 0
 	p.mu.Unlock()
 	if empty {
+		if hook := p.onEmptyWait; hook != nil {
+			hook()
+		}
 		if err := p.lockConnect(ctx); err != nil {
 			return rpcQuote{}, fmt.Errorf("bittensor-rpc: %w", err)
 		}
@@ -394,7 +400,18 @@ func (p *rpcPool) quote(ctx context.Context) (rpcQuote, error) {
 	p.mu.Unlock()
 	var errs []string
 	stale := false
-	for _, slot := range choices {
+	lateAdded := false
+	for i := 0; i < len(choices); i++ {
+		if i == len(choices)-1 && !lateAdded {
+			/* a standby published by a refill while this lookup ran gets one try,
+			   with no connect and no wait; otherwise the poll falls back to REST
+			   until the next tick even though a warm endpoint is open */
+			lateAdded = true
+			if extra := p.untriedSlot(choices); extra != nil {
+				choices = append(choices, extra)
+			}
+		}
+		slot := choices[i]
 		q, err := p.lookup(ctx, slot)
 		if err == nil {
 			ok, reorg, behind := p.acceptQuote(q)
@@ -430,6 +447,26 @@ func (p *rpcPool) quote(ctx context.Context) (rpcQuote, error) {
 	}
 	p.kickRefill()
 	return rpcQuote{}, fmt.Errorf("bittensor-rpc: %s", strings.Join(errs, "; "))
+}
+
+/*
+untriedSlot returns a pool slot whose URL is not among tried, or nil. It is
+
+	how a standby published during a lookup gets its one try.
+*/
+func (p *rpcPool) untriedSlot(tried []*poolSlot) *poolSlot {
+	in := make(map[string]bool, len(tried))
+	for _, s := range tried {
+		in[s.ep.URL] = true
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, s := range p.slots {
+		if !in[s.ep.URL] {
+			return s
+		}
+	}
+	return nil
 }
 
 /*

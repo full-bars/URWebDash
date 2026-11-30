@@ -35,7 +35,11 @@ type liveWatchState struct {
 
 func (s *liveWatchState) heartbeat(now time.Time) {
 	s.mu.Lock()
-	s.last = now
+	/* two handlers can sample time before either takes the lock: the older
+	   stamp must not overwrite the newer one */
+	if now.After(s.last) {
+		s.last = now
+	}
 	s.mu.Unlock()
 }
 
@@ -86,8 +90,15 @@ func (s *liveTailStore) add(doc priceDoc, at time.Time) bool {
 	}
 	if n := len(s.points); n > 0 {
 		last := s.points[n-1]
-		if last.T >= p.T || last.Close == p.Close {
+		/* an unchanged close and an older quote never append */
+		if last.Close == p.Close || last.T > p.T {
 			return false
+		}
+		if last.T == p.T {
+			/* a change inside the same second replaces the point, so the chart
+			   does not show the old price while the cache already has the new */
+			s.points[n-1] = p
+			return true
 		}
 	}
 	s.points = append(s.points, p)

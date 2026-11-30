@@ -211,6 +211,27 @@ type taoCandle struct {
 	Granularity int64 `json:"granularity,omitempty"`
 }
 
+/*
+ensureTaoRequestLog creates the TAO path's request log. The SN25 archive path
+
+	reads it too, because the Taostats per-minute budget is shared between the
+	two paths, so both schema entry points create it.
+*/
+func ensureTaoRequestLog(db *sql.DB) error {
+	for _, stmt := range []string{
+		`CREATE TABLE IF NOT EXISTS tao_source_requests (
+			source TEXT NOT NULL,
+			at INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS tao_source_requests_at ON tao_source_requests (source, at)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			return fmt.Errorf("tao price schema: %w", err)
+		}
+	}
+	return nil
+}
+
 func ensureTaoPriceSchema(db *sql.DB) error {
 	for _, stmt := range []string{
 		`CREATE TABLE IF NOT EXISTS tao_price_candles (
@@ -228,11 +249,6 @@ func ensureTaoPriceSchema(db *sql.DB) error {
 			granularity INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (timeframe, ts, source)
 		)`,
-		`CREATE TABLE IF NOT EXISTS tao_source_requests (
-			source TEXT NOT NULL,
-			at INTEGER NOT NULL
-		)`,
-		`CREATE INDEX IF NOT EXISTS tao_source_requests_at ON tao_source_requests (source, at)`,
 		`CREATE TABLE IF NOT EXISTS tao_source_state (
 			source TEXT PRIMARY KEY,
 			state TEXT NOT NULL,
@@ -251,6 +267,9 @@ func ensureTaoPriceSchema(db *sql.DB) error {
 		if _, err := db.Exec(stmt); err != nil {
 			return fmt.Errorf("tao price schema: %w", err)
 		}
+	}
+	if err := ensureTaoRequestLog(db); err != nil {
+		return err
 	}
 	/* Migrate pre-existing tao_price_candles tables in place. */
 	for _, col := range []struct {
@@ -441,6 +460,21 @@ func parseTaostatsTaoHistory(raw []byte, tf string, step int64, now time.Time) (
 			continue
 		}
 		bySlot[slot] = sample{at: ts, px: r.Price.v}
+	}
+	if len(body.Data) >= taostatsLimit {
+		/* A full page means the window was cut off, and the newest row can sit
+		   mid-slot. That sample would be stored as a closed slot price and never
+		   corrected, so its slot is dropped and asked for again next fill. */
+		var newest int64
+		first := true
+		for slot := range bySlot {
+			if first || slot > newest {
+				newest, first = slot, false
+			}
+		}
+		if !first {
+			delete(bySlot, newest)
+		}
 	}
 	slots := make([]int64, 0, len(bySlot))
 	for s := range bySlot {
@@ -845,6 +879,15 @@ func findTaoMissingSlots(db *sql.DB, tf string, now time.Time) ([]int64, error) 
 	return missing, nil
 }
 
+/*
+taoBudgetMu makes the TAO path's budget check and its request record one step.
+
+	The warmer goroutine and the gap filler both call fillTaoTimeframe, so two
+	fills can otherwise both see one request left and go over the published
+	limit. It is released before the fetch, so a slow source never holds it.
+*/
+var taoBudgetMu sync.Mutex
+
 func taoSourceRequestsSince(db *sql.DB, source string, since time.Time) int {
 	if db == nil {
 		return 0
@@ -855,6 +898,28 @@ func taoSourceRequestsSince(db *sql.DB, source string, since time.Time) int {
 		return math.MaxInt32
 	}
 	return n
+}
+
+/*
+taoRequestsUsedSince counts every request this install made to a source in the
+
+	window. Taostats is reached by the SN25 archive path and the TAO/USD history
+	path, and each path keeps its own log, so the published per-minute budget is
+	one shared counter: the sum of both logs. Other sources have one caller.
+*/
+func taoRequestsUsedSince(db *sql.DB, source string, since time.Time) int {
+	if db == nil {
+		return 0
+	}
+	n := taoSourceRequestsSince(db, source, since)
+	if source != sourceTaostats {
+		return n
+	}
+	m := sourceRequestsSince(db, source, since)
+	if n >= math.MaxInt32 || m >= math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return n + m
 }
 
 func recordTaoSourceRequest(db *sql.DB, source string, at time.Time) {
@@ -1231,7 +1296,7 @@ func rankTaoCandidates(db *sql.DB, sources []taoHistorySource, tf string, step i
 			continue
 		}
 		limit := s.PerMinLimit
-		used := taoSourceRequestsSince(db, s.Source, now.Add(-time.Minute))
+		used := taoRequestsUsedSince(db, s.Source, now.Add(-time.Minute))
 		rem := limit - used
 		headroom := 1.0
 		if limit > 0 {
@@ -1385,6 +1450,8 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 	start := time.Now()
 	resp, err := client.Do(req)
 	dur := time.Since(start)
+	/* the cooldown starts when the answer arrived, not when the request left */
+	recv := time.Now()
 	if err != nil {
 		terr := fmt.Errorf("taostats tao price history: transport failed")
 		sourceTelemetry.record("rest:taostats", sanitizeHost(taostatsPriceURL), "api", dur, terr, now)
@@ -1392,10 +1459,10 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		fe := classifySourceResponse(sourceTaostats, resp, now)
+		fe := classifySourceResponse(sourceTaostats, resp, recv)
 		fe.Detail = "tao price history: " + fe.Detail
 		if fe.RetryAfter > 0 {
-			restCooldowns.set(host, now.Add(fe.RetryAfter))
+			restCooldowns.set(host, recv.Add(fe.RetryAfter))
 		}
 		sourceTelemetry.record("rest:taostats", sanitizeHost(taostatsPriceURL), "api", dur, fe, now)
 		return nil, dur, fe
@@ -1405,10 +1472,10 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 		sourceTelemetry.record("rest:taostats", sanitizeHost(taostatsPriceURL), "api", dur, err, now)
 		return nil, dur, err
 	}
-	if fe := classifySourceBodyRateLimit(sourceTaostats, resp.Header, raw, now); fe != nil {
+	if fe := classifySourceBodyRateLimit(sourceTaostats, resp.Header, raw, recv); fe != nil {
 		fe.Detail = "tao price history: " + fe.Detail
 		if fe.RetryAfter > 0 {
-			restCooldowns.set(host, now.Add(fe.RetryAfter))
+			restCooldowns.set(host, recv.Add(fe.RetryAfter))
 		}
 		sourceTelemetry.record("rest:taostats", sanitizeHost(taostatsPriceURL), "api", dur, fe, now)
 		return nil, dur, fe
@@ -1572,65 +1639,52 @@ func defaultTaoHistorySources(getenv func(string) string) []taoHistorySource {
 	return all
 }
 
-type taoHistStatus struct {
-	mu        sync.Mutex
-	attempt   time.Time
-	fail      string
-	fetched   map[string]time.Time
-	attempted map[string][]taoSourceAttempt
-	errors    map[string]string
+/*
+taoHistRecord is what the last fill of one timeframe did, kept per timeframe
+
+	so a 4h error is not shown on the 30m chart
+*/
+type taoHistRecord struct {
+	At       time.Time
+	Fail     string
+	Attempts []taoSourceAttempt
 }
 
-var taoHistState = taoHistStatus{
-	fetched:   map[string]time.Time{},
-	attempted: map[string][]taoSourceAttempt{},
-	errors:    map[string]string{},
+type taoHistStatus struct {
+	mu      sync.Mutex
+	records map[string]taoHistRecord
 }
+
+var taoHistState = taoHistStatus{records: map[string]taoHistRecord{}}
 
 func (s *taoHistStatus) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.attempt = time.Time{}
-	s.fail = ""
-	s.fetched = map[string]time.Time{}
-	s.attempted = map[string][]taoSourceAttempt{}
-	s.errors = map[string]string{}
+	s.records = map[string]taoHistRecord{}
 }
 
-func (s *taoHistStatus) setOutcome(tf string, at time.Time, attempts []taoSourceAttempt, fail string, ok bool) {
+func (s *taoHistStatus) setOutcome(tf string, at time.Time, attempts []taoSourceAttempt, fail string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.attempt = at
-	s.fail = fail
-	if s.fetched == nil {
-		s.fetched = map[string]time.Time{}
+	if s.records == nil {
+		s.records = map[string]taoHistRecord{}
 	}
-	if s.attempted == nil {
-		s.attempted = map[string][]taoSourceAttempt{}
-	}
-	if s.errors == nil {
-		s.errors = map[string]string{}
-	}
-	cp := append([]taoSourceAttempt(nil), attempts...)
-	s.attempted[tf] = cp
-	s.errors[tf] = fail
-	if ok {
-		s.fetched[tf] = at
+	s.records[tf] = taoHistRecord{
+		At:       at,
+		Fail:     fail,
+		Attempts: append([]taoSourceAttempt(nil), attempts...),
 	}
 }
 
 func (s *taoHistStatus) getAttempts(tf string) ([]taoSourceAttempt, int64, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	rec := s.records[tf]
 	var at int64
-	if !s.attempt.IsZero() {
-		at = s.attempt.Unix()
+	if !rec.At.IsZero() {
+		at = rec.At.Unix()
 	}
-	errMsg := s.errors[tf]
-	if errMsg == "" {
-		errMsg = s.fail
-	}
-	return append([]taoSourceAttempt(nil), s.attempted[tf]...), at, errMsg
+	return append([]taoSourceAttempt(nil), rec.Attempts...), at, rec.Fail
 }
 
 func noteTaoSourceError(db *sql.DB, source, key string, err error, now time.Time) string {
@@ -1753,7 +1807,7 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 
 	tried := map[string]bool{}
 	seenSkip := map[string]bool{}
-	var lastErr error
+	var lastErr, covErr error
 
 	for len(missing) > 0 {
 		remaining := make([]taoHistorySource, 0, len(sources))
@@ -1765,6 +1819,9 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 		if len(remaining) == 0 {
 			break
 		}
+		/* the budget check and the record are one step: two fills that both saw
+		   one request left would go over the published limit */
+		taoBudgetMu.Lock()
 		ranked, skipped := rankTaoCandidates(db, remaining, tf, step, missing, now)
 		for _, sk := range skipped {
 			k := sk.Source + "|" + sk.Endpoint
@@ -1774,6 +1831,7 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 			}
 		}
 		if len(ranked) == 0 {
+			taoBudgetMu.Unlock()
 			break
 		}
 		best := ranked[0].Source
@@ -1782,6 +1840,7 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 		recordTaoRotation(db, best.ID, now)
 
 		recordTaoSourceRequest(db, best.Source, now)
+		taoBudgetMu.Unlock()
 		rep.Requests++
 		candles, dur, ferr := best.Fetch(client, tf, step, missing, now)
 		var latPtr *int64
@@ -1839,7 +1898,7 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 		/* Recompute remaining missing slots from cache. */
 		nextMissing, merr := findTaoMissingSlots(db, tf, now)
 		if merr != nil {
-			lastErr = merr
+			covErr = merr
 			break
 		}
 		missing = nextMissing
@@ -1849,7 +1908,15 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 	if rep.Stored == 0 && lastErr != nil {
 		failMsg = lastErr.Error()
 	}
-	taoHistState.setOutcome(tf, now, rep.Attempted, failMsg, rep.Stored > 0)
+	if covErr != nil {
+		/* the stored rows are real, but the recheck failed and the fill stopped:
+		   the status and the warmer log must say why, not look finished */
+		failMsg = covErr.Error()
+	}
+	taoHistState.setOutcome(tf, now, rep.Attempted, failMsg)
+	if covErr != nil {
+		return rep, covErr
+	}
 	if rep.Stored == 0 && lastErr != nil {
 		return rep, lastErr
 	}
@@ -1881,7 +1948,7 @@ func fetchTaoOHLC(db *sql.DB, days int, tf string, now time.Time) (int, error) {
 		taoHistState.setOutcome(tf, now, []taoSourceAttempt{{
 			Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC, Kind: taoKindOHLC,
 			Outcome: "failed", Reason: reason, LatencyMs: latPtr, At: now.Unix(),
-		}}, err.Error(), false)
+		}}, err.Error())
 		return 0, err
 	}
 	candles, err := parseCoinGeckoTaoOHLC(raw, tf, step, now)
@@ -1890,7 +1957,7 @@ func fetchTaoOHLC(db *sql.DB, days int, tf string, now time.Time) (int, error) {
 		taoHistState.setOutcome(tf, now, []taoSourceAttempt{{
 			Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC, Kind: taoKindOHLC,
 			Outcome: "failed", Reason: "parse_error", LatencyMs: latPtr, At: now.Unix(),
-		}}, err.Error(), false)
+		}}, err.Error())
 		return 0, err
 	}
 	added, err := storeTaoCandles(db, tf, step, candles, now)
@@ -1898,13 +1965,13 @@ func fetchTaoOHLC(db *sql.DB, days int, tf string, now time.Time) (int, error) {
 		taoHistState.setOutcome(tf, now, []taoSourceAttempt{{
 			Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC, Kind: taoKindOHLC,
 			Outcome: "failed", Reason: "storage error", LatencyMs: latPtr, At: now.Unix(),
-		}}, err.Error(), false)
+		}}, err.Error())
 		return 0, err
 	}
 	taoHistState.setOutcome(tf, now, []taoSourceAttempt{{
 		Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC, Kind: taoKindOHLC,
 		Outcome: "ok", Reason: fmt.Sprintf("stored %d rows", added), LatencyMs: latPtr, At: now.Unix(),
-	}}, "", true)
+	}}, "")
 	return added, nil
 }
 
@@ -2058,8 +2125,15 @@ func (s *taoTailStore) add(doc priceDoc, at time.Time) bool {
 	}
 	if n := len(s.points); n > 0 {
 		last := s.points[n-1]
-		if last.T >= p.T || last.Close == p.Close {
+		/* an unchanged close and an older quote never append */
+		if last.Close == p.Close || last.T > p.T {
 			return false
+		}
+		if last.T == p.T {
+			/* a change inside the same second replaces the point, so the chart
+			   does not show the old price while the cache already has the new */
+			s.points[n-1] = p
+			return true
 		}
 	}
 	s.points = append(s.points, p)

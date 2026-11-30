@@ -99,6 +99,8 @@ func taoKeylessGet(client *http.Client, rawURL, source, what string, now time.Ti
 	start := time.Now()
 	resp, err := client.Do(req)
 	dur := time.Since(start)
+	/* the cooldown starts when the answer arrived, not when the request left */
+	recv := time.Now()
 	tel := "rest:" + source
 	if err != nil {
 		terr := fmt.Errorf("%s: transport failed", what)
@@ -112,18 +114,18 @@ func taoKeylessGet(client *http.Client, rawURL, source, what string, now time.Ti
 		return nil, dur, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		fe := classifySourceResponse(source, resp, now)
+		fe := classifySourceResponse(source, resp, recv)
 		fe.Detail = what + ": " + fe.Detail
 		if fe.RetryAfter > 0 {
-			restCooldowns.set(host, now.Add(fe.RetryAfter))
+			restCooldowns.set(host, recv.Add(fe.RetryAfter))
 		}
 		sourceTelemetry.record(tel, sanitizeHost(rawURL), "api", dur, fe, now)
 		return nil, dur, fe
 	}
-	if fe := classifySourceBodyRateLimit(source, resp.Header, raw, now); fe != nil {
+	if fe := classifySourceBodyRateLimit(source, resp.Header, raw, recv); fe != nil {
 		fe.Detail = what + ": " + fe.Detail
 		if fe.RetryAfter > 0 {
-			restCooldowns.set(host, now.Add(fe.RetryAfter))
+			restCooldowns.set(host, recv.Add(fe.RetryAfter))
 		}
 		sourceTelemetry.record(tel, sanitizeHost(rawURL), "api", dur, fe, now)
 		return nil, dur, fe

@@ -232,7 +232,13 @@ func (c *wsConn) readMessage() ([]byte, error) {
 			}
 			n = binary.BigEndian.Uint64(b[:])
 		}
-		if n > wsMaxMessage || uint64(len(msg))+n > wsMaxMessage {
+		if op >= 0x8 {
+			/* RFC 6455 5.5: a control frame is never fragmented and carries at
+			   most 125 bytes. It does not count against the message budget. */
+			if !fin || n > 125 {
+				return nil, errors.New("websocket: invalid control frame")
+			}
+		} else if n > wsMaxMessage || uint64(len(msg))+n > wsMaxMessage {
 			return nil, fmt.Errorf("websocket: message over %d bytes", wsMaxMessage)
 		}
 		payload := make([]byte, n)

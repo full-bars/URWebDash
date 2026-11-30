@@ -37,6 +37,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -372,13 +373,18 @@ type rpcConn interface {
 /* checkHealth makes the system_health call and returns its round trip */
 func checkHealth(ctx context.Context, c rpcConn) (time.Duration, error) {
 	start := time.Now()
-	var h rpcSystemHealth
+	/* a pointer, so a null result stays null instead of decoding to a zero
+	   value that reads as a healthy node */
+	var h *rpcSystemHealth
 	if err := c.call(ctx, "system_health", nil, &h); err != nil {
 		return 0, fmt.Errorf("system_health: %w", err)
 	}
 	rtt := time.Since(start)
 	if rtt <= 0 {
 		rtt = time.Nanosecond
+	}
+	if h == nil {
+		return rtt, fmt.Errorf("system_health: null result")
 	}
 	if h.IsSyncing || (h.ShouldHavePeers && h.Peers == 0) {
 		return rtt, fmt.Errorf("node not healthy (syncing %v, peers %d)", h.IsSyncing, h.Peers)
@@ -415,8 +421,13 @@ func quoteFromConn(ctx context.Context, c rpcConn, probe bool) (rpcQuote, error)
 	if err := c.call(ctx, "chain_getHeader", []any{hash}, &hdr); err != nil {
 		return q, fmt.Errorf("chain_getHeader: %w", err)
 	}
-	var n int64
-	if _, err := fmt.Sscanf(hdr.Number, "0x%x", &n); err != nil || n <= 0 {
+	/* Sscanf would stop at the first junk byte and read 0x64z as block 100,
+	   and the block goes into the quote and the never-move-back rule */
+	if !strings.HasPrefix(hdr.Number, "0x") {
+		return q, fmt.Errorf("chain_getHeader: bad block number")
+	}
+	n, err := strconv.ParseInt(hdr.Number[2:], 16, 64)
+	if err != nil || n <= 0 {
 		return q, fmt.Errorf("chain_getHeader: bad block number")
 	}
 	var res string

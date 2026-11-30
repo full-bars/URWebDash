@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"encoding/base64"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,11 +37,16 @@ const (
 	fxBlockNumber = "0x929e7d"
 )
 
-/* rpcReply is what the mock sends for one method: a result, an error, or nothing */
+/*
+rpcReply is what the mock sends for one method: a result, an error, nothing,
+
+	or no result key at all
+*/
 type rpcReply struct {
-	result any
-	err    *rpcError
-	silent bool /* never answer, to force a timeout */
+	result     any
+	err        *rpcError
+	silent     bool /* never answer, to force a timeout */
+	omitResult bool /* send no "result" key, as a broken server does */
 }
 
 type mockRPC struct {
@@ -136,6 +143,8 @@ func (m *mockRPC) serve(rw *bufio.ReadWriter) {
 			env["error"] = map[string]any{"code": -32601, "message": "Method not found"}
 		case rep.err != nil:
 			env["error"] = rep.err
+		case rep.omitResult:
+			/* leave the key out entirely */
 		default:
 			env["result"] = rep.result
 		}
@@ -347,7 +356,9 @@ func TestMalformedStateTriesNextEndpoint(t *testing.T) {
 		"no peers": func(m *mockRPC) {
 			m.replies["system_health"] = rpcReply{result: map[string]any{"peers": 0, "shouldHavePeers": true}}
 		},
-		"missing result": func(m *mockRPC) { m.replies["state_call"] = rpcReply{} },
+		"missing result":    func(m *mockRPC) { m.replies["state_call"] = rpcReply{omitResult: true} },
+		"null health":       func(m *mockRPC) { m.replies["system_health"] = rpcReply{result: nil} },
+		"block number junk": func(m *mockRPC) { m.replies["chain_getHeader"] = rpcReply{result: map[string]any{"number": "0x64z"}} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			bad := newMockRPC(t, edit)
@@ -370,6 +381,34 @@ func TestMalformedStateTriesNextEndpoint(t *testing.T) {
 				t.Fatalf("candidates after failure = %v", c)
 			}
 		})
+	}
+}
+
+// A missing result key is reported as such, and a null health answer is not a
+// healthy node.
+func TestWSReportsMissingResultAndNullHealth(t *testing.T) {
+	m := newMockRPC(t, func(m *mockRPC) {
+		m.replies["system_health"] = rpcReply{omitResult: true}
+	})
+	c, err := wsDial(context.Background(), m.url, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.close()
+	var h rpcSystemHealth
+	err = c.call(context.Background(), "system_health", nil, &h)
+	if err == nil || !strings.Contains(err.Error(), "reply has no result") {
+		t.Fatalf("err = %v, want the missing-result error", err)
+	}
+
+	null := newMockRPC(t, func(m *mockRPC) { m.replies["system_health"] = rpcReply{result: nil} })
+	c2, err := wsDial(context.Background(), null.url, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.close()
+	if _, err := checkHealth(context.Background(), c2); err == nil || !strings.Contains(err.Error(), "null result") {
+		t.Fatalf("null health err = %v", err)
 	}
 }
 
@@ -630,6 +669,65 @@ func TestWSRejectsMaskedAndOversizeServerFrames(t *testing.T) {
 			t.Errorf("%s frame accepted", name)
 		}
 	}
+}
+
+/* A control frame is never fragmented and never over 125 bytes (RFC 6455 5.5). */
+func TestWSRejectsInvalidControlFrames(t *testing.T) {
+	for name, frame := range map[string][]byte{
+		"fragmented ping":  {wsOpPing, 0x02, 'h', 'i'},
+		"oversize ping":    append([]byte{0x80 | wsOpPing, 126, 0, 200}, make([]byte, 200)...),
+		"fragmented close": {wsOpClose, 0x00},
+	} {
+		c := &wsConn{br: bufio.NewReader(strings.NewReader(string(frame)))}
+		_, err := c.readMessage()
+		if err == nil || !strings.Contains(err.Error(), "control frame") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
+/* A legal ping between frames does not count against the message budget. */
+func TestWSControlFrameNotCountedInMessage(t *testing.T) {
+	client, server := net.Pipe()
+	t.Cleanup(func() { client.Close(); server.Close() })
+	go io.Copy(io.Discard, server) /* drains the pong the client writes */
+	body := bytes.Repeat([]byte("a"), wsMaxMessage)
+	frames := [][]byte{
+		serverFrameBytes(false, wsOpText, body),
+		serverFrameBytes(true, wsOpPing, []byte("p")),
+		serverFrameBytes(true, wsOpCont, nil),
+	}
+	go func() {
+		for _, f := range frames {
+			if _, err := server.Write(f); err != nil {
+				return
+			}
+		}
+	}()
+	c := &wsConn{conn: client, br: bufio.NewReader(client), timeout: 5 * time.Second}
+	msg, err := c.readMessage()
+	if err != nil || len(msg) != wsMaxMessage {
+		t.Fatalf("message of %d bytes: %v", len(msg), err)
+	}
+}
+
+/* serverFrameBytes builds one unmasked server frame, as a server sends it */
+func serverFrameBytes(fin bool, op byte, p []byte) []byte {
+	b0 := op
+	if fin {
+		b0 |= 0x80
+	}
+	hdr := []byte{b0}
+	switch n := len(p); {
+	case n < 126:
+		hdr = append(hdr, byte(n))
+	case n <= 0xFFFF:
+		hdr = append(hdr, 126, byte(n>>8), byte(n))
+	default:
+		hdr = append(hdr, 127)
+		hdr = binary.BigEndian.AppendUint64(hdr, uint64(n))
+	}
+	return append(hdr, p...)
 }
 
 /* ---------- source labelling, in the page ---------- */

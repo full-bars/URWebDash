@@ -102,11 +102,11 @@ func TestReportedPrice_FirstAlphaStoresOnce(t *testing.T) {
 	}
 }
 
-// With no hourly candle the 5 minute one is used, then the daily one.
+// With no five-minute candle the hourly one is used, then the daily one.
 func TestReportedPrice_TimeframeFallback(t *testing.T) {
 	db := servedTestDB(t)
 	now := priceNow.Unix()
-	seedCandle(t, db, "1d", now-2*86400, 0.30)
+	seedCandle(t, db, "1d", now-90000, 0.30) /* closed an hour before the 5m close */
 	seedCandle(t, db, "5m", now-900, 0.35)
 	mustStore(t, db, priceNow, priceEpoch(1, nil), priceEpoch(2, nil))
 	mustStore(t, db, priceNow, priceEpoch(1, rao(1)))
@@ -118,6 +118,83 @@ func TestReportedPrice_TimeframeFallback(t *testing.T) {
 	if len(got) != 2 || got[0].Timeframe != "5m" || got[0].Close != 0.35 ||
 		got[1].Timeframe != "1d" || got[1].Close != 0.30 {
 		t.Fatalf("fallback order: %+v", got)
+	}
+}
+
+// The stored price is the newest closed candle across the timeframes, not the
+// first timeframe that has one, and a close more than two hours old is not
+// stored at all.
+func TestReportedPrice_NewestAcrossTimeframes(t *testing.T) {
+	now := priceNow.Unix()
+	for _, tc := range []struct {
+		name string
+		seed func(t *testing.T, db *sql.DB)
+		want *reportedPrice
+	}{
+		{
+			name: "5m newer than 1h",
+			seed: func(t *testing.T, db *sql.DB) {
+				seedCandle(t, db, "1h", now-7200, 0.40)
+				seedCandle(t, db, "5m", now-300, 0.35)
+			},
+			want: &reportedPrice{Close: 0.35, Timeframe: "5m", CandleTs: now - 300, FetchedAt: now},
+		},
+		{
+			name: "1h newer than 5m",
+			seed: func(t *testing.T, db *sql.DB) {
+				seedCandle(t, db, "1h", now-3600, 0.45)
+				seedCandle(t, db, "5m", now-600, 0.40)
+			},
+			want: &reportedPrice{Close: 0.45, Timeframe: "1h", CandleTs: now - 3600, FetchedAt: now},
+		},
+		{
+			name: "tie prefers the coarser hour",
+			seed: func(t *testing.T, db *sql.DB) {
+				seedCandle(t, db, "1h", now-3600, 0.45)
+				seedCandle(t, db, "5m", now-300, 0.35)
+			},
+			want: &reportedPrice{Close: 0.45, Timeframe: "1h", CandleTs: now - 3600, FetchedAt: now},
+		},
+		{
+			name: "tie prefers the coarser day",
+			seed: func(t *testing.T, db *sql.DB) {
+				seedCandle(t, db, "1d", now-86400, 0.30)
+				seedCandle(t, db, "1h", now-3600, 0.45)
+			},
+			want: &reportedPrice{Close: 0.30, Timeframe: "1d", CandleTs: now - 86400, FetchedAt: now},
+		},
+		{
+			name: "a fresh daily close is used alone",
+			seed: func(t *testing.T, db *sql.DB) {
+				seedCandle(t, db, "1d", now-90000, 0.30)
+			},
+			want: &reportedPrice{Close: 0.30, Timeframe: "1d", CandleTs: now - 90000, FetchedAt: now - 3600},
+		},
+		{
+			name: "a close older than the age bound is not stored",
+			seed: func(t *testing.T, db *sql.DB) {
+				seedCandle(t, db, "1d", now-3*86400, 0.30)
+				seedCandle(t, db, "1h", now-4*3600, 0.40)
+			},
+			want: nil,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := servedTestDB(t)
+			tc.seed(t, db)
+			mustStore(t, db, priceNow, priceEpoch(1, nil))
+			mustStore(t, db, priceNow, priceEpoch(1, rao(1)))
+			got := priceEvents(t, db)
+			if tc.want == nil {
+				if len(got) != 0 {
+					t.Fatalf("want no price, got %+v", got)
+				}
+				return
+			}
+			if len(got) != 1 || got[0] != *tc.want {
+				t.Fatalf("want one event %+v, got %+v", *tc.want, got)
+			}
+		})
 	}
 }
 
@@ -177,18 +254,14 @@ func TestReportedPrice_NoCandleLeavesNull(t *testing.T) {
 	}
 }
 
-// Epochs whose alpha was already there, stored before this feature or first
-// seen with alpha set, get no price.
+// A first ingest into an empty table carries epochs from before this dashboard
+// watched them, so none of them gets a price.
 func TestReportedPrice_NoBackfill(t *testing.T) {
 	db := servedTestDB(t)
-	seedCandle(t, db, "1h", priceNow.Unix()-7200, 0.5)
-	if _, err := db.Exec(`INSERT INTO epoch_stats (epoch, points, share_bps, alpha_rao, settlement, start_millis, end_millis, finalized, updated_at)
-		VALUES (7, 1, 1, 100, 'v2', 1, 2, 1, 'x')`); err != nil {
-		t.Fatal(err)
-	}
+	seedCandle(t, db, "1h", priceNow.Unix()-3600, 0.5)
 	mustStore(t, db, priceNow, priceEpoch(7, rao(100)), priceEpoch(8, rao(200)))
 	if got := priceEvents(t, db); len(got) != 0 {
-		t.Fatalf("backfilled a price: %+v", got)
+		t.Fatalf("first ingest into an empty table stored a price: %+v", got)
 	}
 	d, _, _ := buildDashData(db, "")
 	for _, e := range d.Epochs {
@@ -198,13 +271,40 @@ func TestReportedPrice_NoBackfill(t *testing.T) {
 	}
 }
 
+// A first-seen newer epoch is a transition once the dashboard is watching, and
+// an epoch older than the stored maximum is history even when first seen now.
+func TestReportedPrice_WatchedNewEpoch(t *testing.T) {
+	db := servedTestDB(t)
+	now := priceNow.Unix()
+	seedCandle(t, db, "1h", now-3600, 0.5)
+	mustStore(t, db, priceNow, priceEpoch(7, rao(100)), priceEpoch(8, rao(200)))
+	if got := priceEvents(t, db); len(got) != 0 {
+		t.Fatalf("first ingest into an empty table stored a price: %+v", got)
+	}
+
+	later := priceNow.Add(time.Hour)
+	mustStore(t, db, later, priceEpoch(9, rao(300)))
+	got := priceEvents(t, db)
+	want := reportedPrice{Close: 0.5, Timeframe: "1h", CandleTs: now - 3600, FetchedAt: now}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("watched new epoch: want %+v, got %+v", want, got)
+	}
+
+	/* an epoch number below the stored maximum is not a transition, and a
+	   repeat of an epoch whose alpha was already reported is not one either */
+	mustStore(t, db, later, priceEpoch(6, rao(50)), priceEpoch(8, rao(200)))
+	if got := priceEvents(t, db); len(got) != 1 {
+		t.Fatalf("an older first-seen epoch stored a price: %+v", got)
+	}
+}
+
 // The page says what the price is and is not.
 func TestIndexHTML_ReportedPriceNote(t *testing.T) {
 	section := sliceBetween(t, indexHTML, `<div id="section-payouts" class="section">`, `<div id="section-webhook" class="section">`)
 	for _, want := range []string{
 		"<th class=\"text-right\">Price when reported</th>",
 		"<th class=\"text-right\">Value when reported</th>",
-		"Price is the alpha price at the end of the newest completed interval when the amount first appeared, not the exact on-chain payout price. Older epochs have no stored price.",
+		"Price is the alpha price at the end of the newest completed interval when the amount first appeared, not the exact on-chain payout price. Older epochs have no stored price, and neither has an epoch first seen when the newest stored interval ended more than two hours earlier.",
 	} {
 		if strings.Count(section, want) != 1 {
 			t.Errorf("payout section: want exactly one %q", want)

@@ -219,6 +219,16 @@ func storeEpochs(db *sql.DB, rows []epochRow, now time.Time) error {
 	}
 	defer stmt.Close()
 	stamp := now.UTC().Format(time.RFC3339)
+	/* An epoch gets a price only when this dashboard was already watching: the
+	   table held at least one epoch before this poll and the epoch number is
+	   newer than the stored maximum. A first ingest into an empty table is
+	   history from before the dashboard ran, so it skips. */
+	var storedCount, storedMax int64
+	if err := tx.QueryRow(`SELECT count(*), COALESCE(MAX(epoch), 0) FROM epoch_stats`).
+		Scan(&storedCount, &storedMax); err != nil {
+		return fmt.Errorf("store epochs: read stored state: %w", err)
+	}
+	watching := storedCount > 0
 	for _, r := range rows {
 		var alpha interface{}
 		if r.AlphaRao != nil {
@@ -229,18 +239,21 @@ func storeEpochs(db *sql.DB, rows []epochRow, now time.Time) error {
 			finalized = 1
 		}
 		/* the first poll that carries the alpha of an epoch already stored
-		   without one notes the price at that moment */
-		firstAlpha := false
+		   without one, or that lists a newer epoch while the dashboard is
+		   watching, notes the price at that moment */
+		transition := false
 		if r.AlphaRao != nil {
-			if firstAlpha, err = alphaWasUnreported(tx, r.Epoch); err != nil {
+			unreported, err := alphaWasUnreported(tx, r.Epoch)
+			if err != nil {
 				return fmt.Errorf("store epoch %d: %w", r.Epoch, err)
 			}
+			transition = unreported || (watching && r.Epoch > storedMax)
 		}
 		if _, err := stmt.Exec(r.Epoch, r.Points, r.ShareBps, alpha, r.Settlement,
 			r.StartMillis, r.EndMillis, finalized, stamp); err != nil {
 			return fmt.Errorf("store epoch %d: %w", r.Epoch, err)
 		}
-		if firstAlpha {
+		if transition {
 			if err := recordReportedPrice(tx, r.Epoch, now); err != nil {
 				return fmt.Errorf("store epoch %d price: %w", r.Epoch, err)
 			}

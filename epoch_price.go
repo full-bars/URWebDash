@@ -24,8 +24,11 @@ const epochReportedPriceSchema = `CREATE TABLE IF NOT EXISTS epoch_reported_pric
 	recorded_at INTEGER NOT NULL
 )`
 
-/* the candle sizes to look in, finest useful one first */
-var reportedPriceTimeframes = []string{"1h", "5m", "1d"}
+/* the candle sizes to look in; a tie on close time prefers the coarser one */
+var reportedPriceTimeframes = []string{"5m", "1h", "1d"}
+
+/* the oldest close that still counts as the newest completed interval */
+const reportedPriceMaxAge = 2 * time.Hour
 
 type reportedPrice struct {
 	Close     float64
@@ -39,38 +42,54 @@ type queryRower interface {
 }
 
 /*
-newestClosedCandle returns the newest candle that had closed by now, from the
+newestClosedCandle returns the newest candle that had closed by now, across the
 
-	first timeframe that has one. A candle fetched after now is not used: the
-	warmer can commit one while an epoch transaction waits for the write lock,
-	and a stored epoch price is never revisited. A zero close is not used
-	either. ok is false when the archive holds no such candle (or no archive
-	table exists yet): the price then stays unknown.
+	candle sizes above. A candle fetched after now is not used: the warmer can
+	commit one while an epoch transaction waits for the write lock, and a
+	stored epoch price is never revisited. A zero close is not used either. A
+	close older than reportedPriceMaxAge no longer is the newest completed
+	interval and is skipped, so the price stays unknown instead of hours out of
+	date. Two closes at the same instant prefer the coarser interval. ok is
+	false when the archive holds no such candle (or no archive table exists
+	yet): the price then stays unknown.
 */
 func newestClosedCandle(q queryRower, now time.Time) (reportedPrice, bool) {
+	cutoff := now.Add(-reportedPriceMaxAge).Unix()
+	var best reportedPrice
+	var bestClose int64
+	found := false
 	for _, tf := range reportedPriceTimeframes {
 		p := reportedPrice{Timeframe: tf}
 		err := q.QueryRow(`SELECT close, ts, fetched_at FROM price_candles
 			WHERE timeframe = ? AND ts + ? <= ? AND carried = 0 AND close > 0 AND fetched_at <= ?
 			ORDER BY ts DESC, CASE source WHEN 'bittensor.ai' THEN 0 WHEN 'taostats' THEN 1 ELSE 2 END LIMIT 1`,
 			tf, candleSteps[tf], now.Unix(), now.Unix()).Scan(&p.Close, &p.CandleTs, &p.FetchedAt)
-		if err == nil {
-			return p, true
+		if err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				/* a read failure must not block the epoch itself from being stored */
+				log.Printf("epoch price: read %s candle: %v", tf, err)
+				return reportedPrice{}, false
+			}
+			continue
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			/* a read failure must not block the epoch itself from being stored */
-			log.Printf("epoch price: read %s candle: %v", tf, err)
-			return reportedPrice{}, false
+		closed := p.CandleTs + candleSteps[tf]
+		if closed < cutoff {
+			continue
+		}
+		if !found || closed > bestClose ||
+			(closed == bestClose && candleSteps[tf] > candleSteps[best.Timeframe]) {
+			best, bestClose, found = p, closed, true
 		}
 	}
-	return reportedPrice{}, false
+	return best, found
 }
 
 /*
-alphaWasUnreported tells whether an epoch row exists with no alpha yet. An
+alphaWasUnreported tells whether an epoch row exists with no alpha yet. It is
 
-	epoch seen for the first time with its alpha already set is history from
-	before this dashboard watched it, so it is not a transition.
+	the narrow case: the poller saw the epoch before its amount was reported.
+	A first-seen epoch is judged in storeEpochs, which knows whether the table
+	already held epochs before this poll.
 */
 func alphaWasUnreported(q queryRower, epoch int64) (bool, error) {
 	var alpha sql.NullInt64

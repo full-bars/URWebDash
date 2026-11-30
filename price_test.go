@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -309,5 +311,165 @@ func TestMissingChangeSerialisesAsNull(t *testing.T) {
 	}
 	if got := string(body.Price["market_cap_usd"]); got != "null" {
 		t.Errorf("market_cap_usd serialised as %s, want null", got)
+	}
+}
+
+// A timeout is its own state on the Sources page, not a transport failure.
+func TestGetJSONLabelsTimeout(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(slow.Close)
+	var out struct{}
+	err := getJSON(slow.URL+"/slow", &out, 50*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("err = %v, want a timeout label", err)
+	}
+	if cls, _, _ := classifyErrorForStatus(err, time.Now()); cls != "timeout" {
+		t.Fatalf("timeout classified as %q", cls)
+	}
+
+	/* a refused connection is still a transport failure */
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	deadURL := dead.URL
+	dead.Close()
+	err = getJSON(deadURL+"/gone", &out, time.Second)
+	if err == nil || !strings.Contains(err.Error(), "transport failed") {
+		t.Fatalf("err = %v, want a transport label", err)
+	}
+	if cls, _, _ := classifyErrorForStatus(err, time.Now()); cls != "transport" {
+		t.Fatalf("refused connection classified as %q", cls)
+	}
+}
+
+// A 429 whose body is cut off still starts the host's cooldown.
+func TestGetJSONTruncated429StartsCooldown(t *testing.T) {
+	restCooldowns.reset()
+	t.Cleanup(restCooldowns.reset)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			return
+		}
+		conn, buf, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		/* headers promise 100 body bytes; only a few arrive before the close */
+		buf.WriteString("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120\r\nContent-Length: 100\r\n\r\n{\"err")
+		_ = buf.Flush()
+		conn.Close()
+	}))
+	t.Cleanup(srv.Close)
+	start := time.Now()
+	var out struct{}
+	err := getJSON(srv.URL+"/limited", &out, time.Second)
+	var rl *restRateLimitedError
+	if !errors.As(err, &rl) || !rl.Fresh {
+		t.Fatalf("err = %v, want a fresh rate-limit error", err)
+	}
+	if d := rl.Until.Sub(start); d < 110*time.Second || d > 130*time.Second {
+		t.Fatalf("cooldown ends %v after the request, want the 120s Retry-After", d)
+	}
+	if until, ok := restCooldowns.blocked(restHost(srv.URL), time.Now()); !ok || !until.Equal(rl.Until) {
+		t.Fatalf("host cooldown = %v, %v; want %v", until, ok, rl.Until)
+	}
+}
+
+// A slow 429 starts its cooldown when the answer arrives, so the response time
+// does not shorten a numeric Retry-After.
+func TestGetJSONCooldownStartsAtResponse(t *testing.T) {
+	restCooldowns.reset()
+	t.Cleanup(restCooldowns.reset)
+	const delay = 200 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(delay)
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+		w.Write([]byte(`{"error":"rate limited"}`))
+	}))
+	t.Cleanup(srv.Close)
+	start := time.Now()
+	var out struct{}
+	err := getJSON(srv.URL+"/limited", &out, 5*time.Second)
+	var rl *restRateLimitedError
+	if !errors.As(err, &rl) {
+		t.Fatalf("err = %v, want a rate-limit error", err)
+	}
+	if d := rl.Until.Sub(start); d < 60*time.Second+delay/2 {
+		t.Fatalf("cooldown starts %v after the request, before the %v answer", d, delay)
+	}
+}
+
+// A cached fx answer reports when it was fetched, so /api/price does not
+// under-report fx_age_s by up to fxTTL.
+func TestCachedFXKeepsItsFetchTime(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"bittensor":{"usd":233.5,"eur":209.0}}`))
+	}))
+	t.Cleanup(srv.Close)
+	oldFX := geckoFXURL
+	geckoFXURL = srv.URL + "/fx"
+	priceCache = priceCacheState{}
+	t.Cleanup(func() { geckoFXURL = oldFX; priceCache = priceCacheState{} })
+
+	fx, at, err := cachedFX()
+	if err != nil || at.IsZero() {
+		t.Fatalf("first fetch: %v at %v", err, at)
+	}
+	fx2, at2, err := cachedFX()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !at2.Equal(at) {
+		t.Fatalf("a cache hit moved the fx time: %v -> %v", at, at2)
+	}
+	doc := rpcPriceDoc(rpcQuote{AlphaTAO: 0.4}, fx2, at2, time.Now())
+	if !doc.FXAt.Equal(at2) {
+		t.Fatalf("doc.FXAt = %v, want the fetch time %v", doc.FXAt, at2)
+	}
+	if doc.FX["EUR"] <= 0 || fx.Bittensor["usd"] != fx2.Bittensor["usd"] {
+		t.Fatalf("fx not carried: %+v", doc.FX)
+	}
+}
+
+// A partial fx decode is discarded rather than published as a fresh rate.
+func TestPartialFXDecodeIsNotPublished(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fx" {
+			/* the gbp value is a string where a number belongs: json fills usd
+			   and eur, then fails */
+			w.Write([]byte(`{"bittensor":{"usd":233.5,"eur":209.0,"gbp":"oops"}}`))
+			return
+		}
+		w.Write([]byte(`{"data":{"attributes":{"name":"SN25 / TAO","base_token_price_usd":"0.98",
+			"quote_token_price_usd":"233.5"}}}`))
+	}))
+	t.Cleanup(srv.Close)
+	oldPool, oldFX := geckoPoolURL, geckoFXURL
+	oldEps := rpcEndpoints
+	geckoPoolURL, geckoFXURL = srv.URL+"/pool", srv.URL+"/fx"
+	/* a configured endpoint keeps fetchPrice on the fx path; it never dials
+	   because the fx answer is rejected first */
+	rpcEndpoints = []rpcEndpoint{ep("openTensor archive", "ws://127.0.0.1:1", true)}
+	priceCache = priceCacheState{}
+	t.Cleanup(func() {
+		geckoPoolURL, geckoFXURL, rpcEndpoints = oldPool, oldFX, oldEps
+		priceCache = priceCacheState{}
+	})
+
+	doc, err := fetchPrice()
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if doc.AlphaUSD != 0.98 {
+		t.Fatalf("alpha = %v", doc.AlphaUSD)
+	}
+	if len(doc.Currencies) != 1 || doc.Currencies[0] != "USD" {
+		t.Fatalf("partial fx was published: %v", doc.Currencies)
+	}
+	if !doc.FXAt.IsZero() {
+		t.Fatalf("fx time set without an fx answer: %v", doc.FXAt)
 	}
 }
