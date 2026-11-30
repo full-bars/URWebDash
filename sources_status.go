@@ -380,6 +380,11 @@ func buildSourcesStatus(db *sql.DB, getenv func(string) string, now time.Time) s
 		var hasDB bool
 		if db != nil && dbSource != "" {
 			dbSt, hasDB = getSourceState(db, dbSource)
+			/* a state whose write is still pending is the newest truth: the
+			   page must not show an older state while the gate refuses it */
+			if pending, pok := pendingSourceState(dbSource); pok {
+				dbSt, hasDB = pending, true
+			}
 			if hasDB && dbSt.UpdatedAt > row.LastCheckedAt {
 				row.LastCheckedAt = dbSt.UpdatedAt
 			}

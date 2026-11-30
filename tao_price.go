@@ -1026,32 +1026,78 @@ minute budget must not refetch the same slots on every fill, and the next fetch
 that covers the slot replaces the provisional close instead.
 */
 func findTaoMissingSlots(db *sql.DB, tf string, now time.Time) ([]int64, error) {
+	missing, _, err := taoCoverageScan(db, tf, now)
+	return missing, err
+}
+
+/*
+taoFinalFetchLead is how long before a slot leaves the provider's range the
+final fetch is scheduled. The request has to start early enough that its own
+range still covers the slot, and two warmer passes must be able to catch the
+window, so the refresh stays one bounded attempt instead of a loop.
+*/
+const taoFinalFetchLead = 15 * time.Minute
+
+/*
+findTaoProvisionalSlots returns the slots whose served close is a CoinGecko
+OHLC close the provider may still revise and that are about to leave the
+provider's range. Such a slot is coverage, not a gap: its cached row keeps
+being served, and the fill makes the one fetch that can still return the slot,
+so the revision-aware upsert sees the final close instead of leaving a
+provisional value in place forever.
+*/
+func findTaoProvisionalSlots(db *sql.DB, tf string, now time.Time) ([]int64, error) {
+	_, provisional, err := taoCoverageScan(db, tf, now)
+	return provisional, err
+}
+
+/*
+taoCoverageScan reads the cached rows once and returns the expected window's
+missing slots and the slots whose served close is a provisional CoinGecko
+close that is due its final fetch.
+*/
+func taoCoverageScan(db *sql.DB, tf string, now time.Time) (missing, provisional []int64, err error) {
 	first, last, ok := taoExpectedWindow(tf, now)
 	if !ok {
-		return nil, fmt.Errorf("unknown tao timeframe %q", tf)
+		return nil, nil, fmt.Errorf("unknown tao timeframe %q", tf)
 	}
 	step := taoCandleSteps[tf]
 	cached, err := readTaoCandles(db, tf)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	_, merged, _ := validateTaoRows(cached)
+	/* a row fetched before its close plus the revision window is provisional:
+	   the provider may still correct it */
+	revisable := step + int64(coingeckoRevisionWindow/time.Second)
+	/* the last request that still covers the slot starts this long before the
+	   slot leaves the provider's range: after that bound the provider returns
+	   no row for it, so the refresh must not be attempted again */
+	span := int64(taoCoverageSlots[tf]) * step
+	dueFrom := span - int64(taoFinalFetchLead/time.Second)
 	have := make(map[int64]bool, len(merged))
 	for _, c := range merged {
-		if !c.Carried && !c.Outlier && c.Close > 0 && finite(c.Close) {
-			if c.T >= first && c.T <= last+step-1 {
-				slot := first + ((c.T-first)/step)*step
-				have[slot] = true
-			}
+		if c.Carried || c.Outlier || !(c.Close > 0) || !finite(c.Close) {
+			continue
+		}
+		if c.T < first || c.T > last+step-1 {
+			continue
+		}
+		slot := first + ((c.T-first)/step)*step
+		have[slot] = true
+		if c.Source == sourceCoinGecko && c.Kind == taoKindOHLC &&
+			c.FetchedAt < slot+revisable &&
+			c.FetchedAt < slot+dueFrom &&
+			now.Unix() >= slot+dueFrom && now.Unix() < slot+span {
+			provisional = append(provisional, slot)
 		}
 	}
-	var missing []int64
 	for ts := first; ts <= last; ts += step {
 		if !have[ts] {
 			missing = append(missing, ts)
 		}
 	}
-	return missing, nil
+	return missing, provisional, nil
 }
 
 /*
@@ -2268,8 +2314,17 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 	}
 	rep := taoFillReport{Timeframe: tf}
 	if len(missing) == 0 {
-		/* All already-closed slots are satisfied by verified cached rows: zero REST calls. */
-		return rep, nil
+		/* All already-closed slots are satisfied by verified cached rows: no
+		   gap leads to a request. A provisional CoinGecko close is coverage
+		   too, but the provider may still revise it, so the last fetch that
+		   can still return the slot is made before its range moves past it. */
+		out, rerr := refreshTaoProvisional(db, client, sources, tf, now, rep)
+		failMsg := ""
+		if rerr != nil {
+			failMsg = rerr.Error()
+		}
+		taoHistState.setOutcome(tf, now, out.Attempted, failMsg)
+		return out, rerr
 	}
 
 	tried := map[string]bool{}
@@ -2463,6 +2518,22 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 		missing = nextMissing
 	}
 
+	/* a provisional close is coverage, so the missing loop never asks for it.
+	   When this fill did not ask CoinGecko for the range, the last fetch that
+	   can still return a due slot is made here, and its failure is reported
+	   apart from the missing slots' */
+	if !taoAskedRange(rep.Attempted, sourceCoinGecko, taoEndpointCoinGeckoOHLC) {
+		out, rerr := refreshTaoProvisional(db, client, sources, tf, now, rep)
+		rep = out
+		if rerr != nil {
+			if errors.Is(rerr, errTaoReserveFailed) {
+				localErr = rerr
+			} else {
+				lastErr = rerr
+			}
+		}
+	}
+
 	failMsg := ""
 	if rep.Stored == 0 && lastErr != nil {
 		failMsg = lastErr.Error()
@@ -2488,6 +2559,106 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 	if rep.Stored == 0 && lastErr != nil {
 		return rep, lastErr
 	}
+	return rep, nil
+}
+
+/*
+taoAskedRange reports whether this fill already asked a source for a range, so
+the final fetch of a provisional close does not spend a second request on rows
+the same fill's answer already covered.
+*/
+func taoAskedRange(attempts []taoSourceAttempt, source, endpoint string) bool {
+	for _, a := range attempts {
+		if a.Source == source && a.Endpoint == endpoint && a.Outcome == "ok" {
+			return true
+		}
+	}
+	return false
+}
+
+/*
+refreshTaoProvisional makes the final fetch for the slots whose served close is
+a provisional CoinGecko close about to leave the provider's range. The slots
+keep their cached rows: they are coverage, not gaps, and this is one bounded
+attempt per fill, so a failed refresh waits for the next fill instead of
+looping. It returns the report with the attempt and its error.
+*/
+func refreshTaoProvisional(db *sql.DB, client *http.Client, sources []taoHistorySource, tf string, now time.Time, rep taoFillReport) (taoFillReport, error) {
+	due, err := findTaoProvisionalSlots(db, tf, now)
+	if err != nil || len(due) == 0 {
+		return rep, err
+	}
+	var cg *taoHistorySource
+	for i := range sources {
+		s := &sources[i]
+		if s.Verified && s.Source == sourceCoinGecko && s.Endpoint == taoEndpointCoinGeckoOHLC {
+			cg = s
+			break
+		}
+	}
+	if cg == nil || cg.Fetch == nil {
+		return rep, nil
+	}
+	step := taoCandleSteps[tf]
+	admit := func() error {
+		taoBudgetMu.Lock()
+		defer taoBudgetMu.Unlock()
+		at := time.Now()
+		if cg.PerMinLimit > 0 && taoRequestsUsedSince(db, cg.Source, at.Add(-time.Minute)) >= cg.PerMinLimit {
+			return errTaoBudgetExhausted
+		}
+		if err := recordTaoSourceRequest(db, cg.Source, at); err != nil {
+			return fmt.Errorf("%w: %w", errTaoReserveFailed, err)
+		}
+		rep.Requests++
+		return nil
+	}
+	candles, dur, ferr := cg.Fetch(client, tf, step, due, now, admit)
+	var latPtr *int64
+	if dur > 0 {
+		ms := dur.Milliseconds()
+		if ms == 0 {
+			ms = 1
+		}
+		latPtr = int64Ptr(ms)
+	}
+	attempt := taoSourceAttempt{
+		Source: cg.Source, Endpoint: cg.Endpoint, Kind: cg.Kind,
+		Granularity: taoAttemptGranularity(*cg, tf), LatencyMs: latPtr, At: now.Unix(),
+	}
+	if ferr != nil {
+		if errors.Is(ferr, errTaoBudgetExhausted) {
+			attempt.Outcome, attempt.Reason = "skipped", "published rate limit reached"
+			rep.Attempted = append(rep.Attempted, attempt)
+			return rep, nil
+		}
+		at := time.Now()
+		reason := noteTaoSourceError(db, cg.Source, cg.Key, ferr, at)
+		if until, ok := taoFailureCooldown(ferr, at); ok && cg.Host != nil {
+			if h := cg.Host(); h != "" {
+				restCooldowns.set(h, until)
+			}
+		}
+		attempt.Outcome, attempt.Reason = "failed", reason
+		rep.Attempted = append(rep.Attempted, attempt)
+		return rep, ferr
+	}
+	if len(candles) == 0 {
+		attempt.Outcome, attempt.Reason = "failed", "returned 0 closed rows"
+		rep.Attempted = append(rep.Attempted, attempt)
+		return rep, fmt.Errorf("%s (%s): returned 0 closed rows", cg.Source, cg.Endpoint)
+	}
+	added, serr := storeTaoCandles(db, tf, step, candles, now)
+	if serr != nil {
+		attempt.Outcome, attempt.Reason = "failed", "storage error"
+		rep.Attempted = append(rep.Attempted, attempt)
+		return rep, serr
+	}
+	rep.Stored += added
+	setTaoSourceStateIfNotOlder(db, sourceState{Source: cg.Source, State: stateOK,
+		UpdatedAt: now.Unix(), UpdatedNS: now.UnixNano()})
+	attempt.Outcome, attempt.Reason = "ok", fmt.Sprintf("stored %d rows", added)
+	rep.Attempted = append(rep.Attempted, attempt)
 	return rep, nil
 }
 
@@ -2805,7 +2976,9 @@ func handleTaoArchiveFill(db *sql.DB, getenv func(string) string, filler *taoGap
 		}
 		now := clock()
 		if filler != nil && db != nil {
-			if missing, merr := findTaoMissingSlots(db, tf, now); merr == nil && len(missing) > 0 {
+			/* a provisional close is coverage but still needs its final
+			   fetch, so it wakes the filler like a gap does */
+			if missing, provisional, merr := taoCoverageScan(db, tf, now); merr == nil && (len(missing) > 0 || len(provisional) > 0) {
 				filler.kick(tf, now, false)
 			}
 		}

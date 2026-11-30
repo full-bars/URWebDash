@@ -199,8 +199,11 @@ func TestFetchTradeFlowDedupe(t *testing.T) {
 	if !strings.Contains(fail, "503") || !at.Equal(base.Add(2*time.Minute)) {
 		t.Fatalf("failure state: %q at %v", fail, at)
 	}
-	if s, _ := countTradeFlow(t, db); s != 2 || calls != 4 {
-		t.Fatalf("after failure: %d snapshots, %d calls", s, calls)
+	/* the handler counts with atomic.AddInt32: read it the same way, once,
+	   so the assertion and the diagnostic share a synchronized load */
+	n := atomic.LoadInt32(&calls)
+	if s, _ := countTradeFlow(t, db); s != 2 || n != 4 {
+		t.Fatalf("after failure: %d snapshots, %d calls", s, n)
 	}
 	/* a good fetch clears the failure */
 	atomic.StoreInt32(&status, 200)

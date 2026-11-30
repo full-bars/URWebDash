@@ -161,14 +161,87 @@ func TestGapOrderPutsUntriedAndOldestRejectionsFirst(t *testing.T) {
 	}
 	noteSlotRejections(db, sourceBittensorAI, "1h", []int64{100}, keysNow)
 	noteSlotRejections(db, sourceBittensorAI, "1h", []int64{200}, keysNow.Add(-time.Hour))
-	got := orderGapsForSource(db, sourceBittensorAI, "1h", gaps)
+	src := gapSource{name: sourceBittensorAI, timeframes: map[string]bool{"1h": true}}
+	got := rankSourceGaps(db, src, map[string][]gapRun{"1h": gaps})
 	/* 300 was never rejected, then the older rejection at 200, then 100 */
-	if len(got) != 3 || got[0].From != 300 || got[1].From != 200 || got[2].From != 100 {
+	if len(got) != 3 || got[0].from != 300 || got[1].from != 200 || got[2].from != 100 {
 		t.Fatalf("order = %+v, want the untried gap then the oldest rejection", got)
 	}
 	/* another source's rejections do not move these gaps */
-	if other := orderGapsForSource(db, sourceTaostats, "1h", gaps); other[0].From != 100 {
-		t.Fatalf("another source's order = %+v, want the scan order kept", other)
+	other := gapSource{name: sourceTaostats, timeframes: map[string]bool{"1h": true}}
+	got = rankSourceGaps(db, other, map[string][]gapRun{"1h": gaps})
+	if got[0].from != 100 {
+		t.Fatalf("another source's order = %+v, want the scan order kept", got)
+	}
+}
+
+// A source's allowance is ranked across its timeframes: a fine gap it has
+// never answered for comes before the coarse gaps it already rejected, so a
+// few rejected daily gaps cannot spend the whole daily allowance before an
+// untried hourly gap is reached.
+func TestGapFillRanksRejectedWorkAcrossTimeframes(t *testing.T) {
+	os, oo := coverageSlots, coverageOrder
+	coverageSlots = map[string]int{"1d": 7, "1h": 24}
+	coverageOrder = []string{"1d", "1h"}
+	t.Cleanup(func() { coverageSlots, coverageOrder = os, oo })
+	db := priceArchiveDB(t)
+	first, _, ok := coverageWindow("1d", keysNow)
+	if !ok {
+		t.Fatal("no 1d window")
+	}
+	slotD := func(n int) int64 { return first + int64(n)*86400 }
+	/* the daily window keeps its odd slots, so the even ones are four
+	   separate gaps; the hourly window misses only 03:00 */
+	var days []priceCandle
+	for _, n := range []int{1, 3, 5} {
+		days = append(days, priceCandle{T: slotD(n), Open: 1, High: 1, Low: 1, Close: 1})
+	}
+	if _, err := storeCandles(db, "1d", 86400, days, keysNow); err != nil {
+		t.Fatal(err)
+	}
+	storeHours(t, db, allButHours(3)...)
+	/* the source rejected all four daily gaps, the lowest slot longest ago */
+	for n := 0; n < 4; n++ {
+		noteSlotRejections(db, sourceBittensorAI, "1d", []int64{slotD(2 * n)},
+			keysNow.Add(-time.Duration(4-n)*time.Hour))
+	}
+	var asked []int64
+	src := gapSource{name: sourceBittensorAI, refresh: true, maxSlots: 10,
+		timeframes: map[string]bool{"1d": true, "1h": true},
+		fetch: func(w fillWindow, ask func() error) (fillResult, error) {
+			if err := ask(); err != nil {
+				return fillResult{}, err
+			}
+			asked = append(asked, w.From)
+			if w.TF == "1h" {
+				return fillResult{Candles: []priceCandle{{T: w.From, Open: 2, High: 3, Low: 1, Close: 2}}}, nil
+			}
+			return fillResult{Rejected: []int64{w.From}}, nil
+		}}
+	run, err := runGapFill(db, []gapSource{src}, func() time.Time { return keysNow }, noSleep)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if run.Requests != sourceDailyBudget {
+		t.Fatalf("requests = %d, want the whole daily allowance spent", run.Requests)
+	}
+	/* the untried hourly gap is asked first, whatever the coarse timeframe
+	   holds, and the rest of the allowance goes to the oldest rejections */
+	if len(asked) != sourceDailyBudget || asked[0] != slotH(3) {
+		t.Fatalf("asked %v, want the untried hourly gap first", asked)
+	}
+	want := map[int64]bool{slotH(3): true, slotD(0): true, slotD(2): true, slotD(4): true}
+	for _, ts := range asked {
+		if !want[ts] {
+			t.Fatalf("asked %v, want only %v", asked, want)
+		}
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM price_candles WHERE timeframe = '1h' AND ts = ?`, slotH(3)).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("the untried hourly gap stored %d rows, want 1", n)
 	}
 }
 

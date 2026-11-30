@@ -313,15 +313,21 @@ func noteSlotRejections(db *sql.DB, source, tf string, starts []int64, at time.T
 }
 
 /*
-orderGapsForSource puts the gaps holding a start this source has never rejected
+gapRetryKeys returns, per gap start, when this source last had a row refused
 
-	first, then the ones it rejected longest ago. A start a source rejected is
-	still askable, but it must not spend the source's small daily allowance
-	ahead of a start the source has not answered for yet.
+	for that gap: 0 when the gap holds a start the source has never rejected,
+	otherwise its oldest rejection. A start a source rejected is still askable,
+	but it must not spend the source's small daily allowance ahead of a start
+	the source has not answered for yet.
 */
-func orderGapsForSource(db *sql.DB, source, tf string, gaps []gapRun) []gapRun {
-	if len(gaps) < 2 {
-		return gaps
+func gapRetryKeys(db *sql.DB, source, tf string, gaps []gapRun) map[int64]int64 {
+	keys := make(map[int64]int64, len(gaps))
+	if len(gaps) == 0 {
+		return keys
+	}
+	step := candleSteps[tf]
+	if step <= 0 {
+		return keys
 	}
 	from, to := gaps[0].From, gaps[0].To
 	for _, g := range gaps[1:] {
@@ -333,11 +339,6 @@ func orderGapsForSource(db *sql.DB, source, tf string, gaps []gapRun) []gapRun {
 		}
 	}
 	rej := slotRejections(db, source, tf, from, to)
-	step := candleSteps[tf]
-	if step <= 0 {
-		return gaps
-	}
-	keys := make(map[int64]int64, len(gaps))
 	for _, g := range gaps {
 		var oldest int64
 		for ts := g.From; ts <= g.To; ts += step {
@@ -352,15 +353,7 @@ func orderGapsForSource(db *sql.DB, source, tf string, gaps []gapRun) []gapRun {
 		}
 		keys[g.From] = oldest
 	}
-	out := append([]gapRun(nil), gaps...)
-	sort.SliceStable(out, func(i, j int) bool {
-		ki, kj := keys[out[i].From], keys[out[j].From]
-		if ki != kj {
-			return ki < kj
-		}
-		return out[i].From < out[j].From
-	})
-	return out
+	return keys
 }
 
 /* errGateClosed means a request was not sent: no budget, a block, or a Retry-After wait */
@@ -465,11 +458,13 @@ runGapFill fills the gaps of every timeframe once. It reads local coverage
 	block, a 429 or its budget is skipped for the rest of the run, and the run
 	falls through to the next source without a retry.
 
-	The sources are asked one at a time, and each source's gaps are ordered for
-	it: the gaps holding a start it has never rejected come first, then the ones
-	it rejected longest ago. A start a source rejected stays askable, but it
-	cannot spend the source's small daily allowance ahead of a start the source
-	has not answered for yet.
+	The sources are asked one at a time, and each source's work is ranked
+	across all of its timeframes before it spends anything: the windows holding
+	a start it has never rejected come first, then the ones it rejected longest
+	ago, and a coarse timeframe breaks a tie between two windows of the same
+	priority. A start a source rejected stays askable, but it cannot spend the
+	source's small daily allowance ahead of a start the source has not answered
+	for yet, whatever timeframe that start belongs to.
 */
 func runGapFill(db *sql.DB, sources []gapSource, now func() time.Time, sleep func(time.Duration)) (gapFillRun, error) {
 	run := gapFillRun{Stored: map[string]int{}, Disabled: map[string]string{}}
@@ -482,39 +477,92 @@ func runGapFill(db *sql.DB, sources []gapSource, now func() time.Time, sleep fun
 			run.Disabled[s.name] = stateNoKey
 		}
 	}
+	gaps := map[string][]gapRun{}
 	for _, tf := range coverageOrder {
-		gaps, err := findGaps(db, tf, now())
+		g, err := findGaps(db, tf, now())
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		for _, s := range sources {
-			if _, off := run.Disabled[s.name]; off || !s.timeframes[tf] {
-				continue
-			}
-			for _, g := range orderGapsForSource(db, s.name, tf, gaps) {
-				if _, off := run.Disabled[s.name]; off {
-					break
-				}
-				if containsStr(g.Checked, s.name) {
-					continue
-				}
-				missing := map[int64]bool{}
-				for ts := g.From; ts <= g.To; ts += candleSteps[tf] {
-					missing[ts] = true
-				}
-				for _, w := range splitWindows(tf, missing, s.maxSlotsFor(tf)) {
-					if _, off := run.Disabled[s.name]; off {
-						break
-					}
-					if _, err := fillOne(db, s, w, now, sleep, &run); err != nil {
-						errs = append(errs, err)
-					}
-				}
-			}
+		gaps[tf] = g
+	}
+	for _, s := range sources {
+		if _, off := run.Disabled[s.name]; off {
+			continue
+		}
+		if err := fillSourceGaps(db, s, gaps, now, sleep, &run); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return run, errors.Join(errs...)
+}
+
+/* gapWork is one gap of one source's pass, ranked across its timeframes */
+type gapWork struct {
+	tf   string
+	tfAt int   /* coarse-first position of the timeframe */
+	from int64 /* the gap's first start */
+	key  int64 /* 0 when the source never rejected a start of this gap */
+	gap  gapRun
+}
+
+/*
+rankSourceGaps ranks one source's work across all of its timeframes. The work
+
+	is ranked before the first request, so a window holding a start the source
+	has never rejected comes before any it rejected, whatever the timeframe: a
+	few rejected coarse gaps cannot spend the whole allowance ahead of a fine
+	timeframe the source has never answered for. Coarse-first breaks a tie
+	between two windows of the same retry priority.
+*/
+func rankSourceGaps(db *sql.DB, s gapSource, gaps map[string][]gapRun) []gapWork {
+	var work []gapWork
+	for i, tf := range coverageOrder {
+		if !s.timeframes[tf] {
+			continue
+		}
+		keys := gapRetryKeys(db, s.name, tf, gaps[tf])
+		for _, g := range gaps[tf] {
+			work = append(work, gapWork{tf: tf, tfAt: i, from: g.From, key: keys[g.From], gap: g})
+		}
+	}
+	sort.SliceStable(work, func(i, j int) bool {
+		a, b := work[i], work[j]
+		if a.key != b.key {
+			return a.key < b.key
+		}
+		if a.tfAt != b.tfAt {
+			return a.tfAt < b.tfAt
+		}
+		return a.from < b.from
+	})
+	return work
+}
+
+/* fillSourceGaps spends one source's allowance in the ranked order */
+func fillSourceGaps(db *sql.DB, s gapSource, gaps map[string][]gapRun, now func() time.Time, sleep func(time.Duration), run *gapFillRun) error {
+	var errs []error
+	for _, w := range rankSourceGaps(db, s, gaps) {
+		if _, off := run.Disabled[s.name]; off {
+			break
+		}
+		if containsStr(w.gap.Checked, s.name) {
+			continue
+		}
+		missing := map[int64]bool{}
+		for ts := w.gap.From; ts <= w.gap.To; ts += candleSteps[w.tf] {
+			missing[ts] = true
+		}
+		for _, win := range splitWindows(w.tf, missing, s.maxSlotsFor(w.tf)) {
+			if _, off := run.Disabled[s.name]; off {
+				break
+			}
+			if _, err := fillOne(db, s, win, now, sleep, run); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func containsStr(list []string, s string) bool {
@@ -629,8 +677,17 @@ func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep 
 			return nil, nil
 		}
 		if err != nil {
-			if noteSourceFailure(db, s.name, err, now()) {
+			stop, stateErr := noteSourceFailure(db, s.name, err, now())
+			if stop {
 				run.Disabled[s.name] = err.Error()
+			}
+			if stateErr != nil {
+				/* the block could not be stored: the run stops and the
+				   write failure is reported apart from a recorded block,
+				   while the gate keeps the source closed */
+				run.Disabled[s.name] = "source state not writable"
+				noteCoverageError(db, s.name, w.TF, err.Error(), now())
+				return nil, errors.Join(err, fmt.Errorf("%s state: %w", s.name, stateErr))
 			}
 			noteCoverageError(db, s.name, w.TF, err.Error(), now())
 			return nil, err
@@ -698,7 +755,11 @@ func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep 
 		   the starts it has never rejected: a small daily allowance must not
 		   be spent retrying the same rows ahead of a new gap */
 		noteSlotRejections(db, s.name, w.TF, rejectedStarts, now())
-		setSourceState(db, sourceState{Source: s.name, State: stateOK, UpdatedAt: at})
+		/* a stored success supersedes a state write that is still pending; a
+		   failed one must leave the pending block in force */
+		if err := setSourceState(db, sourceState{Source: s.name, State: stateOK, UpdatedAt: at}); err == nil {
+			clearPendingSourceState(s.name, at)
+		}
 		noteCoverageSuccess(db, s.name, w.TF, now())
 		return got, nil
 	}

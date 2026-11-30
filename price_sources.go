@@ -23,6 +23,7 @@ import (
 	"math"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -172,11 +173,69 @@ type sourceState struct {
 	UpdatedNS int64 `json:"-"`
 }
 
-func setSourceState(db *sql.DB, s sourceState) {
-	_, _ = db.Exec(`INSERT INTO price_source_state (source, state, detail, until, updated_at) VALUES (?, ?, ?, ?, ?)
+/*
+setSourceState writes one source state. The caller decides what a failed
+
+	write means: a block that never lands would let the next automatic run ask
+	a provider that already refused this install.
+*/
+func setSourceState(db *sql.DB, s sourceState) error {
+	if db == nil {
+		return nil
+	}
+	_, err := db.Exec(`INSERT INTO price_source_state (source, state, detail, until, updated_at) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(source) DO UPDATE SET state = excluded.state, detail = excluded.detail,
 		until = excluded.until, updated_at = excluded.updated_at`,
 		s.Source, s.State, s.Detail, s.Until, s.UpdatedAt)
+	return err
+}
+
+/*
+pendingSourceStates holds the states whose write to this install's database
+failed. A refusal that could not be stored is the one state that must not be
+lost: without it the next automatic run would contact a provider that already
+refused this install. The gate retries the write on every check and keeps the
+source off the provider until it lands, so a database fault never turns into
+an unrecorded request.
+*/
+var pendingSourceStates = struct {
+	mu sync.Mutex
+	m  map[string]sourceState
+}{m: map[string]sourceState{}}
+
+/*
+notePendingSourceState remembers a state that failed to land; a newer state
+
+	supersedes an older one, so the gate never retries a stale block
+*/
+func notePendingSourceState(s sourceState) {
+	pendingSourceStates.mu.Lock()
+	defer pendingSourceStates.mu.Unlock()
+	if old, ok := pendingSourceStates.m[s.Source]; ok && old.UpdatedAt > s.UpdatedAt {
+		return
+	}
+	pendingSourceStates.m[s.Source] = s
+}
+
+/* pendingSourceState returns the state still waiting for a durable write */
+func pendingSourceState(source string) (sourceState, bool) {
+	pendingSourceStates.mu.Lock()
+	defer pendingSourceStates.mu.Unlock()
+	st, ok := pendingSourceStates.m[source]
+	return st, ok
+}
+
+/*
+clearPendingSourceState forgets a pending state a write at or after its
+
+	stamp has superseded
+*/
+func clearPendingSourceState(source string, at int64) {
+	pendingSourceStates.mu.Lock()
+	defer pendingSourceStates.mu.Unlock()
+	if old, ok := pendingSourceStates.m[source]; ok && old.UpdatedAt <= at {
+		delete(pendingSourceStates.m, source)
+	}
 }
 
 func getSourceState(db *sql.DB, source string) (sourceState, bool) {
@@ -194,6 +253,14 @@ sourceGate tells whether one more request to a source is allowed now. A
 	for a refresh.
 */
 func sourceGate(db *sql.DB, source string, refresh bool, now time.Time) (bool, string) {
+	/* a block whose write failed is newer than anything stored: retry that
+	   write here, and keep the source off the provider until it lands */
+	if st, ok := pendingSourceState(source); ok {
+		if err := setSourceState(db, st); err != nil {
+			return false, "state not writable, retrying (" + st.Detail + ")"
+		}
+		clearPendingSourceState(source, st.UpdatedAt)
+	}
 	if st, ok := getSourceState(db, source); ok {
 		if st.State == stateUnavailable && !refresh {
 			return false, "unavailable for this install (" + st.Detail + "), set the refresh flag to try again"
@@ -229,31 +296,42 @@ noteSourceFailure stores what a failed request means for the next start and
 	failure only skips that interval. A request skipped inside a shared host
 	cooldown is a rate limit too: the wait is already running, so the source
 	stops for the run with that same end.
+
+	The returned error is the state write itself. A block that could not be
+	stored is kept pending, so the gate retries the write and keeps the source
+	off the provider; the caller reports that failure apart from a block that
+	was recorded.
 */
-func noteSourceFailure(db *sql.DB, source string, err error, now time.Time) (stop bool) {
+func noteSourceFailure(db *sql.DB, source string, err error, now time.Time) (stop bool, stateErr error) {
+	state := sourceState{Source: source, UpdatedAt: now.Unix()}
 	var rl *restRateLimitedError
 	if errors.As(err, &rl) {
-		setSourceState(db, sourceState{Source: source, State: stateRateLimited, Detail: rl.Error(),
-			Until: rl.Until.Unix(), UpdatedAt: now.Unix()})
-		return true
+		state.State, state.Detail, state.Until = stateRateLimited, rl.Error(), rl.Until.Unix()
+		stop = true
+	} else {
+		var fe *sourceFetchError
+		switch {
+		case !errors.As(err, &fe):
+			state.State, state.Detail = stateError, err.Error()
+		case fe.RetryAfter > 0 || fe.Status == http.StatusTooManyRequests:
+			state.State, state.Detail, state.Until = stateRateLimited, fe.Detail, now.Add(fe.RetryAfter).Unix()
+			stop = true
+		case fe.Blocked:
+			state.State, state.Detail = stateUnavailable, fe.Detail
+			stop = true
+		default:
+			state.State, state.Detail = stateError, fe.Detail
+		}
 	}
-	var fe *sourceFetchError
-	if !errors.As(err, &fe) {
-		setSourceState(db, sourceState{Source: source, State: stateError, Detail: err.Error(), UpdatedAt: now.Unix()})
-		return false
+	if werr := setSourceState(db, state); werr != nil {
+		/* the only durable record of the block is missing: keep it pending,
+		   so no automatic run reaches the provider while the write is
+		   retried, and return the write failure on its own */
+		notePendingSourceState(state)
+		return stop, werr
 	}
-	switch {
-	case fe.RetryAfter > 0 || fe.Status == http.StatusTooManyRequests:
-		setSourceState(db, sourceState{Source: source, State: stateRateLimited, Detail: fe.Detail,
-			Until: now.Add(fe.RetryAfter).Unix(), UpdatedAt: now.Unix()})
-		return true
-	case fe.Blocked:
-		setSourceState(db, sourceState{Source: source, State: stateUnavailable, Detail: fe.Detail, UpdatedAt: now.Unix()})
-		return true
-	default:
-		setSourceState(db, sourceState{Source: source, State: stateError, Detail: fe.Detail, UpdatedAt: now.Unix()})
-		return false
-	}
+	clearPendingSourceState(source, state.UpdatedAt)
+	return stop, nil
 }
 
 /*
@@ -276,6 +354,11 @@ func priceSourceStates(db *sql.DB, getenv func(string) string) []sourceState {
 		if db != nil {
 			st, ok = getSourceState(db, src.name)
 		}
+		/* a state whose write is still pending is the newest truth: the page
+		   must not show an older state while the gate refuses the source */
+		if pending, pok := pendingSourceState(src.name); pok {
+			st, ok = pending, true
+		}
 		if !ok {
 			st = sourceState{Source: src.name, State: stateOK, Detail: "not asked yet"}
 		}
@@ -284,6 +367,9 @@ func priceSourceStates(db *sql.DB, getenv func(string) string) []sourceState {
 	gecko, ok := sourceState{}, false
 	if db != nil {
 		gecko, ok = getSourceState(db, sourceGecko)
+	}
+	if pending, pok := pendingSourceState(sourceGecko); pok {
+		gecko, ok = pending, true
 	}
 	if !ok {
 		gecko = sourceState{Source: sourceGecko, State: stateOK, Detail: "history, and the live quote when no RPC endpoint answers, no key needed"}
