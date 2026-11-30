@@ -132,7 +132,9 @@ func ensureSourceStateSchema(db *sql.DB) error {
 			return fmt.Errorf("price source state schema: %w", err)
 		}
 	}
-	return nil
+	/* the TAO/USD history path logs its Taostats requests separately, and this
+	   path's per-minute check reads that log: the budget is shared */
+	return ensureTaoRequestLog(db)
 }
 
 /* sourceRequestsSince counts the requests made to one source since a time */
@@ -196,12 +198,22 @@ func sourceGate(db *sql.DB, source string, refresh bool, now time.Time) (bool, s
 			return false, "waiting for Retry-After until " + time.Unix(st.Until, 0).UTC().Format(time.RFC3339)
 		}
 	}
+	/* the daily budget belongs to the SN25 archive path: it is the path that
+	   only logs into price_source_requests */
 	if sourceRequestsSince(db, source, now.Add(-24*time.Hour)) >= sourceDailyBudget {
 		return false, fmt.Sprintf("daily limit of %d requests reached", sourceDailyBudget)
 	}
 	/* a request exactly 60 seconds old no longer counts */
-	if limit, ok := sourceMinuteBudget[source]; ok && sourceRequestsSince(db, source, now.Add(-time.Minute)) >= limit {
-		return false, fmt.Sprintf("per-minute limit of %d requests reached", limit)
+	if limit, ok := sourceMinuteBudget[source]; ok {
+		used := sourceRequestsSince(db, source, now.Add(-time.Minute))
+		if source == sourceTaostats {
+			/* the TAO/USD history path logs its Taostats requests in its own
+			   table: the published minute budget is one shared counter */
+			used = taoRequestsUsedSince(db, source, now.Add(-time.Minute))
+		}
+		if used >= limit {
+			return false, fmt.Sprintf("per-minute limit of %d requests reached", limit)
+		}
 	}
 	return true, ""
 }

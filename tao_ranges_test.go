@@ -24,6 +24,11 @@ func taoTestDB(t *testing.T) *sql.DB {
 	if err := ensureTaoPriceSchema(db); err != nil {
 		t.Fatal(err)
 	}
+	/* the TAO path shares the Taostats per-minute budget with the SN25 archive
+	   path, so it reads that path's request log too */
+	if err := ensureSourceStateSchema(db); err != nil {
+		t.Fatal(err)
+	}
 	return db
 }
 
@@ -180,10 +185,10 @@ func TestTaoCandidateRankingNoFixedPriority(t *testing.T) {
 	sourceTelemetry.record("rest:fast", "fast.example", "api", 35*time.Millisecond, nil, now)
 	sourceTelemetry.record("rest:slow", "slow.example", "api", 240*time.Millisecond, nil, now)
 	latRanked, _ := rankTaoCandidates(db, []taoHistorySource{
-		mkCand("b-slow", "slow", true, true, true, time.Minute, 30),
-		mkCand("a-fast", "fast", true, true, true, time.Minute, 30),
+		mkCand("a-slow", "slow", true, true, true, time.Minute, 30),
+		mkCand("z-fast", "fast", true, true, true, time.Minute, 30),
 	}, "30m", 1800, []int64{now.Unix() - 3600}, now)
-	if latRanked[0].Source.ID != "a-fast" {
+	if latRanked[0].Source.ID != "z-fast" {
 		t.Fatalf("lower measured latency should win, got %s", latRanked[0].Source.ID)
 	}
 
@@ -194,10 +199,10 @@ func TestTaoCandidateRankingNoFixedPriority(t *testing.T) {
 		recordTaoSourceRequest(db, "tight", now.Add(-10*time.Second))
 	}
 	headRanked, _ := rankTaoCandidates(db, []taoHistorySource{
-		mkCand("tight", "tight", true, true, true, time.Minute, 5),
-		mkCand("roomy", "roomy", true, true, true, time.Minute, 5),
+		mkCand("a-tight", "tight", true, true, true, time.Minute, 5),
+		mkCand("z-roomy", "roomy", true, true, true, time.Minute, 5),
 	}, "30m", 1800, []int64{now.Unix() - 3600}, now)
-	if headRanked[0].Source.ID != "roomy" {
+	if headRanked[0].Source.ID != "z-roomy" {
 		t.Fatalf("higher remaining headroom should win, got %s", headRanked[0].Source.ID)
 	}
 

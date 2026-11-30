@@ -66,6 +66,47 @@ func TestPoolTradesParsingAndExtrinsicLinks(t *testing.T) {
 	}
 }
 
+// A 200 error envelope must not read as an empty trade list that replaces the
+// cached swaps, while an honest empty data array still reads as empty.
+func TestParsePoolTradesRejectsMissingDataArray(t *testing.T) {
+	if _, err := parsePoolTrades([]byte(`{"errors":[{"status":"429","title":"rate limited"}]}`)); err == nil ||
+		!strings.Contains(err.Error(), "no data array") {
+		t.Fatalf("error envelope err = %v", err)
+	}
+	got, err := parsePoolTrades([]byte(`{"data":[]}`))
+	if err != nil || len(got) != 0 {
+		t.Fatalf("empty data array: len=%d err=%v", len(got), err)
+	}
+
+	/* the fetch must keep the retained swaps and record the failure */
+	oldURL := tradeFlowTradesURL
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"errors":[{"status":"429","title":"rate limited"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	tradeFlowTradesURL = srv.URL
+	restCooldowns.reset()
+	livePoolTrades.reset()
+	t.Cleanup(func() {
+		tradeFlowTradesURL = oldURL
+		restCooldowns.reset()
+		livePoolTrades.reset()
+	})
+	at := time.Unix(1_700_200_000, 0)
+	kept := livePoolTrade{ID: "t1", T: at.Unix() - 60, Direction: "buy"}
+	livePoolTrades.set([]livePoolTrade{kept}, at.Add(-time.Minute))
+	if err := fetchPoolTrades(at); err == nil {
+		t.Fatal("an error envelope was accepted as a trade list")
+	}
+	got, asOf, fail := livePoolTrades.snapshot()
+	if len(got) != 1 || got[0].ID != "t1" || asOf != at.Add(-time.Minute).Unix() {
+		t.Fatalf("cached swaps were replaced: %+v asOf %d", got, asOf)
+	}
+	if fail == "" {
+		t.Fatal("the failed refresh was not recorded")
+	}
+}
+
 func TestLiveActivityNeverMutatesArchivedCandles(t *testing.T) {
 	db := priceArchiveDB(t)
 	if err := ensureTradeFlowSchema(db); err != nil {

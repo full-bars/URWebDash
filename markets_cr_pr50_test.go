@@ -2,8 +2,38 @@ package main
 
 import (
 	"os/exec"
+	"strings"
 	"testing"
 )
+
+/*
+The sources table has seven tracks: on a mid-width card the right-hand status
+
+	columns were clipped because the compact layout waited for a 960px viewport.
+	The card now decides from its own inline size.
+*/
+func TestSourcesTableCompactLayoutFollowsTheCard(t *testing.T) {
+	card := strings.Index(indexHTML, "#src-card{container-type:inline-size}")
+	if card < 0 {
+		t.Fatal("the sources card must be a container so its rows can size to it")
+	}
+	for _, want := range []string{
+		"@container (max-width:1060px){",
+		"@container (min-width:1061px){.src-row .src-cell-label{display:none}}",
+	} {
+		if strings.Count(indexHTML, want) != 1 {
+			t.Fatalf("index.html: want exactly one %q", want)
+		}
+	}
+	cq := strings.Index(indexHTML, "@container (max-width:1060px){")
+	row := strings.Index(indexHTML, ".src-row{grid-template-columns:1fr auto")
+	if row < cq {
+		t.Fatal("the compact sources row must be inside the card container query")
+	}
+	if strings.Contains(indexHTML, "@media (min-width:961px)") {
+		t.Fatal("the old viewport rule for the sources row must be gone")
+	}
+}
 
 func TestMarketsCRPR50FrontendFixes(t *testing.T) {
 	node, err := exec.LookPath("node")
@@ -652,6 +682,80 @@ function makeCandles(tf, step, count, baseTs, closeStart, src){
     const gapMatch = svg.match(/<g class="ms-gap" pointer-events="none"><rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/);
     assert.ok(gapMatch, '90D Compare draws non-interactive gap band');
     assert.equal(msHitAt(+gapMatch[1] + +gapMatch[3] / 2, +gapMatch[2] + +gapMatch[4] / 2), -1, 'gap band has no hit target');
+  }
+
+  /* =========================================================================
+     6. Overflow findings: stale-window CSV, trade-mix span and error, live-gap
+        hit area, TAO refresh failure, swaps meta line
+     ========================================================================= */
+  {
+    /* 28: a stale window must not carry today's quote as a row */
+    D.price = {alphaUsd: 0.94, source: 'bittensor-rpc (openTensor archive)', fetchedAt: mkIso(nowSec)};
+    const rows = [{t: nowSec - 7200, open: 1, high: 1, low: 1, close: 1, volume: 10, source: 'bittensor.ai', timeframe: '1h'}];
+    const staleView = {source: 'archive', range: '24h', rows, live: false, stale: true, windowTo: nowSec - 3600, step: 3600};
+    const liveQuoteRows = csv => csv.trim().split('\r\n').filter(l => l.startsWith('live-quote')).length;
+    assert.equal(liveQuoteRows(mkCsv(staleView)), 0, 'stale window carried a live quote row');
+    assert.equal(liveQuoteRows(mkCsv({...staleView, stale: false})), 1, 'fresh archive dropped the live quote row');
+
+    /* 30: one hour of snapshots is not drawn on a week axis */
+    TF.win = 'h1'; TF.hours = 168;
+    const hourly = [{t: nowSec - 120, buys: 2, sells: 1}, {t: nowSec - 60, buys: 3, sells: 1}];
+    TF.data = {window: 'h1', hours: 1, intervalSeconds: 60, history: hourly};
+    assert.equal(tfView(nowSec).rows.length, 0, 'one-hour payload drawn as week history');
+    TF.data = {window: 'h1', hours: 168, intervalSeconds: 60, history: hourly};
+    assert.equal(tfView(nowSec).rows.length, 2, 'matching payload must draw');
+    TF.hours = 1;
+    assert.equal(tfView(nowSec).rows.length, 2, 'wider payload must still draw on a narrower span');
+
+    /* 29: an invalid trade-flow body lands in the error text and still renders */
+    TF.seq = 100; TF.err = ''; TF.loadedAt = 0; TF.win = 'h1'; TF.hours = 1;
+    fetchHandler = async () => ({ok: true, status: 200, json: async () => ({window: 'h1', hours: 1})});
+    await tfLoad();
+    assert.equal(TF.err, 'Could not load the trade mix.', 'invalid body must set the trade-mix error');
+    assert.ok(TF.loadedAt > 0, 'a failed load must still render the panel');
+
+    /* 38: the swaps meta line names a failed fetch while rows are retained */
+    const swap = {id: 'swap-1', t: nowSec - 60, timeIso: mkIso(nowSec - 60), block: 9609050, direction: 'buy',
+      alphaAmount: 1, taoAmount: 0.01, volumeUsd: 3, trader: '5Trader', pool: 'SN25 / TAO (0-25)',
+      txId: '9609050-0001', source: 'geckoterminal pool 0-25/trades'};
+    TF.data = {
+      source: 'geckoterminal pool 0-25', pool: 'SN25 / TAO (0-25)',
+      latest: {t: nowSec - 30, fetchedAt: nowSec - 5, windows: [{window: 'm5', buys: 1, sells: 1, buyers: 1, sellers: 1, uniqueTraders: 1, volumeUsd: 10}]},
+      trades: [swap], tradesSource: 'geckoterminal pool 0-25/trades', tradesAsOf: nowSec - 5,
+      tradesError: 'pool trades: no data array'
+    };
+    renderLiveActivity();
+    assert.ok(els['la-tx-meta'].textContent.includes('last fetch failed'), 'swaps meta hides the failed refresh: ' + els['la-tx-meta'].textContent);
+    TF.data = {...TF.data, tradesError: ''};
+    renderLiveActivity();
+    assert.ok(!els['la-tx-meta'].textContent.includes('last fetch failed'), 'healthy swaps meta names a failure');
+
+    /* 36: a marked live gap is not a quote hit area */
+    const chartEl = document.getElementById('mk-chart');
+    chartEl.getBoundingClientRect = () => ({left: 0, top: 0, width: 300, height: 400, bottom: 400});
+    const liveView = {
+      rows: [{t: nowSec - 180, close: 1, timeframe: '5m'}, {t: nowSec - 90, close: 1.02, timeframe: '5m'}],
+      gaps: [[nowSec - 180, nowSec - 90]], x0: nowSec - 3600, x1: nowSec, step: 300, source: 'live', mode: 'live'
+    };
+    const xOf = t => (t - liveView.x0) / (liveView.x1 - liveView.x0) * 300;
+    assert.equal(mkHitRow(liveView, {clientX: xOf(nowSec - 135)}, 'mk-chart', 'mk-lane', 'mk-vol', true), -1,
+      'a marked gap opened a quote hit');
+    assert.equal(mkHitRow(liveView, {clientX: xOf(nowSec - 179)}, 'mk-chart', 'mk-lane', 'mk-vol', true), 0,
+      'a dot on the gap edge must still hit');
+    assert.equal(mkHitRow(liveView, {clientX: xOf(nowSec - 90)}, 'mk-chart', 'mk-lane', 'mk-vol', true), 1,
+      'the newer dot must still hit');
+
+    /* 31: a failed TAO live refresh is visible while the last quote stays */
+    TAO.view = {rows: [{t: nowSec - 120, close: 2.5, kind: 'price sample', source: 'coingecko'}], effectiveLive: true, held: null};
+    TAO.lastCheckedTs = nowSec - 60; TAO.lastChangedTs = nowSec - 120; TAO.now = nowSec;
+    TAO.interval = 5; TAO.liveErr = true;
+    taoUpdateLiveBar(TAO.view);
+    assert.ok(els['tao-live-bar'].innerHTML.includes('Could not refresh live quotes.'),
+      'TAO live bar hides the failed refresh: ' + els['tao-live-bar'].innerHTML);
+    TAO.liveErr = false;
+    taoUpdateLiveBar(TAO.view);
+    assert.ok(!els['tao-live-bar'].innerHTML.includes('Could not refresh live quotes.'),
+      'healthy TAO live bar names a failure');
   }
 
   Date.now = origDateNow;

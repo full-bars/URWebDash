@@ -61,8 +61,10 @@ func TestTaoLiveTailChangeOnlyAndRetainedRange(t *testing.T) {
 		}
 	}
 
+	/* a plain read: asking with watch=1 here would leave the dashboard marked
+	   as watched and change another test's poll interval */
 	rec := httptest.NewRecorder()
-	handleTaoLive(rec, httptest.NewRequest("GET", "/api/tao-live?watch=1", nil))
+	handleTaoLive(rec, httptest.NewRequest("GET", "/api/tao-live", nil))
 	if rec.Code != 200 {
 		t.Fatalf("/api/tao-live HTTP %d", rec.Code)
 	}

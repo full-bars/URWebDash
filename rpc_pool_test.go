@@ -232,11 +232,17 @@ func TestPoolConcurrentRefillAndQuoteKeepDistinctSlots(t *testing.T) {
 		once.Do(func() { close(started); <-release })
 		return h.net.dial(ctx, e)
 	}
+	/* the quote must reach the connect gate of the empty pool before the refill
+	   publishes its first slot, or the contested path is never exercised */
+	atGate := make(chan struct{})
+	var gateOnce sync.Once
+	h.pool.onEmptyWait = func() { gateOnce.Do(func() { close(atGate) }) }
 	refilled := make(chan struct{})
 	go func() { defer close(refilled); h.pool.refill(context.Background()) }()
 	<-started
 	quoted := make(chan error, 1)
 	go func() { _, err := h.pool.quote(context.Background()); quoted <- err }()
+	<-atGate
 	close(release)
 	if err := <-quoted; err != nil {
 		t.Fatal(err)
@@ -245,6 +251,33 @@ func TestPoolConcurrentRefillAndQuoteKeepDistinctSlots(t *testing.T) {
 	st := h.pool.status()
 	if st.Active == "" || st.Standby == "" || st.Active == st.Standby || h.net.dialCount() != 2 {
 		t.Fatalf("pool = %+v, dials = %d", st, h.net.dialCount())
+	}
+}
+
+// A standby connected while a lookup runs is tried on the same call: the poll
+// must not fall back to REST with a warm endpoint already open.
+func TestPoolTriesStandbyPublishedDuringLookup(t *testing.T) {
+	h := newPoolHarness(t, "A", "B")
+	/* run the refill inline, so it publishes B during the failing lookup */
+	h.pool.bg = func(f func()) { f() }
+	slotA, err := h.pool.connectOne(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.pool.mu.Lock()
+	h.pool.slots = append(h.pool.slots, slotA)
+	h.pool.mu.Unlock()
+	/* A's price read now fails, which drops it and refills from B */
+	c := h.net.last(h.eps[0].URL)
+	c.mu.Lock()
+	c.replies["state_call"] = rpcReply{err: &rpcError{Code: -32000, Message: "node down"}}
+	c.mu.Unlock()
+	q, err := h.pool.quote(context.Background())
+	if err != nil || q.Endpoint.Label != "B" {
+		t.Fatalf("quote = %+v, %v; want the standby published during the lookup", q, err)
+	}
+	if h.net.dialCount() != 2 {
+		t.Fatalf("dials = %d, want 2 (no extra connect)", h.net.dialCount())
 	}
 }
 

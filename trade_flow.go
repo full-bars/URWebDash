@@ -376,7 +376,9 @@ func taostatsExtrinsicURL(txID string, block int64) string {
 
 func parsePoolTrades(raw []byte) ([]livePoolTrade, error) {
 	var doc struct {
-		Data []struct {
+		/* a pointer, so an error envelope without a data array is not read as
+		   an empty trade list that would replace the cached trades */
+		Data *[]struct {
 			ID         string `json:"id"`
 			Attributes struct {
 				BlockNumber      int64  `json:"block_number"`
@@ -397,8 +399,11 @@ func parsePoolTrades(raw []byte) ([]livePoolTrade, error) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("pool trades: %w", err)
 	}
-	out := make([]livePoolTrade, 0, len(doc.Data))
-	for _, item := range doc.Data {
+	if doc.Data == nil {
+		return nil, fmt.Errorf("pool trades: no data array")
+	}
+	out := make([]livePoolTrade, 0, len(*doc.Data))
+	for _, item := range *doc.Data {
 		a := item.Attributes
 		kind := strings.ToLower(strings.TrimSpace(a.Kind))
 		if kind != "buy" && kind != "sell" {

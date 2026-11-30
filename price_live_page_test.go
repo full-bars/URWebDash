@@ -136,6 +136,11 @@ func TestLiveWatchCadenceAndHeartbeat(t *testing.T) {
 func TestHandlePriceLive(t *testing.T) {
 	liveTail.reset()
 	t.Cleanup(liveTail.reset)
+	/* another test may have marked the dashboard as watched */
+	liveWatch.mu.Lock()
+	liveWatch.last = time.Time{}
+	liveWatch.mu.Unlock()
+	t.Cleanup(func() { liveWatch.mu.Lock(); liveWatch.last = time.Time{}; liveWatch.mu.Unlock() })
 	at := time.Now().UTC().Truncate(time.Second)
 	liveTail.add(priceDoc{AlphaUSD: 0.9, Source: "bittensor-rpc (A)", SourceEndpoint: "A", Block: 3, PoolState: "active A, warm standby B"}, at)
 	rec := httptest.NewRecorder()
@@ -205,7 +210,7 @@ func TestLiveTailChangeOnlyAndFailover(t *testing.T) {
 		t.Fatalf("quote 1: %v", err)
 	}
 	h.runBG()
-	doc1 := rpcPriceDoc(q1, fx, t0)
+	doc1 := rpcPriceDoc(q1, fx, t0, t0)
 	doc1.PoolState = h.pool.status().text()
 	if !liveTail.add(doc1, t0) {
 		t.Fatal("first quote must append")
@@ -220,7 +225,7 @@ func TestLiveTailChangeOnlyAndFailover(t *testing.T) {
 	if err != nil {
 		t.Fatalf("quote 2: %v", err)
 	}
-	doc2 := rpcPriceDoc(q2, fx, t1)
+	doc2 := rpcPriceDoc(q2, fx, t1, t1)
 	doc2.PoolState = h.pool.status().text()
 	if liveTail.add(doc2, t1) {
 		t.Fatal("identical consecutive quote must not append")
@@ -242,7 +247,7 @@ func TestLiveTailChangeOnlyAndFailover(t *testing.T) {
 	if q3.Endpoint.Label != "openTensor archive" {
 		t.Fatalf("expected failover to openTensor archive, got %s", q3.Endpoint.Label)
 	}
-	doc3 := rpcPriceDoc(q3, fx, t2)
+	doc3 := rpcPriceDoc(q3, fx, t2, t2)
 	doc3.PoolState = h.pool.status().text()
 	if liveTail.add(doc3, t2) {
 		t.Fatal("failover with identical price must not append")
@@ -277,7 +282,7 @@ func TestLiveTailChangeOnlyAndFailover(t *testing.T) {
 	if err != nil {
 		t.Fatalf("changed quote 4: %v", err)
 	}
-	doc4 := rpcPriceDoc(q4, fx, t3)
+	doc4 := rpcPriceDoc(q4, fx, t3, t3)
 	doc4.PoolState = h.pool.status().text()
 	if !liveTail.add(doc4, t3) {
 		t.Fatal("real price change must append")
@@ -828,4 +833,60 @@ const anyFlash = () => ['mk-range-last', 'mk-last', 'mk-live-badge'].some(id =>
   assert.ok(chgNode.textContent.includes(mkIso(t0 + 40)), 'in-place change time preserved: ' + chgNode.textContent);
 })().catch(e => { console.error(e); process.exitCode = 1; });
 `)
+}
+
+// A price change inside the same second replaces the last point instead of
+// being dropped: the chart must not show the old price while the cache has the
+// new one. An older quote and an unchanged close are still dropped.
+func TestLiveTailSameSecondChangeReplacesPoint(t *testing.T) {
+	liveTail.reset()
+	t.Cleanup(liveTail.reset)
+	at := time.Unix(1_700_200_000, 0)
+	if !liveTail.add(priceDoc{AlphaUSD: 0.90}, at) {
+		t.Fatal("first quote")
+	}
+	if !liveTail.add(priceDoc{AlphaUSD: 0.91}, at) {
+		t.Fatal("a same-second change must replace the point")
+	}
+	pts, _, changed := liveTail.snapshot()
+	if len(pts) != 1 || pts[0].Close != 0.91 || changed != at.Unix() {
+		t.Fatalf("same-second change: %+v", pts)
+	}
+	if liveTail.add(priceDoc{AlphaUSD: 0.91}, at) {
+		t.Fatal("an unchanged close appended")
+	}
+	if liveTail.add(priceDoc{AlphaUSD: 0.95}, at.Add(-time.Second)) {
+		t.Fatal("an older quote appended")
+	}
+}
+
+// The TAO tail follows the same rule.
+func TestTaoTailSameSecondChangeReplacesPoint(t *testing.T) {
+	taoLiveTail.reset()
+	t.Cleanup(taoLiveTail.reset)
+	at := time.Unix(1_700_200_000, 0)
+	if !taoLiveTail.add(priceDoc{TAOUSD: 280.0, TAOUSDSource: sourceCoinGecko}, at) {
+		t.Fatal("first TAO quote")
+	}
+	if !taoLiveTail.add(priceDoc{TAOUSD: 280.5, TAOUSDSource: sourceCoinGecko}, at) {
+		t.Fatal("a same-second TAO change must replace the point")
+	}
+	if got := taoLiveTail.since(0); len(got) != 1 || got[0].Close != 280.5 {
+		t.Fatalf("same-second TAO change: %+v", got)
+	}
+}
+
+// Two handlers can sample the time before either takes the lock: the older
+// stamp must not move the watch window back.
+func TestLiveWatchKeepsTheNewestHeartbeat(t *testing.T) {
+	var w liveWatchState
+	now := time.Now()
+	w.heartbeat(now)
+	w.heartbeat(now.Add(-time.Second))
+	w.mu.Lock()
+	got := w.last
+	w.mu.Unlock()
+	if !got.Equal(now) {
+		t.Fatalf("heartbeat moved back to %v, want %v", got, now)
+	}
 }

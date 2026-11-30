@@ -425,6 +425,9 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 #la-card .la-subhead .sub{font-size:12.5px;color:var(--muted);line-height:1.4}
 #mk-price-card .mk-head{gap:8px 10px;margin-bottom:4px}
 #mk-price-card,#tao-price-card{container-type:inline-size}
+/* the sources table has seven tracks: a mid-width card would clip the status
+   columns, so the compact layout is chosen from the card width itself */
+#src-card{container-type:inline-size}
 @container (max-width:780px){
   .mk-head .mk-hv{font-size:19px}
   .mk-head .mk-ranges button{padding:4px 6px;font-size:12.5px}
@@ -481,11 +484,13 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .src-st-never-checked{color:var(--muted);border-color:var(--line);background:var(--bg)}
 @media (max-width:960px){
   .la-tx-row{grid-template-columns:1fr auto;gap:4px 10px}
+}
+@container (max-width:1060px){
   .src-head-row{display:none}
   .src-row{grid-template-columns:1fr auto;gap:4px 10px;padding:11px 12px}
   .src-row .src-cell-label{display:inline;color:var(--muted);font-size:11px;margin-right:4px}
 }
-@media (min-width:961px){.src-row .src-cell-label{display:none}}
+@container (min-width:1061px){.src-row .src-cell-label{display:none}}
 @media (min-width:1300px){.src-row>div:nth-child(4),.src-row>div:nth-child(5){white-space:nowrap}}
 
 @media (max-width:1080px){.mk-tape{grid-template-columns:repeat(3,minmax(0,1fr))}}
@@ -1223,7 +1228,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <th class="text-right">Price when reported</th><th class="text-right">Value when reported</th>
       <th>Settlement</th><th>Status</th></tr></thead>
       <tbody id="pr-table"></tbody></table></div>
-    <div class="sub">Price is the alpha price at the end of the newest completed interval when the amount first appeared, not the exact on-chain payout price. Older epochs have no stored price.</div>
+    <div class="sub">Price is the alpha price at the end of the newest completed interval when the amount first appeared, not the exact on-chain payout price. Older epochs have no stored price, and neither has an epoch first seen when the newest stored interval ended more than two hours earlier.</div>
     <div class="chart-container pa-card">
       <div class="toolbar"><span class="chart-title">Price archive</span>
         <button class="btn btn-sm pa-tf primary" type="button" data-tf="1d" onclick="paSelect('1d')">Daily</button>
@@ -5809,9 +5814,12 @@ function mkHitRow(v,e,chartId,laneId,volId,isLive){
     const dx=Math.abs(mx-px);
     if(dx<bestDx){ bestDx=dx; best=i; }
   }
+  const t=isLive&&span>0?v.x0+f*span:null;
+  /* a marked gap is not a quote: its band must not open a quote tooltip unless
+     the pointer is within 2 px of a real dot on the gap edge */
+  if(t!=null&&bestDx>2&&v.gaps.some(g=>t>g[0]&&t<g[1])) return -1;
   if(best>=0&&bestDx<=MK_HIT_PX) return best;
   if(isLive&&span>0){
-    const t=v.x0+f*span;
     for(let i=0;i<v.rows.length-1;i++){
       const a=v.rows[i], z=v.rows[i+1];
       if(z.t-a.t<=MK_LIVE_GAP&&t>=a.t&&t<=z.t) return (t-a.t)<=(z.t-t)?i:i+1;
@@ -5835,7 +5843,8 @@ function mkCsv(v){
   /* the live quote as its own last row, so the file names the endpoint that
      served it. A live tail already ends with it. */
   const p=(typeof D!=='undefined'&&D&&D.price)||{}, at=Date.parse(p.fetchedAt);
-  if(rows.length>1&&!(v&&v.live)&&p.fetchedAt&&!isNaN(at)&&p.alphaUsd>0)
+  /* a stale window ends in the past, so the current quote does not belong on its axis */
+  if(rows.length>1&&!(v&&v.live)&&!(v&&v.stale)&&p.fetchedAt&&!isNaN(at)&&p.alphaUsd>0)
     rows.push(['live-quote','',mkIso(Math.floor(at/1000)),'','','',p.alphaUsd,'',p.source||'',
       p.block?'live quote at block #'+p.block:'live quote','','','',p.sourceEndpoint||'','',''].map(prCsvField).join(','));
   return rows.join('\r\n')+'\r\n';
@@ -6082,7 +6091,10 @@ function tfRenderRows(){
    periods with no snapshot */
 function tfView(nowSec){
   const d=TF.data, step=(d&&d.intervalSeconds)||60, x0=nowSec-TF.hours*3600;
-  const rows=((d&&d.window===TF.win&&d.history)||[]).filter(p=>p&&p.t>=x0&&p.t<=nowSec);
+  /* the payload also names its span: one hour of snapshots must not be drawn
+     on a week axis as six days of missing data. A wider payload still draws on
+     a narrower span. */
+  const rows=((d&&d.window===TF.win&&d.hours>=TF.hours&&d.history)||[]).filter(p=>p&&p.t>=x0&&p.t<=nowSec);
   const v={rows,step,gaps:[],x0,x1:nowSec,max:0};
   rows.forEach(p=>{ const b=tfN(p.buys), s=tfN(p.sells); if(b!=null&&s!=null) v.max=Math.max(v.max,b+s); });
   if(rows.length<2) return v;
@@ -6218,9 +6230,12 @@ function tfLoad(){
   const seq=++TF.seq, win=TF.win, hours=TF.hours;
   return fetch('/api/trade-flow?window='+win+'&hours='+hours,{cache:'no-store'})
     .then(r=>r.ok?r.json():Promise.reject(new Error('HTTP '+r.status)))
-    .then(d=>{ if(!d||d.window!==win||!Array.isArray(d.history)) throw new Error('bad trade flow');
-      if(seq===TF.seq){ TF.data=d; TF.err=''; } },
-      ()=>{ if(seq===TF.seq) TF.err='Could not load the trade mix.'; })
+    .then(d=>{
+      /* a throw here must land in the catch below, not skip the render */
+      if(!d||d.window!==win||!Array.isArray(d.history)) throw new Error('bad trade flow');
+      if(seq===TF.seq){ TF.data=d; TF.err=''; }
+    })
+    .catch(()=>{ if(seq===TF.seq) TF.err='Could not load the trade mix.'; })
     .then(()=>{ TF.loadedAt=Date.now(); if(seq===TF.seq) tfRender(); });
 }
 function tfWindow(name){
@@ -6448,7 +6463,7 @@ function renderLiveActivity(){
   const trades=Array.isArray(d.trades)?d.trades:[];
   const shown=trades.slice(0,15);
   const tsrc=d.tradesSource||'geckoterminal pool 0-25/trades';
-  mkSet('la-tx-meta','Source: '+tsrc+(d.tradesAsOf?' · As of '+tfWhen(d.tradesAsOf)+' ('+mkIso(d.tradesAsOf)+')':''));
+  mkSet('la-tx-meta','Source: '+tsrc+(d.tradesAsOf?' · As of '+tfWhen(d.tradesAsOf)+' ('+mkIso(d.tradesAsOf)+')':'')+(d.tradesError?' · last fetch failed':''));
   if(txWrap){
     const txHtml=shown.length
       ?'<div class="la-tx-list" tabindex="-1" role="list" aria-label="Recent pool swap transactions" onpointerleave="laLeave()">'+
@@ -6714,7 +6729,9 @@ function taoUpdateLiveBar(v){
   const bar=document.getElementById('tao-live-bar'); if(!bar) return;
   const lb=mkLiveBarText(v,TAO);
   const pillCls='mk-watch-pill '+(lb.watched?'is-watched':'is-idle');
-  const checkedTxt='Last checked: '+lb.checked;
+  /* a failed refresh must be visible while the bar keeps showing the last quote */
+  const errTxt=TAO.liveErr?' · Could not refresh live quotes.':'';
+  const checkedTxt='Last checked: '+lb.checked+errTxt;
   const changedTxt='Last price change: '+lb.changed+lb.rmNote;
   const heldTxt=v&&v.held?'current quote held; not a new quote':'';
   const pillEl=bar.querySelector?bar.querySelector('.mk-watch-pill'):null;
@@ -6991,7 +7008,7 @@ function taoRender(){
   mkSet('tao-info',info);
   const latTxt=TAO.cgLatency!=null?TAO.cgLatency+' ms':'never measured';
   const chkTxt=TAO.cgChecked?tfWhen(TAO.cgChecked)+' ('+mkIso(TAO.cgChecked)+')':'never checked';
-  mkSet('tao-status',(TAO.quoteSource?TAO.quoteSource+' TAO/USD quote latency':'TAO/USD quote latency')+': '+latTxt+' · Last checked: '+chkTxt+' · Poll interval: '+(TAO.interval||30)+' s.');
+  mkSet('tao-status',(TAO.quoteSource?TAO.quoteSource+' TAO/USD quote latency':'TAO/USD quote latency')+': '+latTxt+' · Last checked: '+chkTxt+' · Poll interval: '+(TAO.interval||30)+' s.'+(TAO.liveErr?' · Could not refresh live quotes.':''));
   taoCursor();
   if(typeof msRender==='function'&&MS_STYLE==='compare') msRender();
 }
@@ -7144,7 +7161,7 @@ function taoLoadLive(){
       }else if(metaChanged){
         const latTxt=TAO.cgLatency!=null?TAO.cgLatency+' ms':'never measured';
         const chkTxt=TAO.cgChecked?tfWhen(TAO.cgChecked)+' ('+mkIso(TAO.cgChecked)+')':'never checked';
-        mkSet('tao-status',(TAO.quoteSource?TAO.quoteSource+' TAO/USD quote latency':'TAO/USD quote latency')+': '+latTxt+' · Last checked: '+chkTxt+' · Poll interval: '+(TAO.interval||30)+' s.');
+        mkSet('tao-status',(TAO.quoteSource?TAO.quoteSource+' TAO/USD quote latency':'TAO/USD quote latency')+': '+latTxt+' · Last checked: '+chkTxt+' · Poll interval: '+(TAO.interval||30)+' s.'+(TAO.liveErr?' · Could not refresh live quotes.':''));
         if(isLiveActive) taoUpdateLiveBar(TAO.view);
       }else if(isLiveActive){
         taoUpdateLiveBar(TAO.view);
@@ -7153,6 +7170,8 @@ function taoLoadLive(){
       if(seq!==TAO.liveSeq) return;
       const hadErr=!!TAO.liveErr;
       TAO.liveLoading=false; TAO.liveErr=true;
+      /* show the failure on the existing view without redrawing the chart */
+      if(TAO.view) taoUpdateLiveBar(TAO.view);
       if(!hadErr||!TAO.view) taoRender();
     });
 }
