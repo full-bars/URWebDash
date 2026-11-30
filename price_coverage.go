@@ -193,19 +193,21 @@ func findGaps(db *sql.DB, tf string, now time.Time) ([]gapRun, error) {
 	}
 	step := candleSteps[tf]
 	have := map[int64]bool{}
-	rows, err := db.Query(`SELECT ts, close FROM price_candles WHERE timeframe = ? AND ts >= ? AND ts <= ?`, tf, first, last)
+	/* the coverage rule is the archive's candle rule: a row the read path
+	   drops (a non-finite high, say) is not coverage, or the chart would have
+	   no candle and the filler would never ask for a replacement */
+	rows, err := db.Query(`SELECT ts, open, high, low, close FROM price_candles WHERE timeframe = ? AND ts >= ? AND ts <= ?`, tf, first, last)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var ts int64
-		var close sql.NullFloat64
-		if err := rows.Scan(&ts, &close); err != nil {
+		var c priceCandle
+		if err := rows.Scan(&c.T, &c.Open, &c.High, &c.Low, &c.Close); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		if close.Valid && close.Float64 > 0 && finite(close.Float64) {
-			have[ts] = true
+		if storableCandle(c) {
+			have[c.T] = true
 		}
 	}
 	rows.Close()
@@ -275,20 +277,21 @@ missingInWindow returns the starts of w the archive still lacks, using the
 */
 func missingInWindow(db *sql.DB, w fillWindow) (map[int64]bool, error) {
 	have := map[int64]bool{}
-	rows, err := db.Query(`SELECT ts, close FROM price_candles WHERE timeframe = ? AND ts >= ? AND ts <= ?`,
+	/* same rule as findGaps, including the archive's candle validity: a row
+	   the read path drops is not coverage */
+	rows, err := db.Query(`SELECT ts, open, high, low, close FROM price_candles WHERE timeframe = ? AND ts >= ? AND ts <= ?`,
 		w.TF, w.From, w.To)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var ts int64
-		var close sql.NullFloat64
-		if err := rows.Scan(&ts, &close); err != nil {
+		var c priceCandle
+		if err := rows.Scan(&c.T, &c.Open, &c.High, &c.Low, &c.Close); err != nil {
 			return nil, err
 		}
-		if close.Valid && close.Float64 > 0 && finite(close.Float64) {
-			have[ts] = true
+		if storableCandle(c) {
+			have[c.T] = true
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -424,8 +427,11 @@ func splitWindows(tf string, missing map[int64]bool, max int) []fillWindow {
 /*
 fillOne asks one source for one window and stores what it returns inside
 
-	that window. It returns the starts it stored. Starts it had no row for are
-	recorded as checked, but only when the request itself succeeded.
+	that window. It returns the starts the archive holds afterwards: a start
+	whose row the store refused, or whose candle was still open, is not one.
+	Starts it had no row for are recorded as checked, but only when the request
+	itself succeeded; a start it returned a row for is never recorded as a
+	"no row" answer.
 
 	The window is rechecked after the spacing wait and just before every
 	request: another fill (the history warmer or the TAO path) may have stored
@@ -509,13 +515,19 @@ func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep 
 			return nil, err
 		}
 		in := make([]priceCandle, 0, len(res.Candles))
-		got := map[int64]bool{}
+		returned := map[int64]bool{}
 		for _, c := range res.Candles {
-			if c.T < w.From || c.T > w.To || (c.T-w.From)%w.Step != 0 || got[c.T] {
+			if c.T < w.From || c.T > w.To || (c.T-w.From)%w.Step != 0 || returned[c.T] {
 				continue
 			}
 			c.Source = s.name
-			got[c.T] = true
+			returned[c.T] = true
+			if !storableCandle(c) {
+				/* the source returned this interval but the archive refuses the
+				   row: it is neither coverage nor an explicit "no row", so the
+				   start stays missing and another source may fill it */
+				continue
+			}
 			in = append(in, c)
 		}
 		/* the store keeps a row this source already has, so only the rows it
@@ -525,13 +537,28 @@ func fillOne(db *sql.DB, s gapSource, w fillWindow, now func() time.Time, sleep 
 			return nil, fmt.Errorf("%s %s store: %w", s.name, w.TF, err)
 		}
 		run.Stored[s.name+" "+w.TF] += added
+		/* confirmed coverage: the starts the archive holds now. A returned row
+		   the store skipped (still open, say) is not one, and the caller must
+		   keep that start missing instead of treating it as filled. */
+		live, cerr := missingInWindow(db, w)
+		if cerr != nil {
+			return nil, fmt.Errorf("%s %s coverage recheck: %w", s.name, w.TF, cerr)
+		}
+		got := map[int64]bool{}
+		for ts := w.From; ts <= w.To; ts += w.Step {
+			if !live[ts] {
+				got[ts] = true
+			}
+		}
 		at := now().Unix()
 		pending := map[int64]bool{}
 		for _, ts := range res.Pending {
 			pending[ts] = true
 		}
 		for ts := w.From; ts <= w.To; ts += w.Step {
-			if !got[ts] && !pending[ts] {
+			/* a returned row is not a "no row" answer, even when the archive
+			   refused it: it must stay askable, not be recorded as checked */
+			if !got[ts] && !pending[ts] && !returned[ts] {
 				_, _ = db.Exec(`INSERT OR IGNORE INTO price_slot_checks (timeframe, ts, source, checked_at) VALUES (?, ?, ?, ?)`,
 					w.TF, ts, s.name, at)
 			}

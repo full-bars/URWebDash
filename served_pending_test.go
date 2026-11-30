@@ -273,3 +273,42 @@ func TestServedPendingSurvivesAnUnkeyedNewestSample(t *testing.T) {
 		t.Fatalf("pending with the open epoch known = %+v, want epoch 12", p)
 	}
 }
+
+// A poll that omits both epoch identifiers must be bounded by the last reading
+// that named an epoch. Unbounded, the query selects the open epoch's own row
+// (it has running bytes) and shows it in place of the closed epoch.
+func TestServedPendingUnkeyedNewestSkipsTheOpenEpoch(t *testing.T) {
+	db := servedTestDB(t)
+	seedClosedEpoch(t, db)
+	/* a later poll still reports the open epoch 13 with running bytes, so the
+	   newest epoch-carrying reading is the open epoch itself */
+	at := pendT0.Add(5*time.Hour + 30*time.Minute)
+	open := &servedEpochWire{Epoch: 13, StartMillis: pendStart, EndMillis: pendEnd, ServedByteCount: 3 * gb, AsOfMillis: at.UnixMilli()}
+	blk := servedBlockWire{BlockNumber: 6, StartMillis: 1_000, EndMillis: 2_000, ServedByteCount: 3 * gb, AsOfMillis: at.UnixMilli(), Epoch: 13}
+	if _, err := storeServedSample(db, blk, open, at); err != nil {
+		t.Fatal(err)
+	}
+	/* the next poll drops both epoch identifiers */
+	newest := servedSample{AsOfMillis: pendT0.Add(6 * time.Hour).UnixMilli(), BlockNumber: 7, BlockStartMillis: 1_000}
+	p, err := servedPendingEpoch(db, newest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p == nil || p.Epoch != 12 {
+		t.Fatalf("pending = %+v, want the closed epoch 12, never the open 13", p)
+	}
+	/* the same through the payload the page reads */
+	if _, err := db.Exec(`INSERT INTO block_samples
+		(as_of_millis, block_number, block_start_millis, block_end_millis, block_epoch, block_bytes, fetched_at)
+		VALUES (?, 7, 1000, 2000, 0, ?, ?)`,
+		newest.AsOfMillis, 4*gb, time.UnixMilli(newest.AsOfMillis).UTC().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := buildServedPayload(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload.Pending == nil || payload.Pending.Epoch != 12 {
+		t.Fatalf("payload pending = %+v, want epoch 12", payload.Pending)
+	}
+}

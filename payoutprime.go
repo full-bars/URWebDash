@@ -66,8 +66,8 @@ func primePayoutCache(token string) (bool, error) {
 	   worth showing without them, and a failure carries the last known figures
 	   forward instead of zeroing them */
 	entries, perr := fetchPoints(token)
-	totalPoints := applyPoints(resp.AccountPayments, entries, perr == nil)
-	if !storePayoutCache(resp.AccountPayments, totalPoints, started) {
+	totalPoints := applyPoints(resp.AccountPayments, entries)
+	if !storePayoutCache(resp.AccountPayments, totalPoints, perr == nil, started) {
 		/* a fetch that began earlier landed after a newer one: keep the newer */
 		return true, nil
 	}
@@ -89,27 +89,12 @@ func primePayoutCache(token string) (bool, error) {
 
 /*
 applyPoints fills each payment's points and reliability from the points
-endpoint's answer and returns the total. When ok is false the endpoint failed:
-the previous cache's figures are carried forward by payment id, so a transient
-failure does not turn a section that already had correct numbers into zeros.
+endpoint's answer and returns the total. A failed points call passes no
+entries: storePayoutCache carries the figures the cache holds forward under
+the same lock that orders the install, so a slow failure cannot overwrite a
+total that a newer refresh already committed.
 */
-func applyPoints(payments []payoutRecord, entries []pointEntry, ok bool) float64 {
-	if !ok {
-		payoutCacheMu.RLock()
-		prev := make(map[string]payoutRecord, len(payoutCache))
-		for _, p := range payoutCache {
-			prev[p.PaymentID] = p
-		}
-		total := payoutLastPoints
-		payoutCacheMu.RUnlock()
-		for i := range payments {
-			if old, found := prev[payments[i].PaymentID]; found {
-				payments[i].PointsEarned = old.PointsEarned
-				payments[i].ReliabilityPts = old.ReliabilityPts
-			}
-		}
-		return total
-	}
+func applyPoints(payments []payoutRecord, entries []pointEntry) float64 {
 	pointsByPayment := make(map[string]float64)
 	reliabilityByPayment := make(map[string]float64)
 	var total float64
@@ -130,13 +115,31 @@ func applyPoints(payments []payoutRecord, entries []pointEntry, ok bool) float64
 /*
 storePayoutCache installs a fetched payment list and reports whether it did.
 started is when that fetch began: a slow fetch whose answer lands after a newer
-one must not replace the newer list and mark it fresh.
+one must not replace the newer list and mark it fresh. pointsOK says whether
+this fetch's points call succeeded; when it did not, the points and reliability
+already in the cache are copied onto the new list, and the carried total is
+read, under this same lock. That is what keeps an older successful total from
+being replaced by a failure that snapshotted the cache before the older fetch
+committed.
 */
-func storePayoutCache(payments []payoutRecord, points float64, started time.Time) bool {
+func storePayoutCache(payments []payoutRecord, points float64, pointsOK bool, started time.Time) bool {
 	payoutCacheMu.Lock()
 	defer payoutCacheMu.Unlock()
 	if !payoutCacheFetchAt.IsZero() && started.Before(payoutCacheFetchAt) {
 		return false
+	}
+	if !pointsOK {
+		prev := make(map[string]payoutRecord, len(payoutCache))
+		for _, p := range payoutCache {
+			prev[p.PaymentID] = p
+		}
+		for i := range payments {
+			if old, found := prev[payments[i].PaymentID]; found {
+				payments[i].PointsEarned = old.PointsEarned
+				payments[i].ReliabilityPts = old.ReliabilityPts
+			}
+		}
+		points = payoutLastPoints
 	}
 	now := time.Now()
 	payoutCache = payments

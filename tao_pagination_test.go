@@ -1,0 +1,221 @@
+package main
+
+// Regression tests for the PR 50 CodeRabbit findings on the Taostats page
+// loop: a later page's failure keeps the buckets the earlier pages completed,
+// and a bucket larger than one minute's budget resumes where it stopped
+// instead of restarting at page 1.
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+/* taostatsPageServer answers page N of a fixed window with chunk rows */
+type taostatsPageServer struct {
+	t      *testing.T
+	total  int
+	at     func(i int) int64 /* created_at of row i */
+	pages  []int
+	refuse map[int]bool /* page -> answer 429 */
+}
+
+func (s *taostatsPageServer) serve(w http.ResponseWriter, r *http.Request) {
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	s.pages = append(s.pages, page)
+	if s.refuse[page] {
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":"rate limited"}`))
+		return
+	}
+	start := (page - 1) * taostatsLimit
+	end := start + taostatsLimit
+	if end > s.total {
+		end = s.total
+	}
+	var rows []map[string]string
+	for i := start; i < end; i++ {
+		rows = append(rows, map[string]string{
+			"created_at": time.Unix(s.at(i), 0).UTC().Format(time.RFC3339),
+			"price":      "1.25",
+		})
+	}
+	body := map[string]any{"data": rows}
+	if end < s.total {
+		next := page + 1
+		body["pagination"] = map[string]any{"next_page": next}
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	_, _ = w.Write(raw)
+}
+
+func newTaostatsPageServer(t *testing.T, total int, at func(int) int64, refuse map[int]bool) (*taostatsPageServer, *httptest.Server) {
+	s := &taostatsPageServer{t: t, total: total, at: at, refuse: refuse}
+	srv := httptest.NewServer(http.HandlerFunc(s.serve))
+	old := taostatsPriceURL
+	taostatsPriceURL = srv.URL
+	t.Cleanup(func() {
+		taostatsPriceURL = old
+		srv.Close()
+	})
+	return s, srv
+}
+
+// A 429 on a later page must not throw away the buckets the first page already
+// completed: they are returned with the error, and the cut-off newest bucket
+// stays out.
+func TestTaostatsKeepsCompleteBucketsWhenALaterPageFails(t *testing.T) {
+	restCooldowns.reset()
+	taostatsForgetPage("30m")
+	t.Cleanup(func() {
+		restCooldowns.reset()
+		taostatsForgetPage("30m")
+	})
+	const step = int64(1800)
+	now := time.Unix(1_700_100_000, 0) /* exactly a 30m boundary */
+	slotA, slotB := now.Unix()-7200, now.Unix()-3600
+	/* page 1: 150 rows in bucket A, then 50 in bucket B, so B is cut mid-slot */
+	at := func(i int) int64 {
+		if i < 150 {
+			return slotA + int64(i)
+		}
+		return slotB + int64(i-150)
+	}
+	_, srv := newTaostatsPageServer(t, taostatsLimit+10, at, map[int]bool{2: true})
+	missing := []int64{slotA, slotB}
+
+	got, _, err := fetchTaostatsTaoWindow(srv.Client(), "k", "30m", step, missing, now,
+		func() error { return nil })
+	if err == nil {
+		t.Fatal("a 429 on page 2 was swallowed")
+	}
+	var fe *sourceFetchError
+	if !errors.As(err, &fe) || fe.Status != http.StatusTooManyRequests {
+		t.Fatalf("err = %v, want the 429 fetch error", err)
+	}
+	if len(got) != 1 || got[0].T != slotA {
+		t.Fatalf("returned %+v, want only the completed bucket %d", got, slotA)
+	}
+	for _, c := range got {
+		if c.T == slotB {
+			t.Fatalf("the cut-off bucket %d was stored as a closed price", slotB)
+		}
+	}
+}
+
+// A bucket wider than a minute's budget must resume on the next fill, not ask
+// page 1 again forever: the saved page and the rows already paid for are kept.
+func TestTaostatsPagingResumesAfterTheBudgetRefills(t *testing.T) {
+	restCooldowns.reset()
+	taostatsForgetPage("30m")
+	t.Cleanup(func() {
+		restCooldowns.reset()
+		taostatsForgetPage("30m")
+	})
+	const step = int64(1800)
+	now := time.Unix(1_700_100_000, 0)
+	slot := now.Unix() - 1800
+	/* three pages of samples, all inside one 30-minute bucket */
+	s, srv := newTaostatsPageServer(t, 2*taostatsLimit+60, func(i int) int64 {
+		return slot + int64(i)
+	}, nil)
+	missing := []int64{slot}
+	var budget int
+	admit := func() error {
+		if budget <= 0 {
+			return errTaoBudgetExhausted
+		}
+		budget--
+		return nil
+	}
+
+	/* two pages a minute: the third is refused before it is sent */
+	budget = 2
+	first, _, err := fetchTaostatsTaoWindow(srv.Client(), "k", "30m", step, missing, now, admit)
+	if err != nil {
+		t.Fatalf("first fill: %v", err)
+	}
+	if len(first) != 0 {
+		t.Fatalf("an incomplete bucket was returned by the first fill: %+v", first)
+	}
+	if len(s.pages) != 2 || s.pages[0] != 1 || s.pages[1] != 2 {
+		t.Fatalf("first fill asked pages %v, want 1 and 2", s.pages)
+	}
+
+	/* the budget refills: the fill resumes at page 3 and completes the bucket */
+	budget = 3
+	second, _, err := fetchTaostatsTaoWindow(srv.Client(), "k", "30m", step, missing, now, admit)
+	if err != nil {
+		t.Fatalf("second fill: %v", err)
+	}
+	if len(s.pages) != 3 || s.pages[2] != 3 {
+		t.Fatalf("the resumed fill asked pages %v, want page 3 next and no page-1 restart", s.pages)
+	}
+	if len(second) != 1 || second[0].T != slot {
+		t.Fatalf("second fill returned %+v, want the completed bucket %d", second, slot)
+	}
+	if !strings.EqualFold(second[0].Source, sourceTaostats) {
+		t.Fatalf("source = %q", second[0].Source)
+	}
+}
+
+// A paged source that fails part way through a window reports its completed
+// buckets with the error, and the fill stores them: the rows are real even
+// though the attempt failed, and the failed attempt is still on record.
+func TestTaoFillStoresCompletedBucketsFromAFailedPage(t *testing.T) {
+	taoResetGlobals(t)
+	db := taoTestDB(t)
+	now := time.Unix(1_700_100_000, 0)
+	slot, _, ok := taoExpectedWindow("30m", now)
+	if !ok {
+		t.Fatal("no 30m window")
+	}
+	src := taoHistorySource{
+		ID: "paged:history", Source: sourceTaostats, Endpoint: "/paged",
+		Kind: taoKindPriceSample, Verified: true, ClosedFinal: true,
+		PerMinLimit: 30, MaxSlotsPerCall: 10,
+		SupportsTF: func(string) bool { return true },
+		Fetch: func(client *http.Client, tf string, step int64, missing []int64, at time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+			if err := admit(); err != nil {
+				return nil, 0, err
+			}
+			return []taoCandle{{
+					T: missing[0], Timeframe: tf, Source: sourceTaostats, Endpoint: "/paged",
+					Kind: taoKindPriceSample, Open: 1, High: 1, Low: 1, Close: 1, FetchedAt: at.Unix(),
+				}}, 0,
+				&sourceFetchError{Source: sourceTaostats, Status: http.StatusTooManyRequests,
+					Detail: "HTTP 429", RetryAfter: time.Minute}
+		},
+	}
+	rep, err := fillTaoTimeframe(db, nil, []taoHistorySource{src}, "30m", now)
+	if err != nil {
+		t.Fatalf("fill: %v", err)
+	}
+	if rep.Stored != 1 {
+		t.Fatalf("stored %d rows from the completed bucket, want 1", rep.Stored)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM tao_price_candles WHERE timeframe = '30m' AND ts = ? AND source = ?`,
+		slot, sourceTaostats).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("completed bucket in the archive: %d rows, %v", n, err)
+	}
+	attempts, _, _ := taoHistState.getAttempts("30m")
+	failed := false
+	for _, a := range attempts {
+		if a.Outcome == "failed" && strings.Contains(a.Reason, "429") {
+			failed = true
+		}
+	}
+	if !failed {
+		t.Fatalf("the 429 is not on record: attempts %+v", attempts)
+	}
+}

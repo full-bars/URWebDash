@@ -322,6 +322,11 @@ cleanupCoinGeckoOHLCSlots drops CoinGecko OHLC rows stored with the candle's
 close time as its slot start, the layout earlier builds of this branch wrote.
 The marker row keeps it one-time: rows stored by this build keep their place.
 Nothing released ever wrote the old layout, so this touches dev databases only.
+
+The marker is claimed by the first write of one transaction, before the rows
+are read or deleted. run and serve can both find it missing; the loser waits on
+the write lock and then sees the marker, instead of deleting rows the winner is
+about to have written.
 */
 func cleanupCoinGeckoOHLCSlots(db *sql.DB) error {
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS tao_schema_migrations (
@@ -331,20 +336,30 @@ func cleanupCoinGeckoOHLCSlots(db *sql.DB) error {
 		return fmt.Errorf("tao price schema marker: %w", err)
 	}
 	const name = "coingecko_ohlc_interval_start"
-	var n int
-	if err := db.QueryRow(`SELECT count(*) FROM tao_schema_migrations WHERE name = ?`, name).Scan(&n); err != nil {
-		return fmt.Errorf("tao price schema marker read: %w", err)
-	}
-	if n > 0 {
-		return nil
-	}
-	if _, err := db.Exec(`DELETE FROM tao_price_candles WHERE source = ? AND kind = ?`, sourceCoinGecko, taoKindOHLC); err != nil {
+	tx, err := db.Begin()
+	if err != nil {
 		return fmt.Errorf("tao price schema cleanup: %w", err)
 	}
-	/* INSERT OR IGNORE: run and serve can both see the marker missing and race
-	   to write it, and the cleanup itself is idempotent */
-	if _, err := db.Exec(`INSERT OR IGNORE INTO tao_schema_migrations (name, applied_at) VALUES (?, ?)`, name, time.Now().Unix()); err != nil {
+	defer tx.Rollback()
+	/* INSERT OR IGNORE is the first statement, so the write lock is taken
+	   before the marker is read: a concurrent process cannot check the marker,
+	   decide it is missing and run its DELETE after this one commits */
+	res, err := tx.Exec(`INSERT OR IGNORE INTO tao_schema_migrations (name, applied_at) VALUES (?, ?)`,
+		name, time.Now().Unix())
+	if err != nil {
 		return fmt.Errorf("tao price schema marker write: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("tao price schema marker write: %w", err)
+	} else if n == 0 {
+		/* another process applied the migration first */
+		return tx.Commit()
+	}
+	if _, err := tx.Exec(`DELETE FROM tao_price_candles WHERE source = ? AND kind = ?`, sourceCoinGecko, taoKindOHLC); err != nil {
+		return fmt.Errorf("tao price schema cleanup: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("tao price schema cleanup: %w", err)
 	}
 	return nil
 }
@@ -720,13 +735,27 @@ func taoRowBetter(a, b taoCandle) bool {
 
 func validateTaoSlot(group []taoCandle) ([]taoCandle, int, bool) {
 	rows := append([]taoCandle(nil), group...)
-	valid := make([]int, 0, len(rows))
+	/* One eligible row per provider for the agreement check. The same provider
+	   can hold two rows in one bucket (a 4-day GeckoTerminal candle on the
+	   offset grid and a market_chart sample on the epoch grid describe the same
+	   interval); counting both would turn two independent providers into a
+	   three-row vote and could label the other provider an outlier. Both rows
+	   stay in the raw view, and the better one speaks for its provider. */
+	perProvider := map[string]int{}
 	for i := range rows {
 		c := rows[i].Close
-		if !rows[i].Carried && c > 0 && finite(c) {
-			valid = append(valid, i)
+		if rows[i].Carried || !(c > 0) || !finite(c) {
+			continue
+		}
+		if j, ok := perProvider[rows[i].Source]; !ok || taoRowBetter(rows[i], rows[j]) {
+			perProvider[rows[i].Source] = i
 		}
 	}
+	valid := make([]int, 0, len(perProvider))
+	for _, i := range perProvider {
+		valid = append(valid, i)
+	}
+	sort.Slice(valid, func(i, j int) bool { return valid[i] < valid[j] })
 
 	disputed := false
 	switch {
@@ -1526,13 +1555,62 @@ func taoCoinGeckoGet(client *http.Client, rawURL, apiKey, what string, now time.
 }
 
 /*
+taostatsPage is a paged Taostats read kept between fills. One bucket can span
+more pages than the shared minute budget pays for, and a fill that restarted at
+page 1 every time would never reach the end of the bucket, so it would never
+store anything. The window is pinned with the page number so the pages keep
+meaning the same rows; a read that starts somewhere else replaces the place.
+*/
+type taostatsPage struct {
+	from, to int64
+	page     int
+	rows     []taostatsPriceRow
+}
+
+var taostatsPages = struct {
+	mu   sync.Mutex
+	byTF map[string]*taostatsPage
+}{byTF: map[string]*taostatsPage{}}
+
+/*
+taostatsResume returns the page to ask and the rows already fetched for a
+
+	window that starts where the saved read did; otherwise it starts at page 1
+*/
+func taostatsResume(tf string, from, to int64) (int, []taostatsPriceRow, int64, int64) {
+	taostatsPages.mu.Lock()
+	defer taostatsPages.mu.Unlock()
+	if p, ok := taostatsPages.byTF[tf]; ok && p.from == from {
+		return p.page, append([]taostatsPriceRow(nil), p.rows...), p.from, p.to
+	}
+	return 1, nil, from, to
+}
+
+func taostatsSavePage(tf string, p taostatsPage) {
+	p.rows = append([]taostatsPriceRow(nil), p.rows...)
+	taostatsPages.mu.Lock()
+	defer taostatsPages.mu.Unlock()
+	if taostatsPages.byTF == nil {
+		taostatsPages.byTF = map[string]*taostatsPage{}
+	}
+	taostatsPages.byTF[tf] = &p
+}
+
+func taostatsForgetPage(tf string) {
+	taostatsPages.mu.Lock()
+	delete(taostatsPages.byTF, tf)
+	taostatsPages.mu.Unlock()
+}
+
+/*
 fetchTaostatsTaoWindow reads the missing TAO/USD price history window. A page
 
 	that fills the published limit is continued with the provider's pagination
 	metadata, so a bucket cut from the end of one page is stored only once the
 	rows reach the end of the window; a short page still ends the read. Each page
-	is admitted on its own, and when the published minute budget runs out the
-	buckets of the pages already fetched are kept, so a later fill resumes.
+	is admitted on its own; when the minute budget runs out or a later page fails,
+	the buckets the fetched pages already completed are returned with the
+	outcome, and the page and rows are kept so the next fill picks up there.
 */
 func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, missing []int64, now time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
 	if len(missing) == 0 {
@@ -1542,12 +1620,11 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 	if until, blocked := restCooldowns.blocked(host, now); blocked {
 		return nil, 0, &restRateLimitedError{Host: host, Until: until}
 	}
-	from := missing[0]
-	to := missing[len(missing)-1] + step - 1
 	start := time.Now()
-	var rows []taostatsPriceRow
+	from, to := missing[0], missing[len(missing)-1]+step-1
+	page, rows, from, to := taostatsResume(tf, from, to)
 	complete := false
-	for page := 1; page <= taostatsMaxHistoryPages; page++ {
+	for fetched := 0; fetched < taostatsMaxHistoryPages; fetched++ {
 		q := url.Values{}
 		q.Set("asset", "TAO")
 		q.Set("timestamp_start", strconv.FormatInt(from, 10))
@@ -1557,12 +1634,20 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 		q.Set("page", strconv.Itoa(page))
 		raw, err := taostatsGet(client, key, taostatsPriceURL, q, "tao price history", admit, now)
 		if err != nil {
-			if errors.Is(err, errTaoBudgetExhausted) && len(rows) > 0 {
-				/* budget spent: the complete buckets of the fetched pages still
-				   count, and the next fill picks up the rest */
-				break
+			/* the pages already paid for are not lost: their complete buckets
+			   are returned with the outcome, and the place is kept for the
+			   next fill. A full page ended before this one can still hold a
+			   bucket cut mid-slot, so the newest bucket stays out. */
+			if len(rows) > 0 {
+				taostatsSavePage(tf, taostatsPage{from: from, to: to, page: page, rows: rows})
 			}
-			return nil, time.Since(start), err
+			candles := taostatsPriceCandles(rows, tf, step, now, false)
+			if errors.Is(err, errTaoBudgetExhausted) && len(rows) > 0 {
+				/* budget spent: not the source's failure, and the buckets of
+				   the fetched pages still count */
+				return candles, time.Since(start), nil
+			}
+			return candles, time.Since(start), err
 		}
 		var body struct {
 			Data       []taostatsPriceRow `json:"data"`
@@ -1571,7 +1656,12 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 			} `json:"pagination"`
 		}
 		if err := json.Unmarshal(bytes.TrimSpace(raw), &body); err != nil {
-			return nil, time.Since(start), fmt.Errorf("taostats tao price history: %w", err)
+			if len(rows) > 0 {
+				/* keep the pages already paid for: the same page is asked
+				   again by the next fill */
+				taostatsSavePage(tf, taostatsPage{from: from, to: to, page: page, rows: rows})
+			}
+			return taostatsPriceCandles(rows, tf, step, now, false), time.Since(start), fmt.Errorf("taostats tao price history: %w", err)
 		}
 		rows = append(rows, body.Data...)
 		if len(body.Data) < taostatsLimit {
@@ -1581,7 +1671,9 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 		}
 		if body.Pagination == nil {
 			/* a full page with no pagination metadata may be cut mid-slot:
-			   only an explicit terminal page ends the read */
+			   only an explicit terminal page ends the read. The page was
+			   full, so the next fill asks the page after it. */
+			page++
 			break
 		}
 		if body.Pagination.NextPage == nil || *body.Pagination.NextPage <= page {
@@ -1589,8 +1681,18 @@ func fetchTaostatsTaoWindow(client *http.Client, key, tf string, step int64, mis
 			complete = true
 			break
 		}
+		page = *body.Pagination.NextPage
 	}
-	return taostatsPriceCandles(rows, tf, step, now, complete), time.Since(start), nil
+	if complete {
+		taostatsForgetPage(tf)
+		return taostatsPriceCandles(rows, tf, step, now, true), time.Since(start), nil
+	}
+	/* stopped before the window end: keep the place and the rows. The newest
+	   bucket is out of the archive until a later fill sees the end of it. */
+	if len(rows) > 0 {
+		taostatsSavePage(tf, taostatsPage{from: from, to: to, page: page, rows: rows})
+	}
+	return taostatsPriceCandles(rows, tf, step, now, false), time.Since(start), nil
 }
 
 /*
@@ -1983,6 +2085,21 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 			}
 			latPtr = int64Ptr(ms)
 		}
+		/* a paged source can fail part way through a window: the buckets its
+		   fetched pages already completed are real rows and are stored even
+		   though the attempt failed */
+		storeFetched := func() (int, bool) {
+			if len(candles) == 0 {
+				return 0, true
+			}
+			added, serr := storeTaoCandles(db, tf, step, candles, now)
+			if serr != nil {
+				lastErr = serr
+				return 0, false
+			}
+			rep.Stored += added
+			return added, true
+		}
 		if errors.Is(ferr, errTaoBudgetExhausted) {
 			/* the shared budget ran out before a request: not the source's failure */
 			lastErr = ferr
@@ -1995,6 +2112,9 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 		}
 		if ferr != nil {
 			lastErr = ferr
+			/* the buckets of the pages that did arrive are stored before the
+			   failure is recorded: the next fill keeps the rest pending */
+			storeFetched()
 			/* the error is classified on the clock of the answer that carried
 			   it: a Retry-After is a wait from now, not from the fill's start */
 			at := time.Now()
@@ -2011,6 +2131,14 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 				Granularity: taoAttemptGranularity(best, tf),
 				Outcome:     "failed", Reason: reason, LatencyMs: latPtr, At: now.Unix(),
 			})
+			/* the stored rows may have shrunk the gap: re-read it so the next
+			   candidate is not asked for starts this call already stored */
+			nextMissing, merr := findTaoMissingSlots(db, tf, now)
+			if merr != nil {
+				covErr = merr
+				break
+			}
+			missing = nextMissing
 			/* Immediate promotion of next best candidate: zero sleep before failover. */
 			continue
 		}
@@ -2023,9 +2151,8 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 			})
 			continue
 		}
-		added, serr := storeTaoCandles(db, tf, step, candles, now)
-		if serr != nil {
-			lastErr = serr
+		added, stored := storeFetched()
+		if !stored {
 			rep.Attempted = append(rep.Attempted, taoSourceAttempt{
 				Source: best.Source, Endpoint: best.Endpoint, Kind: best.Kind,
 				Granularity: taoAttemptGranularity(best, tf),
@@ -2034,7 +2161,6 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 			continue
 		}
 		setTaoSourceState(db, sourceState{Source: best.Source, State: stateOK, UpdatedAt: now.Unix()})
-		rep.Stored += added
 		rep.Attempted = append(rep.Attempted, taoSourceAttempt{
 			Source: best.Source, Endpoint: best.Endpoint, Kind: best.Kind,
 			Granularity: taoAttemptGranularity(best, tf),

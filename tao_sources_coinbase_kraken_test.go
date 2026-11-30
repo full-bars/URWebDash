@@ -722,3 +722,42 @@ assert.ok(legend.includes('1h candles') && legend.includes('4h candles'));
 console.log('ok');
 `)
 }
+
+// One provider can hold two rows in one archive bucket: a CoinGecko 4-day OHLC
+// candle on the offset grid and a market_chart sample on the epoch grid group
+// together. The agreement check counts the provider once, so a CoinGecko price
+// against a single Kraken price is a two-source dispute, not a three-row vote
+// that labels Kraken an outlier.
+func TestTaoValidationCountsEachProviderOncePerBucket(t *testing.T) {
+	now := taoTestNow()
+	slot := (now.Unix() / 345600) * 345600
+	rows := []taoCandle{
+		/* the offset-grid OHLC candle groups into the same bucket */
+		{T: slot - coingecko4dOffset, Timeframe: "4d", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+			Kind: taoKindOHLC, Open: 300, High: 305, Low: 295, Close: 300, FetchedAt: 100},
+		{T: slot - 345600, Timeframe: "4d", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoMarketChart,
+			Kind: taoKindPriceSample, Open: 300, High: 300, Low: 300, Close: 300, FetchedAt: 100},
+		{T: slot - 345600, Timeframe: "4d", Source: sourceKraken, Endpoint: taoEndpointKrakenOHLC,
+			Kind: taoKindOHLC, Open: 250, High: 252, Low: 249, Close: 250, FetchedAt: 100},
+	}
+	all, merged, sum := validateTaoRows(rows)
+	if len(all) != 3 {
+		t.Fatalf("the raw view dropped rows: %+v", all)
+	}
+	if len(merged) != 1 {
+		t.Fatalf("merged %d rows, want the one bucket: %+v", len(merged), merged)
+	}
+	got := merged[0]
+	if got.Compared != 2 {
+		t.Fatalf("compared %d rows, want one per provider: %+v", got.Compared, got)
+	}
+	if !got.Disputed {
+		t.Fatalf("two providers 18%% apart are not disputed: %+v", got)
+	}
+	if sum.Outliers != 0 || sum.BySource[sourceKraken].Outliers != 0 {
+		t.Fatalf("a provider was called an outlier on its own second row: %+v", sum)
+	}
+	if len(sum.Disputed) != 1 {
+		t.Fatalf("disputed slots = %v, want the one bucket", sum.Disputed)
+	}
+}

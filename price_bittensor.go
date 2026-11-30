@@ -128,11 +128,18 @@ func parseBittensorAICandles(raw []byte, step int64, now time.Time) (bittensorAI
 	var out bittensorAIParse
 	for _, r := range rows {
 		t, err := time.Parse(time.RFC3339, r.OpenAt)
-		if err != nil || r.Partial || r.Final == nil || !*r.Final || (r.Closed != nil && !*r.Closed) ||
+		if err != nil {
+			/* a row that cannot be assigned to an interval is a malformed
+			   answer, not an empty one: returning success would record every
+			   requested start as a durable "no row" while the source is still
+			   answering. An explicit empty data list stays a real answer. */
+			return bittensorAIParse{}, fmt.Errorf("bittensor.ai candles: row has no interval start: %w", err)
+		}
+		if r.Partial || r.Final == nil || !*r.Final || (r.Closed != nil && !*r.Closed) ||
 			t.Unix()+step > now.Unix() ||
 			!bittensorCandleOK(r) {
 			out.Skipped++
-			if err == nil && (r.Partial || r.Final == nil || !*r.Final || (r.Closed != nil && !*r.Closed) || t.Unix()+step > now.Unix()) {
+			if r.Partial || r.Final == nil || !*r.Final || (r.Closed != nil && !*r.Closed) || t.Unix()+step > now.Unix() {
 				out.Pending = append(out.Pending, t.Unix())
 			}
 			continue

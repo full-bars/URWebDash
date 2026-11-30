@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -141,11 +142,27 @@ func TestPayoutStatsUsesThePrimeGate(t *testing.T) {
 	}
 }
 
+// payoutCacheID snapshots the first cached payment id. The cache is copied
+// under the lock and inspected after it is released: a response that wrongly
+// cleared the cache must fail the ordering assertion, not panic while holding
+// the read lock and then deadlock the cleanup waiting for the write lock.
+func payoutCacheID() string {
+	payoutCacheMu.RLock()
+	cache := append([]payoutRecord(nil), payoutCache...)
+	payoutCacheMu.RUnlock()
+	if len(cache) == 0 {
+		return ""
+	}
+	return cache[0].PaymentID
+}
+
 // A slow fetch that began earlier must not replace a newer list when it lands.
 func TestPayoutCacheKeepsTheNewerResponse(t *testing.T) {
 	resetPayoutState(t)
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	var openBarrier sync.Once
+	releasePrimer := func() { openBarrier.Do(func() { close(release) }) }
 	var calls int32
 	orig := httpClient.Transport
 	t.Cleanup(func() { httpClient.Transport = orig })
@@ -170,26 +187,37 @@ func TestPayoutCacheKeepsTheNewerResponse(t *testing.T) {
 			t.Errorf("prime: %v", err)
 		}
 	}()
-	<-entered
+	/* the barrier is released once, on every exit path, and the worker is
+	   joined before the shared transport is restored: a primer that fails
+	   before its first call or an assertion below must not leave it blocked */
+	t.Cleanup(func() {
+		releasePrimer()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Errorf("the primer did not finish after the barrier was released")
+		}
+	})
+	select {
+	case <-entered:
+	case <-done:
+		t.Fatal("the primer finished before its first payment call")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the primer never reached its first payment call")
+	}
 
 	w := httptest.NewRecorder()
 	handleRefreshPayout("jwt")(w, httptest.NewRequest("POST", "/api/refresh-payout", nil))
 	if w.Code != http.StatusOK {
 		t.Fatalf("refresh status = %d: %s", w.Code, w.Body.String())
 	}
-	payoutCacheMu.RLock()
-	got := payoutCache[0].PaymentID
-	payoutCacheMu.RUnlock()
-	if got != "new" {
+	if got := payoutCacheID(); got != "new" {
 		t.Fatalf("cache = %q after the manual refresh, want new", got)
 	}
 
-	close(release)
+	releasePrimer()
 	<-done
-	payoutCacheMu.RLock()
-	got = payoutCache[0].PaymentID
-	payoutCacheMu.RUnlock()
-	if got != "new" {
+	if got := payoutCacheID(); got != "new" {
 		t.Fatalf("the older response replaced the newer list: %q", got)
 	}
 
@@ -201,19 +229,48 @@ func TestPayoutCacheKeepsTheNewerResponse(t *testing.T) {
 	payoutCacheFetchAt = time.Time{}
 	payoutCacheMu.Unlock()
 	base := time.Now().Add(-time.Minute)
-	if !storePayoutCache([]payoutRecord{{PaymentID: "a"}}, 1, base) {
+	if !storePayoutCache([]payoutRecord{{PaymentID: "a"}}, 1, true, base) {
 		t.Fatal("the first fetch was refused")
 	}
-	if !storePayoutCache([]payoutRecord{{PaymentID: "b"}}, 2, base.Add(time.Second)) {
+	if !storePayoutCache([]payoutRecord{{PaymentID: "b"}}, 2, true, base.Add(time.Second)) {
 		t.Fatal("a fetch that began later was refused after an earlier one landed")
 	}
-	payoutCacheMu.RLock()
-	got = payoutCache[0].PaymentID
-	payoutCacheMu.RUnlock()
-	if got != "b" {
+	if got := payoutCacheID(); got != "b" {
 		t.Fatalf("cache = %q, want the later fetch", got)
 	}
-	if storePayoutCache([]payoutRecord{{PaymentID: "a2"}}, 1, base.Add(500*time.Millisecond)) {
+	if storePayoutCache([]payoutRecord{{PaymentID: "a2"}}, 1, true, base.Add(500*time.Millisecond)) {
 		t.Fatal("a fetch that began earlier replaced the newer list")
+	}
+}
+
+// A fetch whose points call failed carries the figures the cache holds when it
+// commits, not the ones it saw when it started: an older refresh that stored a
+// real total must not be overwritten by the newer failure's stale snapshot.
+func TestPayoutPointsFailureCarriesTheFiguresAtCommit(t *testing.T) {
+	resetPayoutState(t)
+	base := time.Now().Add(-time.Minute)
+	/* the newer fetch started after the older one and aggregates its failed
+	   points call before that older fetch has committed its real total */
+	failed := []payoutRecord{{PaymentID: "p1"}}
+	failedPoints := applyPoints(failed, nil)
+	if failedPoints != 0 {
+		t.Fatalf("a failed points call aggregated %v", failedPoints)
+	}
+	if !storePayoutCache([]payoutRecord{{PaymentID: "p1", PointsEarned: 10, ReliabilityPts: 2}}, 10, true, base) {
+		t.Fatal("the successful fetch was refused")
+	}
+	/* now the newer fetch commits; it must carry what the cache holds now */
+	if !storePayoutCache(failed, failedPoints, false, base.Add(time.Second)) {
+		t.Fatal("the newer fetch was refused")
+	}
+	payoutCacheMu.RLock()
+	got := payoutCache
+	points := payoutLastPoints
+	payoutCacheMu.RUnlock()
+	if len(got) != 1 || got[0].PointsEarned != 10 || got[0].ReliabilityPts != 2 {
+		t.Fatalf("points replaced by the failure's stale snapshot: %+v", got)
+	}
+	if points != 10 {
+		t.Fatalf("last points = %v, want the committed 10", points)
 	}
 }

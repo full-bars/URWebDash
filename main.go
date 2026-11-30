@@ -1470,9 +1470,9 @@ func handleRefreshPayout(token string) http.HandlerFunc {
 		}
 
 		entries, perr := fetchPoints(token)
-		points := applyPoints(resp.AccountPayments, entries, perr == nil)
+		points := applyPoints(resp.AccountPayments, entries)
 		payments := resp.AccountPayments
-		if storePayoutCache(payments, points, started) {
+		if storePayoutCache(payments, points, perr == nil, started) {
 			syncPayoutNotifyStore(resp.AccountPayments, true)
 		} else {
 			/* a fetch that began earlier landed after a newer one: answer with

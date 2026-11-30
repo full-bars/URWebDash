@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -133,7 +134,37 @@ func wsDial(ctx context.Context, rawURL string, timeout time.Duration) (*wsConn,
 	deadline, _ := ctx.Deadline()
 	_ = conn.SetDeadline(deadline)
 	c := &wsConn{conn: conn, br: bufio.NewReader(conn), timeout: timeout}
+	/* A peer that accepts TCP but never answers the upgrade leaves the HTTP
+	   read blocked until the deadline even when the caller has already given
+	   up, and the pool's connection gate is held for that whole time. Closing
+	   the socket from the watcher interrupts the read. The watcher is stopped
+	   and acknowledged before a successful socket is returned, so it cannot
+	   close a connection that is on its way into the pool. */
+	stopWatch := make(chan struct{})
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		select {
+		case <-ctx.Done():
+			conn.Close()
+		case <-stopWatch:
+		}
+	}()
+	var stopOnce sync.Once
+	stop := func() { stopOnce.Do(func() { close(stopWatch) }) }
+	defer stop()
 	if err := c.upgrade(u); err != nil {
+		conn.Close()
+		if cerr := ctx.Err(); cerr != nil {
+			/* the watcher closed the socket because the caller gave up */
+			return nil, cerr
+		}
+		return nil, err
+	}
+	stop()
+	<-watched
+	if err := ctx.Err(); err != nil {
+		/* the watcher closed the socket as the upgrade completed */
 		conn.Close()
 		return nil, err
 	}

@@ -104,6 +104,15 @@ func decodeGeckoOHLCV(raw []byte) ([][]float64, error) {
 	if err := json.Unmarshal(out.Data.Attributes.List, &list); err != nil {
 		return nil, err
 	}
+	/* a null row (or one without a timestamp) cannot be assigned to an
+	   interval: that is a malformed answer, not an empty one. Skipping it
+	   would hand the filler the same result as an explicit empty list and
+	   record every requested start as a durable "no row". */
+	for _, row := range list {
+		if len(row) == 0 || !finite(row[0]) || row[0] <= 0 {
+			return nil, errors.New("response has an ohlcv row without an interval start")
+		}
+	}
 	return list, nil
 }
 

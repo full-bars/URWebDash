@@ -40,6 +40,11 @@ var (
 	priceTTL     = 60 * time.Second
 	/* after a failure, wait this long before trying upstream again */
 	priceRetry = 30 * time.Second
+	/* a held RPC quote repeats an earlier read, so its age never drops below
+	   the TTL again. Ordinary readers are throttled on the last completed
+	   check instead of starting one RPC refresh each; the live poller is
+	   forced and keeps its own pace */
+	priceHeldGap = 30 * time.Second
 	/* a TAO/USD answer is reused this long, so the 30-second live poll asks
 	   CoinGecko at most once per window */
 	fxTTL = 5 * time.Minute
@@ -484,6 +489,16 @@ func loadPrice(force bool) (priceDoc, time.Duration, error) {
 	priceCache.mu.Lock()
 	age := time.Since(priceCache.at)
 	if !force && priceCache.doc.AlphaUSD > 0 && age < priceTTL {
+		doc := priceCache.doc
+		priceCache.mu.Unlock()
+		return doc, age, nil
+	}
+	/* a held quote repeats an earlier read, so its age stays past the TTL for
+	   as long as the pool holds it. The age is the observation's, but starting
+	   a check on every request is not: ordinary readers are throttled on the
+	   last completed check, and the forced poll path skips this. */
+	if !force && priceCache.doc.AlphaUSD > 0 && priceCache.doc.Held &&
+		!priceCache.attempt.IsZero() && time.Since(priceCache.attempt) < priceHeldGap {
 		doc := priceCache.doc
 		priceCache.mu.Unlock()
 		return doc, age, nil
