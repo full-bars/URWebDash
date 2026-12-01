@@ -348,7 +348,7 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 		/* the live quote already reads a block on every poll: it is the head,
 		   and it is the only figure here that is not an estimate */
 		liveBlock := int64(0)
-		if doc, _, ok := peekPrice(); ok {
+		if doc, age, ok := peekPrice(); ok && age <= 5*time.Minute {
 			liveBlock = doc.Block
 		}
 		head := epochHead(sn, epochs, liveBlock, time.Now(), blockSeconds)

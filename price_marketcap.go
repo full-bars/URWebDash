@@ -61,13 +61,19 @@ func refreshMarketCap() error {
 	a := pool.Data.Attributes
 	mc, mcOK := parseFloat(a.MarketCap)
 	fdv, fdvOK := parseFloat(a.FDV)
+	fresh := false
 	marketCapCache.mu.Lock()
 	defer marketCapCache.mu.Unlock()
 	if mcOK && finite(mc) && mc > 0 {
-		marketCapCache.mc = mc
+		marketCapCache.mc, fresh = mc, true
 	}
 	if fdvOK && finite(fdv) && fdv > 0 {
-		marketCapCache.fdv = fdv
+		marketCapCache.fdv, fresh = fdv, true
+	}
+	if !fresh {
+		/* a response that carried neither figure refreshes nothing: renewing
+		   the timestamp would keep an old number on screen forever */
+		return nil
 	}
 	marketCapCache.source = "geckoterminal pool 0-25"
 	marketCapCache.at = time.Now()

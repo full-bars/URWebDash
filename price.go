@@ -469,11 +469,12 @@ func fetchGeckoPrice(fx *geckoFX, fxAt time.Time, fallback string) (priceDoc, er
 // not hold the whole dashboard for the pool and fx timeouts.
 func peekPrice() (priceDoc, time.Duration, bool) {
 	priceCache.mu.Lock()
-	defer priceCache.mu.Unlock()
-	if priceCache.doc.AlphaUSD <= 0 {
+	doc, age := priceCache.doc, time.Since(priceCache.at)
+	priceCache.mu.Unlock()
+	if doc.AlphaUSD <= 0 {
 		return priceDoc{}, 0, false
 	}
-	return priceCache.doc, time.Since(priceCache.at), true
+	return withMarketCap(doc), age, true
 }
 
 func cachedPrice() (priceDoc, time.Duration, error) { return loadPrice(false) }
@@ -485,7 +486,20 @@ refreshPriceNow is the live poller's refresh: it skips the TTL and the
 */
 func refreshPriceNow() (priceDoc, time.Duration, error) { return loadPrice(true) }
 
+/*
+loadPrice is loadPriceRaw plus the supply figures, applied on every read rather
+than stored in the cache: a figure whose own refresh stopped must disappear when
+it goes stale, even if the quote is still served from the cache.
+*/
 func loadPrice(force bool) (priceDoc, time.Duration, error) {
+	doc, age, err := loadPriceRaw(force)
+	if err != nil {
+		return doc, age, err
+	}
+	return withMarketCap(doc), age, nil
+}
+
+func loadPriceRaw(force bool) (priceDoc, time.Duration, error) {
 	priceCache.mu.Lock()
 	age := time.Since(priceCache.at)
 	if !force && priceCache.doc.AlphaUSD > 0 && age < priceTTL {
@@ -528,11 +542,6 @@ func loadPrice(force bool) (priceDoc, time.Duration, error) {
 	priceCache.mu.Unlock()
 
 	doc, err := fetchPrice()
-	if err == nil {
-		/* the chain reports a price, not a supply: the pool document fills the
-		   two figures it alone knows */
-		doc = withMarketCap(doc)
-	}
 
 	priceCache.mu.Lock()
 	defer priceCache.mu.Unlock()

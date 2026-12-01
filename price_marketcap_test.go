@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -48,5 +50,66 @@ func TestWithMarketCapIgnoresAStaleCache(t *testing.T) {
 	doc := withMarketCap(priceDoc{AlphaUSD: 0.72})
 	if doc.MarketCap != nil || doc.FDV != nil {
 		t.Fatalf("stale figures served: %v %v", doc.MarketCap, doc.FDV)
+	}
+}
+
+// A quote served from the price cache must lose the supply figures when their
+// own refresh stopped: the figures are merged on every read, not stored with
+// the quote.
+func TestCachedQuoteDropsExpiredMarketCap(t *testing.T) {
+	seedMarketCap(t, 41_000_000, 44_000_000, time.Now())
+
+	priceCache.mu.Lock()
+	oldDoc, oldAt := priceCache.doc, priceCache.at
+	priceCache.doc = priceDoc{AlphaUSD: 0.72}
+	priceCache.at = time.Now()
+	priceCache.mu.Unlock()
+	t.Cleanup(func() {
+		priceCache.mu.Lock()
+		priceCache.doc, priceCache.at = oldDoc, oldAt
+		priceCache.mu.Unlock()
+	})
+
+	doc, _, err := cachedPrice()
+	if err != nil {
+		t.Fatalf("cached price: %v", err)
+	}
+	if doc.MarketCap == nil {
+		t.Fatal("a fresh cache should supply the market cap on a cached quote")
+	}
+
+	seedMarketCap(t, 41_000_000, 44_000_000, time.Now().Add(-4*marketCapEvery))
+	doc, _, err = cachedPrice()
+	if err != nil {
+		t.Fatalf("cached price: %v", err)
+	}
+	if doc.MarketCap != nil || doc.FDV != nil {
+		t.Fatalf("an expired figure was served with a cached quote: %v %v", doc.MarketCap, doc.FDV)
+	}
+}
+
+// A pool response that carries neither figure must not renew the timestamp, or
+// an old number stays on screen forever.
+func TestRefreshMarketCapDoesNotRenewOnAnEmptyAnswer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"attributes":{}}}`))
+	}))
+	defer srv.Close()
+	old := geckoPoolURL
+	geckoPoolURL = srv.URL
+	t.Cleanup(func() { geckoPoolURL = old })
+
+	seedMarketCap(t, 41_000_000, 44_000_000, time.Now().Add(-time.Minute))
+	marketCapCache.mu.Lock()
+	before := marketCapCache.at
+	marketCapCache.mu.Unlock()
+	if err := refreshMarketCap(); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	marketCapCache.mu.Lock()
+	after := marketCapCache.at
+	marketCapCache.mu.Unlock()
+	if !after.Equal(before) {
+		t.Fatalf("an empty answer renewed the cache time (%v -> %v)", before, after)
 	}
 }
