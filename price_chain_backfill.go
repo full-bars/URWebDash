@@ -28,7 +28,7 @@ const chainBackfillSlots = 288
 const chainBackfillPause = 250 * time.Millisecond
 
 /* how often the backfill looks for holes while the process runs */
-const chainBackfillEvery = 30 * time.Minute
+const chainBackfillEvery = 10 * time.Minute
 
 /* one slot to read from the chain */
 type chainBackfillPoint struct {
@@ -130,7 +130,7 @@ func taoUSDAt(db *sql.DB, millis int64) (float64, bool, error) {
 		WHERE ts + CASE WHEN granularity > 0 THEN granularity ELSE 1800 END <= ?
 		  AND ts + CASE WHEN granularity > 0 THEN granularity ELSE 1800 END >= ?
 		  AND close > 0 AND carried = 0
-		ORDER BY ts DESC LIMIT 1`,
+		ORDER BY ts + CASE WHEN granularity > 0 THEN granularity ELSE 1800 END DESC, ts DESC LIMIT 1`,
 		millis/1000, (millis-window)/1000).Scan(&rate)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
