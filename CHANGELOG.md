@@ -2,6 +2,19 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
+## v0.0.33 - 2026-12-01
+
+### Added
+
+- Chain backfill: a startup pass fills the five minute slots a restart skipped, using the pool price at a past block multiplied by the TAO/USD rate stored for that slot. Slots without a stored rate are left empty, and a backfilled row never overwrites a sampled one.
+- The 24 hour change card is filled from the pool document, attributed to that source.
+
+### Changed
+
+- The epoch position comes from a ladder (live block, served-bytes sample, a settled previous epoch) and is reported as unknown when none applies; every theme honours it and no bar renders progress for an unmeasured window.
+- An epoch counts as settled only once its root has landed, and the card names a late finalize.
+- The close date measures the block time from served-bytes samples instead of assuming twelve seconds.
+
 ## v0.0.32 - 2026-12-01
 
 ### Fixed

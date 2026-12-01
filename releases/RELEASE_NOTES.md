@@ -1,3 +1,29 @@
+# v0.0.33
+
+This release makes the epoch position honest when the chain cannot be read, brings the 24 hour change back, and fills the five minute history a restart leaves behind.
+
+### Bittensor stats
+
+- The open epoch's position comes from a ladder of measurements: the live chain block, then the served-bytes block sample, then the end time of a previous epoch that actually settled. When none of them is available the card says the position is unknown and draws no progress, instead of showing 0 percent with a close date a week out.
+- An epoch only counts as settled once its root has landed. A row that has an end time and no root is exactly the late-finalize case, so it anchors nothing and the card names it ("the previous epoch has not settled yet, its root has not been posted").
+- Every theme honours the unknown state now, not just the URnetwork card: the legacy, console, editorial, orbit and timeline renderers print a dash, their bars stay at zero width, and the progress head light is hidden rather than parked at the start.
+- The close date uses a block time measured from two served-bytes samples instead of a fixed twelve seconds, so it stops drifting as the chain's block time moves.
+
+### Markets
+
+- The 24 hour change is back. The chain reports a price and no supply, so the figure comes from the keyless pool document, which is already fetched every ten minutes for market cap and FDV. The card names that source rather than crediting the chain.
+- A restart or an upgrade leaves a hole in the chain-sampled series. A startup pass now fills it from the chain's own past state: the pool price at a past block multiplied by the TAO/USD rate stored for that slot, both real observations. A slot with no stored TAO rate is left empty rather than filled at today's rate, and a backfilled row never overwrites a sampled one.
+
+### Charts
+
+- The compare readout put the cross-panel line into one narrow cell, so a long value wrapped into a tall block. It takes the whole row now.
+- The strip under the live chart is labelled where it is read: it marks each recorded quote and has no scale.
+
+### Upgrade notes
+
+- The first start after the update fills up to 288 five-minute slots (24 hours) in the background, one chain read every 250 ms, and re-checks every ten minutes after that. It stops after three consecutive failures, which is what a pruned endpoint looks like.
+- Market cap, FDV and the 24 hour change each keep their own timestamp and their own source, so one figure going stale never drags another with it.
+
 # v0.0.32
 
 This release fixes the epoch card showing 0 percent with the whole window left, and brings back the market cap that vanished when the chain quote became the primary price source.
