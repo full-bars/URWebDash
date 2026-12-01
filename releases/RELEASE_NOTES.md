@@ -1,3 +1,15 @@
+# v0.0.29
+
+This release fixes the Payout Report showing the running epoch as finalizing.
+
+### Payout report
+
+- The finalizing row is the closed epoch that is waiting to settle. The coordinator numbers the block epoch one ahead of the epoch its served figure belongs to, and the row was chosen by the block number, so the running epoch appeared as finalizing: epoch 8 (Nov 27 to Dec 4) instead of epoch 7 (Nov 20 to Nov 27). The row now follows the epoch the figure belongs to.
+
+### Upgrade notes
+
+- No data migration is needed. The row corrects itself on the next poll after the update.
+
 # v0.0.28
 
 This release rebuilds the Markets area around selectable views and graph styles, adds TAO/USD history and a Sources page, and makes the stored price archive respect its provider limits.

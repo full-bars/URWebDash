@@ -2,6 +2,12 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
+## v0.0.29 - 2026-11-30
+
+### Fixed
+
+- The Payout Report showed the running epoch as finalizing. The coordinator numbers the block epoch one ahead of the epoch a served figure belongs to, and the finalizing row was bounded by the block number, so the open epoch was selected. The row now follows the sample's own epoch.
+
 ## v0.0.28 - 2026-11-30
 
 ### Added
