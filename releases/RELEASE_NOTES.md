@@ -5,7 +5,7 @@ This release rebuilds the Markets area around selectable views and graph styles,
 ### Markets
 
 - **Four views.** Close draws the price at each interval's end, Price Range draws the reported high and low, Move Tape gives each interval a tile with its move, close and volume, and Live Quotes follows the current quote. The range control, readout and CSV export work the same in every view.
-- **Four styles.** Terminal draws candles with a volume lane and a price profile, Heatmap colours each interval by its open-to-close move, Pulse holds each recorded live quote flat until the next change, and Compare shows SN25 alpha and TAO/USD on a shared time axis with a price scale each. A style changes the drawing only: source labels, the hover and keyboard readout, and the real-data rules stay the same.
+- **Four styles.** Terminal draws candles with a volume lane and a price profile, Heatmap colors each interval by its open-to-close move, Pulse holds each recorded live quote flat until the next change, and Compare shows SN25 alpha and TAO/USD on a shared time axis with a price scale each. A style changes the drawing only: source labels, the hover and keyboard readout, and the real-data rules stay the same.
 - **Source on every point.** Each interval, gap and quote names the source that answered it, and each gap names the sources already checked. Gaps stay visible and are not clickable.
 - **Trade mix.** The panel counts buys and sells for each rolling pool window, from 5 minutes to 24 hours, with the buy share, unique traders and reported USD volume. A snapshot is stored about once a minute and drawn once two exist.
 
