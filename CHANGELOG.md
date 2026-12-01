@@ -2,7 +2,7 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
-## Unreleased
+## v0.0.28 - 2026-11-30
 
 ### Added
 

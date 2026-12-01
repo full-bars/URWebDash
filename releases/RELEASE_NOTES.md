@@ -1,3 +1,44 @@
+# v0.0.28
+
+This release rebuilds the Markets area around selectable views and graph styles, adds TAO/USD history and a Sources page, and makes the stored price archive respect its provider limits.
+
+### Markets
+
+- **Four views.** Close draws the price at each interval's end, Price Range draws the reported high and low, Move Tape gives each interval a tile with its move, close and volume, and Live Quotes follows the current quote. The range control, readout and CSV export work the same in every view.
+- **Four styles.** Terminal draws candles with a volume lane and a price profile, Heatmap colours each interval by its open-to-close move, Pulse holds each recorded live quote flat until the next change, and Compare shows SN25 alpha and TAO/USD on a shared time axis with a price scale each. A style changes the drawing only: source labels, the hover and keyboard readout, and the real-data rules stay the same.
+- **Source on every point.** Each interval, gap and quote names the source that answered it, and each gap names the sources already checked. Gaps stay visible and are not clickable.
+- **Trade mix.** The panel counts buys and sells for each rolling pool window, from 5 minutes to 24 hours, with the buy share, unique traders and reported USD volume. A snapshot is stored about once a minute and drawn once two exist.
+
+### TAO/USD
+
+- The TAO/USD chart reads stored history for the same ranges as SN25, with the source named on every point and CSV export of the selected range.
+- **Held quote.** When no fresh quote arrives, the last one is drawn as a held overlay with its age and the time it was read. The live tail and the overlay appear only in Live Quotes on the 1H window; wider ranges show stored history or an explicit empty state.
+- Provisional CoinGecko closes are refreshed until they finalize, and an older observation never replaces a corrected close.
+
+### Sources
+
+- A Sources page lists the configured RPC endpoints and REST providers with the status and latency of their real requests: healthy, cooling down, rate limited, unavailable, or not checked yet. It reads stored state only and sends no probe request when the page opens.
+
+### Price archive
+
+- Gaps are filled per source and timeframe, and each source is asked only for the window it is missing.
+- Each install counts its own requests and stays inside the published per-minute and daily limits. A spent limit hands the gap to the next source without a wait.
+- A refused key keeps its block through later unrelated failures, and lifts with `BITTENSOR_AI_REFRESH=1` or `TAOSTATS_REFRESH=1`.
+- A fill reports every local write failure it hit, not only the last one, and a refresh failure no longer hides an earlier gap write failure.
+
+### Payout report
+
+- Each epoch shows its reported alpha, and the value of that amount at the price recorded when the amount first appeared, with CSV and JSON export. A row is labelled finalized only when it is, and pending rows are bounded by the open epoch.
+
+### Week comparison
+
+- **Cumulative pace.** A third view draws the running total for this week and for the same matched hours last week. Hours missing from either week break both lines and add nothing.
+
+### Upgrade notes
+
+- No data migration is needed. Stored history is kept and the new figures appear on the next poll.
+- Both keyed price sources remain optional and existing keys keep working. The TAO/USD history shares the Taostats per-minute counter with SN25.
+
 # v0.0.27
 
 This release keeps the Bittensor traffic figures current, shows the closed epoch before it settles, and reworks the week comparison.
