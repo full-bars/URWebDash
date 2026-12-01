@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -12,36 +13,118 @@ func epochGeometryForTest() snEpoch {
 	}
 }
 
-// The live quote's block is a real read: when it sits inside the epoch it is
-// the head, not an estimate.
-func TestEpochHeadUsesTheLiveBlock(t *testing.T) {
+func settledEpoch7(now time.Time, age time.Duration) epochView {
+	return epochView{Epoch: 7, EndMillis: now.Add(-age).UnixMilli()}
+}
+
+// A block read from the chain is the measurement the card trusts first.
+func TestEpochHeadPrefersTheLiveBlock(t *testing.T) {
 	sn := epochGeometryForTest()
-	head := epochHead(sn, nil, 9628000, time.Now(), 12)
-	if head != 9628000 {
-		t.Fatalf("head = %d, want the live block 9628000", head)
+	now := time.Now()
+	got := epochHeadFrom(sn, 9628000, 9610000, []epochView{settledEpoch7(now, 48*time.Hour)}, now, 12)
+	if !got.Known || got.Block != 9628000 || got.Source != "the live chain quote" {
+		t.Fatalf("head = %+v, want the live block", got)
 	}
 }
 
-// A block outside the epoch is not this epoch's head: the estimate takes over.
+// Without a live block the served-bytes sample stands in: an older measurement
+// beats an estimate.
+func TestEpochHeadFallsBackToTheServedBlock(t *testing.T) {
+	sn := epochGeometryForTest()
+	now := time.Now()
+	got := epochHeadFrom(sn, 0, 9615000, []epochView{settledEpoch7(now, 48*time.Hour)}, now, 12)
+	if !got.Known || got.Block != 9615000 {
+		t.Fatalf("head = %+v, want the served block", got)
+	}
+	if got.Source != "the served-bytes block sample" {
+		t.Fatalf("source = %q", got.Source)
+	}
+}
+
+// A block outside the epoch is not this epoch's position.
 func TestEpochHeadIgnoresABlockOutsideTheEpoch(t *testing.T) {
 	sn := epochGeometryForTest()
+	now := time.Now()
 	for _, b := range []int64{0, sn.StartBlock - 1, sn.Finalize + 1} {
-		head := epochHead(sn, nil, b, time.Now(), 12)
-		if head != sn.StartBlock {
-			t.Fatalf("live block %d: head = %d, want the start block when nothing anchors it", b, head)
+		got := epochHeadFrom(sn, b, b, nil, now, 12)
+		if got.Known {
+			t.Fatalf("block %d: head = %+v, want unknown when nothing pins the window", b, got)
 		}
 	}
 }
 
-// The previous epoch's end time anchors the estimate, which is how the head is
-// derived when the live quote has no block.
-func TestEpochHeadEstimatesFromThePreviousEpochEnd(t *testing.T) {
+// The last resort is the previous epoch's end time, and only a settled one.
+func TestEpochHeadEstimatesFromASettledPreviousEpoch(t *testing.T) {
 	sn := epochGeometryForTest()
-	end := time.Date(2026, 11, 27, 9, 25, 0, 0, time.UTC)
-	epochs := []epochView{{Epoch: 7, EndMillis: end.UnixMilli()}}
-	now := end.Add(48 * time.Hour) /* two days of 12s blocks */
-	head := epochHead(sn, epochs, 0, now, 12)
-	if want := sn.StartBlock + 48*3600/12; head != want {
-		t.Fatalf("head = %d, want %d (two days of blocks past the start)", head, want)
+	now := time.Now()
+	got := epochHeadFrom(sn, 0, 0, []epochView{settledEpoch7(now, 48*time.Hour)}, now, 12)
+	if !got.Known {
+		t.Fatal("a settled previous epoch should anchor the estimate")
+	}
+	if want := sn.StartBlock + 48*3600/12; got.Block != want {
+		t.Fatalf("head = %d, want %d (two days of blocks past the start)", got.Block, want)
+	}
+	if got.Source != "the previous epoch's end time" {
+		t.Fatalf("source = %q", got.Source)
+	}
+}
+
+// A future end time is not an anchor: it would pin the head at the start block.
+func TestEpochHeadIgnoresAFutureEndTime(t *testing.T) {
+	sn := epochGeometryForTest()
+	now := time.Now()
+	got := epochHeadFrom(sn, 0, 0, []epochView{{Epoch: 7, EndMillis: now.Add(48 * time.Hour).UnixMilli()}}, now, 12)
+	if got.Known {
+		t.Fatalf("head = %+v, want unknown: a future end cannot anchor the estimate", got)
+	}
+}
+
+// The note names a late finalize instead of leaving a silent gap.
+func TestEpochNoteExplainsALateFinalize(t *testing.T) {
+	sn := epochGeometryForTest()
+	now := time.Now()
+	got := epochHeadFrom(sn, 9628000, 0, nil, now, 12)
+	note := epochNote(sn, nil, got, now)
+	if !strings.Contains(note, "has not settled yet") || !strings.Contains(note, "live chain quote") {
+		t.Fatalf("note = %q, want it to name the late finalize and the source", note)
+	}
+
+	settled := []epochView{settledEpoch7(now, 48*time.Hour)}
+	if n := epochNote(sn, settled, got, now); n != "" {
+		t.Fatalf("note = %q, want none when the previous epoch settled", n)
+	}
+}
+
+// An unknown position says so, and never claims a zero.
+func TestEpochNoteExplainsAnUnknownPosition(t *testing.T) {
+	sn := epochGeometryForTest()
+	note := epochNote(sn, nil, epochHeadResult{}, time.Now())
+	if !strings.Contains(note, "unknown") {
+		t.Fatalf("note = %q, want it to name the unknown position", note)
+	}
+}
+
+// The served-bytes sample is only used while it is recent.
+func TestRecentServedBlockNeedsAFreshSample(t *testing.T) {
+	db := testDB(t)
+	if err := ensureServedSchema(db); err != nil {
+		t.Fatalf("served schema: %v", err)
+	}
+	now := time.Now()
+	insert := func(block int64, asOf time.Time) {
+		t.Helper()
+		if _, err := db.Exec(`INSERT INTO block_samples
+			(as_of_millis, block_number, block_start_millis, block_end_millis, block_epoch, block_bytes, fetched_at)
+			VALUES (?, ?, 0, 0, 0, 0, '')`, asOf.UnixMilli(), block); err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+	}
+	insert(9615000, now.Add(-40*time.Minute))
+	if b := recentServedBlock(db, now); b != 0 {
+		t.Fatalf("block = %d, want 0 for a sample older than half an hour", b)
+	}
+	insert(9616000, now.Add(-2*time.Minute))
+	if b := recentServedBlock(db, now); b != 9616000 {
+		t.Fatalf("block = %d, want the fresh sample 9616000", b)
 	}
 }

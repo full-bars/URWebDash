@@ -23,33 +23,89 @@ import (
 )
 
 /*
-epochHead is the block the open epoch has reached.
+epochHeadFrom is where the open epoch has got to, from the first source that
+can answer.
 
-	The live quote's block is used when it sits inside the epoch: it is a real
-	read, and the estimate below drifts whenever the coordinator has not yet
-	listed the previous epoch (its end_millis is the anchor, and with no row the
-	estimate would pin the head at the start block and show 0%). Otherwise the
-	head is estimated from the previous epoch's end time and the block time.
+	The ladder is deliberate: a block read from the chain is a measurement, the
+	served-bytes sample is a measurement a few minutes older, and an estimate
+	from the previous epoch's end time is the last resort. When none of them
+	applies the position is unknown, and the card says so instead of showing 0%.
 */
-func epochHead(sn snEpoch, epochs []epochView, liveBlock int64, now time.Time, blockSeconds int64) int64 {
-	if liveBlock >= sn.StartBlock && liveBlock <= sn.Finalize {
-		return liveBlock
+type epochHeadResult struct {
+	Block  int64
+	Source string
+	Known  bool
+}
+
+func epochHeadFrom(sn snEpoch, liveBlock, sampleBlock int64, epochs []epochView, now time.Time, blockSeconds int64) epochHeadResult {
+	inWindow := func(b int64) bool { return b >= sn.StartBlock && b <= sn.Finalize }
+	if inWindow(liveBlock) {
+		return epochHeadResult{Block: liveBlock, Source: "the live chain quote", Known: true}
 	}
-	startMs := now
+	if inWindow(sampleBlock) {
+		return epochHeadResult{Block: sampleBlock, Source: "the served-bytes block sample", Known: true}
+	}
+	if blockSeconds > 0 {
+		for _, e := range epochs {
+			if e.Epoch != sn.Epoch-1 || e.EndMillis <= 0 {
+				continue
+			}
+			if time.UnixMilli(e.EndMillis).After(now) {
+				continue /* an end time in the future is not an anchor */
+			}
+			elapsed := now.Sub(time.UnixMilli(e.EndMillis))
+			if elapsed < 0 {
+				elapsed = 0
+			}
+			return epochHeadResult{
+				Block:  sn.StartBlock + int64(elapsed.Seconds())/blockSeconds,
+				Source: "the previous epoch's end time", Known: true,
+			}
+		}
+	}
+	return epochHeadResult{}
+}
+
+/*
+epochNote explains a late finalize or an unknown position in the card's own
+
+	words rather than as a silent zero
+*/
+func epochNote(sn snEpoch, epochs []epochView, head epochHeadResult, now time.Time) string {
+	prevSettled := false
 	for _, e := range epochs {
-		if e.Epoch == sn.Epoch-1 && e.EndMillis > 0 {
-			startMs = time.UnixMilli(e.EndMillis)
+		if e.Epoch == sn.Epoch-1 && e.EndMillis > 0 && !time.UnixMilli(e.EndMillis).After(now) {
+			prevSettled = true
 			break
 		}
 	}
-	elapsed := now.Sub(startMs)
-	if elapsed < 0 {
-		elapsed = 0
+	switch {
+	case !head.Known:
+		return "Window position unknown: no recent chain block and no settled epoch to anchor an estimate. It fills in on the next block read."
+	case !prevSettled:
+		return "The previous epoch has not settled yet (its root has not been posted), so the position is read from " + head.Source + "."
 	}
-	if blockSeconds <= 0 {
-		return sn.StartBlock
+	return ""
+}
+
+/*
+recentServedBlock is the newest block the coordinator's served-bytes sample
+
+	reported, when that sample is recent enough to stand in for the head
+*/
+func recentServedBlock(db *sql.DB, now time.Time) int64 {
+	if db == nil {
+		return 0
 	}
-	return sn.StartBlock + int64(elapsed.Seconds())/blockSeconds
+	var block, asOf int64
+	if err := db.QueryRow(`SELECT block_number, as_of_millis FROM block_samples
+		ORDER BY as_of_millis DESC LIMIT 1`).Scan(&block, &asOf); err != nil {
+		return 0
+	}
+	if asOf <= 0 || now.Sub(time.UnixMilli(asOf)) > 30*time.Minute {
+		return 0
+	}
+	return block
 }
 
 type dashEpoch struct {
@@ -71,6 +127,12 @@ type dashEpoch struct {
 	CommitIn        string  `json:"commitIn"`
 	FinalizeIn      string  `json:"finalizeIn"`
 	EpochLengthDays float64 `json:"epochLengthDays"`
+	/* false when no recent block pins the head: the card shows an unknown
+	   position rather than 0% with a close date nobody can stand behind */
+	HeadKnown bool `json:"headKnown"`
+	/* why the position is unknown, or why the previous epoch is late; it names
+	   the source the head was read from when that matters */
+	Note string `json:"note,omitempty"`
 }
 
 type dashPoints struct {
@@ -345,13 +407,15 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 		if end == 0 {
 			end = sn.earningEndBlock()
 		}
-		/* the live quote already reads a block on every poll: it is the head,
-		   and it is the only figure here that is not an estimate */
+		/* a block read from the chain is a measurement, the served-bytes sample
+		   is an older one, and an estimate from the previous epoch's end is the
+		   last resort; with none of them the position is unknown */
 		liveBlock := int64(0)
 		if doc, age, ok := peekPrice(); ok && age <= 5*time.Minute {
 			liveBlock = doc.Block
 		}
-		head := epochHead(sn, epochs, liveBlock, time.Now(), blockSeconds)
+		headResult := epochHeadFrom(sn, liveBlock, recentServedBlock(db, time.Now()), epochs, time.Now(), blockSeconds)
+		head := headResult.Block
 		left := end - head
 		if left < 0 {
 			left = 0
@@ -371,12 +435,16 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 			StartBlock: sn.StartBlock, EarningEndBlock: end,
 			CommitBlock: sn.CommitBlock, FinalizeBlock: sn.Finalize,
 			TBlocks: sn.TEpochBlock, BlockSeconds: blockSeconds,
-			Head: head, ElapsedBlocks: head - sn.StartBlock, LeftBlocks: left,
+			HeadKnown: headResult.Known,
+			Note:      epochNote(sn, epochs, headResult, time.Now()),
+			Head:      head, ElapsedBlocks: head - sn.StartBlock, LeftBlocks: left,
 			Pct:             percent(head-sn.StartBlock, sn.TEpochBlock),
-			CloseAt:         time.Now().Add(time.Duration(left) * blockSeconds * time.Second).UTC().Format("Mon 02 Jan 15:04 MST"),
-			CommitIn:        humanBlocks(sn.CommitBlock - head),
-			FinalizeIn:      humanBlocks(sn.Finalize - head),
 			EpochLengthDays: float64(sn.TEpochBlock*blockSeconds) / 86400,
+		}
+		if headResult.Known {
+			d.Epoch.CloseAt = time.Now().Add(time.Duration(left) * blockSeconds * time.Second).UTC().Format("Mon 02 Jan 15:04 MST")
+			d.Epoch.CommitIn = humanBlocks(sn.CommitBlock - head)
+			d.Epoch.FinalizeIn = humanBlocks(sn.Finalize - head)
 		}
 		_ = snAt
 		d.Alpha.ThisEpoch = "pending finalize"

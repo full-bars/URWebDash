@@ -1813,13 +1813,16 @@ window.URTHEMES['urnetwork'] = {
       '<div class="hero">' +
         '<div class="big"><small>Epoch</small>' + D.epoch.n + '</div>' +
         '<div class="state"><span class="tag">earning now</span>' +
-          '<span class="sub"><b>' + D.epoch.pct.toFixed(1) + '%</b> of the window spent · <b>' +
-            DS_FMT(D.epoch.leftBlocks) + '</b> blocks left</span>' +
-          '<span class="sub">closes <b>' + D.epoch.closeAt + '</b> · α <b>' + D.alpha.thisEpoch + '</b></span></div>' +
+          '<span class="sub">' + (D.epoch.headKnown
+            ? '<b>' + D.epoch.pct.toFixed(1) + '%</b> of the window spent · <b>' + DS_FMT(D.epoch.leftBlocks) + '</b> blocks left'
+            : '<b>—</b> of the window spent · position unknown') + '</span>' +
+          '<span class="sub">closes <b>' + (D.epoch.headKnown ? D.epoch.closeAt : 'unknown') + '</b> · α <b>' + D.alpha.thisEpoch + '</b></span>' +
+          (D.epoch.note ? '<span class="sub">' + esc(D.epoch.note) + '</span>' : '') +
+        '</div>' +
       '</div>' +
-      '<div class="meter"><i style="width:' + D.epoch.pct + '%"></i></div>' +
+      '<div class="meter"><i style="width:' + (D.epoch.headKnown ? D.epoch.pct : 0) + '%"></i></div>' +
       '<div class="meterlabels"><span>block ' + DS_FMT(D.epoch.startBlock) + ' open</span>' +
-        '<span>' + DS_FMT(D.epoch.elapsedBlocks) + ' / ' + DS_FMT(D.epoch.tBlocks) + '</span>' +
+        '<span>' + (D.epoch.headKnown ? DS_FMT(D.epoch.elapsedBlocks) : '—') + ' / ' + DS_FMT(D.epoch.tBlocks) + '</span>' +
         '<span>block ' + DS_FMT(D.epoch.earningEndBlock) + ' close</span></div>' +
       '<div class="strip">' +
         '<div class="cell"><div class="k">Commits in</div><div class="v pink">' + D.epoch.commitIn + '</div><div class="s">root posted to the coordinator</div></div>' +
