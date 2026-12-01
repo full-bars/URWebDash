@@ -27,8 +27,23 @@ import (
 	"time"
 )
 
-/* the most requests one keyed source may get from this install in 24 hours */
-var sourceDailyBudget = 4
+/*
+the most requests one keyed source may get from this install in 24 hours.
+
+	The providers' published ceilings are far higher (bittensor.ai 500 a day and
+	10 a minute; Taostats 5 a minute), so the cap is politeness, not a limit. It
+	used to be 4 for every source and every timeframe together, which let the
+	coarse backfills spend the whole allowance and left the live 5-minute view
+	with no request at all.
+*/
+var sourceDailyBudget = map[string]int{sourceBittensorAI: 48, sourceTaostats: 12}
+
+func sourceDailyCap(source string) int {
+	if n, ok := sourceDailyBudget[source]; ok {
+		return n
+	}
+	return 4
+}
 
 /*
 sourceMinuteBudget is the most requests one source may get from this install
@@ -353,8 +368,8 @@ func sourceGate(db *sql.DB, source string, refresh bool, now time.Time) (bool, s
 		   closed instead of spending a request it may not have */
 		return false, "request log not readable"
 	}
-	if daily >= sourceDailyBudget {
-		return false, fmt.Sprintf("daily limit of %d requests reached", sourceDailyBudget)
+	if cap := sourceDailyCap(source); daily >= cap {
+		return false, fmt.Sprintf("daily limit of %d requests reached", cap)
 	}
 	/* a request exactly 60 seconds old no longer counts */
 	if limit, ok := sourceMinuteBudget[source]; ok {

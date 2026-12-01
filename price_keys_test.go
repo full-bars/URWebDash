@@ -604,7 +604,7 @@ func TestGapFillBudgetFallsThrough(t *testing.T) {
 	db := priceArchiveDB(t)
 	srv := &sourceServer{}
 	startSourceServer(t, srv)
-	for i := 0; i < sourceDailyBudget; i++ {
+	for i := 0; i < sourceDailyCap(sourceBittensorAI); i++ {
 		if err := recordSourceRequest(db, sourceBittensorAI, keysNow.Add(-time.Hour)); err != nil {
 			t.Fatal(err)
 		}
