@@ -1,3 +1,16 @@
+# v0.0.32
+
+This release fixes the epoch card showing 0 percent with the whole window left, and brings back the market cap that vanished when the chain quote became the primary price source.
+
+### Bittensor stats
+
+- The open epoch's head is now the block the live quote already reads. It was estimated from the previous epoch's end time, and the coordinator does not list an epoch until it settles, so with no row for epoch 7 the anchor fell back to now: 0.0 percent spent, the whole window left, and a close date a week out. With the live block the card reads the real position in the window. A quote older than five minutes is not used, and the estimate stays as the fallback.
+- Market cap and FDV come back. The runtime API behind the quote reports a price and nothing about supply, so both figures disappeared. They are read from the keyless pool document every ten minutes and merged into the quote on every read, so a figure whose own refresh stopped disappears when it goes stale instead of sitting there forever.
+
+### Upgrade notes
+
+- No data migration. Both figures and the epoch head correct themselves on the next poll after the update.
+
 # v0.0.31
 
 This release makes the price history independent of API keys. The dashboard reads the SN25 pool price from the chain every few seconds for the live quote, and those reads are stored as candles now.

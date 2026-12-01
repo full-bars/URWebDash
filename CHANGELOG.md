@@ -2,6 +2,13 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
+## v0.0.32 - 2026-12-01
+
+### Fixed
+
+- The epoch card showed 0.0 percent of the window spent with the whole window left. The head was estimated from the previous epoch's end time, and the coordinator lists an epoch only after it settles, so with no row for epoch 7 the anchor fell back to now. The head is the block the live quote reads now, with the estimate kept as the fallback and a five minute age limit.
+- Market cap and FDV were missing because the chain quote carries no supply figures. They are refreshed from the keyless pool document every ten minutes and merged on every read, so a stale figure is not shown.
+
 ## v0.0.31 - 2026-12-01
 
 ### Added
