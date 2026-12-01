@@ -2,6 +2,14 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
+## v0.0.31 - 2026-12-01
+
+### Added
+
+- Chain-sampled candles: the live quote, already read from the pool every few seconds, now feeds the archive. Each sample extends the open 5 minute candle (provisional until the interval closes) and closed rows roll up into 1 hour, 4 hour and 1 day candles, so price history no longer depends on a keyed source.
+- The chart draws a provisional candle hollow and dashed, with a legend entry, and buckets sampled below 90 percent coverage are marked provisional too.
+- A cached quote served after a failed refresh is skipped instead of being stored as a fresh sample.
+
 ## v0.0.30 - 2026-12-01
 
 ### Fixed

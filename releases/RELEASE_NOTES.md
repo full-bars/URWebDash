@@ -1,3 +1,23 @@
+# v0.0.31
+
+This release makes the price history independent of API keys. The dashboard reads the SN25 pool price from the chain every few seconds for the live quote, and those reads are stored as candles now.
+
+### Markets
+
+- Each chain sample extends the open 5 minute candle: the open stays the first observation, the wick widens with every sample, the close follows the newest one. The row is marked provisional while its interval is open, and settled once the next interval starts.
+- Closed 5 minute rows roll up into 1 hour, 4 hour and 1 day candles. A bucket whose samples cover less than 90 percent of its length is stored provisional rather than passed off as settled.
+- A provisional candle is drawn hollow and dashed, with its own legend entry, so a bar that can still move never looks final.
+- A quote served from the cache after a failed refresh is not stored: its age decides whether it is a sample of the interval that is open now.
+
+### Known limitation
+
+- The chain reports a price, not a traded amount, so these rows carry no volume. The volume lane still shows only what a candle source reported.
+
+### Upgrade notes
+
+- The archive gains a provisional column; existing rows default to settled and no data is rewritten.
+- With `PRICE_RPC=off` nothing is sampled and the archive stays provider-only.
+
 # v0.0.30
 
 This release fills the 5 minute view. The keyed source that carries every interval can be asked for it now, and the request allowance no longer runs out before the live ranges are served.
