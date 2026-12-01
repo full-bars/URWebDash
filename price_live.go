@@ -23,7 +23,9 @@ import (
 )
 
 const (
-	liveTailMax         = 720
+	liveTailMax = 720
+	/* the oldest quote that still counts as a sample of the open interval */
+	liveSampleMaxAge    = 90 * time.Second
 	liveWatchedInterval = 5 * time.Second
 	liveWatchTimeout    = 15 * time.Second
 )
@@ -174,8 +176,12 @@ livePriceTick is one turn of the live poller: a real lookup on the active
 	the standby's ping or its five-minute lookup.
 */
 func livePriceTick() {
-	if _, _, err := refreshPriceNow(); err != nil {
+	doc, age, err := refreshPriceNow()
+	if err != nil {
 		fmt.Printf("[price] live refresh failed: %v\n", err)
+	} else if serr := archiveLiveQuote(chainDB, time.Now(), doc, age); serr != nil {
+		/* a chart row failing must not stop the live quote */
+		fmt.Printf("[price] chain sample: %v\n", serr)
 	}
 	if len(rpcEndpoints) > 0 && !strings.EqualFold(strings.TrimSpace(os.Getenv("PRICE_RPC")), "off") {
 		rpcLivePool.tendStandby()
