@@ -59,6 +59,13 @@ func TestBittensorFiveMinuteFetchKeepsOnlyTheAskedWindow(t *testing.T) {
 				"close_price_usd": 1.0, "closed": true, "final": true,
 			})
 		}
+		/* one row stamped a second off the grid inside the asked window: it has
+		   to reach offGridRow as a malformed answer, not vanish in the cut */
+		rows = append(rows, map[string]any{
+			"open_at":        hour.Add(30*time.Minute + time.Second).Format(time.RFC3339),
+			"open_price_usd": 1.0, "high_price_usd": 1.1, "low_price_usd": 0.9,
+			"close_price_usd": 1.0, "closed": true, "final": true,
+		})
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": rows})
 	}))
 	defer srv.Close()
@@ -76,12 +83,28 @@ func TestBittensorFiveMinuteFetchKeepsOnlyTheAskedWindow(t *testing.T) {
 	if q.Get("from_time") != hour.Format(time.RFC3339) || q.Get("to_time") != hour.Add(time.Hour).Format(time.RFC3339) {
 		t.Fatalf("asked %s..%s, want the hour around the gap", gotFrom, gotTo)
 	}
-	if len(res.Candles) != 3 {
-		t.Fatalf("candles = %d, want the three slots the window asked for", len(res.Candles))
+	/* the three slots asked for, plus the off-grid row the span keeps so the
+	   caller can reject the answer instead of recording a no-row check */
+	if len(res.Candles) != 4 {
+		t.Fatalf("candles = %d, want the three slots plus the off-grid row", len(res.Candles))
 	}
+	offGrid := false
 	for _, c := range res.Candles {
-		if c.T < w.From || c.T > w.To {
-			t.Fatalf("candle at %d is outside the asked window %d..%d", c.T, w.From, w.To)
+		if c.T == w.To+1 {
+			offGrid = true
+			continue
+		}
+		if c.T < w.From || c.T >= w.To+w.Step {
+			t.Fatalf("candle at %d is outside the asked span %d..%d", c.T, w.From, w.To+w.Step)
+		}
+	}
+	if !offGrid {
+		t.Fatal("the off-grid row inside the window was dropped: the fill would record a no-row check")
+	}
+	/* the padding after the last start is still cut away */
+	for _, c := range res.Candles {
+		if c.T > w.To && c.T != w.To+1 {
+			t.Fatalf("candle at %d survived from the padding", c.T)
 		}
 	}
 }

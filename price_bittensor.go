@@ -274,8 +274,12 @@ func fetchBittensorAIWindow(client *http.Client, key string, w fillWindow, ask f
 	}
 	sourceTelemetry.record("rest:bittensor.ai", sanitizeHost(bittensorAIBaseURL), "api", dur, nil, now)
 	/* the request covered the padded bucket; the caller's window decides what
-	   counts as an answer, so rows from the padding are dropped here */
-	in := func(ts int64) bool { return ts >= w.From && ts <= w.To }
+	   counts as an answer, so rows from the padding are dropped here. The span
+	   keeps the interval after the last start: a row stamped a second off the
+	   grid inside the window must reach offGridRow as a malformed answer, not
+	   be dropped here as if the source had answered nothing. */
+	last := w.To + w.Step
+	in := func(ts int64) bool { return ts >= w.From && ts < last }
 	candles := make([]priceCandle, 0, len(p.Candles))
 	for _, c := range p.Candles {
 		if in(c.T) {
