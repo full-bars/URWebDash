@@ -653,3 +653,63 @@ func TestProvisionalRefreshStorageFailureIsReportedAfterStoredRows(t *testing.T)
 		t.Fatalf("the gap bucket in the archive: %d rows, %v", n, err)
 	}
 }
+
+// A gap store failure and a provisional refresh failure in the same fill are
+// two distinct local faults. The refresh must not replace the first: both stay
+// on the returned error, so the warmer status cannot lose the gap failure that
+// came before it.
+func TestGapAndRefreshStoreFailuresAreBothReported(t *testing.T) {
+	tf := "30m"
+	step := taoCandleSteps[tf]
+	now := time.Date(2026, 11, 29, 11, 50, 0, 0, time.UTC)
+	last := (now.Unix()/step)*step - step
+	missingSlot := last - 5*step
+	db := taoTestDB(t)
+	dueSlot := seedProvisionalWindow(t, db, tf, now, missingSlot)
+	/* each fault names the statement it refused, so the returned error shows
+	   whether the second one hid the first */
+	for _, trg := range []struct {
+		slot, msg string
+	}{{fmt.Sprint(missingSlot), "gap write refused"}, {fmt.Sprint(dueSlot), "refresh write refused"}} {
+		if _, err := db.Exec(fmt.Sprintf(`CREATE TRIGGER deny_%s BEFORE INSERT ON tao_price_candles
+			WHEN NEW.ts = %s BEGIN SELECT RAISE(ABORT, '%s'); END`, trg.msg[:3], trg.slot, trg.msg)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := 0
+	src := taoHistorySource{
+		ID: "cg:ohlc", Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+		Kind: taoKindOHLC, Verified: true, ClosedFinal: true, PerMinLimit: 30, MaxSlotsPerCall: 10,
+		SupportsTF: func(string) bool { return true },
+		Fetch: func(client *http.Client, gotTF string, gotStep int64, missing []int64, at time.Time, admit func() error) ([]taoCandle, time.Duration, error) {
+			if err := admit(); err != nil {
+				return nil, 0, err
+			}
+			calls++
+			slot := missingSlot
+			if calls > 1 {
+				slot = dueSlot
+			}
+			return []taoCandle{{
+				T: slot, Timeframe: gotTF, Source: sourceCoinGecko, Endpoint: taoEndpointCoinGeckoOHLC,
+				Kind: taoKindOHLC, Open: 100, High: 102, Low: 99, Close: 100.3,
+				FetchedAt: at.Unix(), Granularity: gotStep,
+			}}, 0, nil
+		},
+	}
+	_, err := fillTaoTimeframe(db, nil, []taoHistorySource{src}, tf, now)
+	if err == nil {
+		t.Fatal("fill returned no error")
+	}
+	if !errors.Is(err, errTaoStoreFailed) {
+		t.Fatalf("fill err = %v, want it marked as a local store failure", err)
+	}
+	for _, want := range []string{"gap write refused", "refresh write refused"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("fill err = %v, want %q preserved in the joined local failure", err, want)
+		}
+	}
+	if _, _, fail := taoHistState.getAttempts(tf); !strings.Contains(fail, "gap write refused") || !strings.Contains(fail, "refresh write refused") {
+		t.Fatalf("fill status failure = %q, want both local faults named", fail)
+	}
+}

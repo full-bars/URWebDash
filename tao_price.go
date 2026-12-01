@@ -2725,8 +2725,10 @@ func fillTaoTimeframe(db *sql.DB, client *http.Client, sources []taoHistorySourc
 	if rerr != nil {
 		if errors.Is(rerr, errTaoReserveFailed) || errors.Is(rerr, errTaoStoreFailed) {
 			/* a local read or write failed: the provider did not answer
-			   this, so the fill reports it even with rows stored */
-			localErr = rerr
+			   this, so the fill reports it even with rows stored. A gap
+			   write may already have failed this fill, and the refresh
+			   fault joins it rather than hiding which one came first */
+			localErr = errors.Join(localErr, rerr)
 		} else {
 			lastErr = rerr
 		}
