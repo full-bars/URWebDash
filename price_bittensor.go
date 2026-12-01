@@ -24,6 +24,46 @@ import (
 /* the candles endpoint for subnet 25; a variable so tests can use a fixture server */
 var bittensorAIBaseURL = "https://api.bittensor.ai/api/v2/subnets/25/candles"
 
+/*
+bittensorBucket is the widest boundary the candles API accepts for a
+
+	timeframe: it answers 5m and 1h requests only on hour boundaries, and the
+	coarser intervals on their own boundary.
+*/
+func bittensorBucket(tf string) int64 {
+	switch tf {
+	case "5m", "1h":
+		return 3600
+	case "4h":
+		return 14400
+	case "1d":
+		return 86400
+	}
+	return 0
+}
+
+/*
+bittensorAskWindow pads a fill window out to the buckets the API accepts,
+
+	so a 5m gap is asked as the hour that contains it. The caller still keeps
+	only the rows its own window asked for.
+*/
+func bittensorAskWindow(w fillWindow) fillWindow {
+	b := bittensorBucket(w.TF)
+	if b <= 0 || w.Step <= 0 {
+		return w
+	}
+	from := w.From - ((w.From%b)+b)%b
+	endExclusive := w.To + w.Step
+	if r := endExclusive % b; r != 0 {
+		endExclusive += b - r
+	}
+	if endExclusive-from < w.Step {
+		endExclusive = from + w.Step
+	}
+	return fillWindow{TF: w.TF, Step: w.Step, From: from, To: endExclusive - w.Step}
+}
+
 /* flexNum reads a JSON number or a numeric string; null stays unset */
 type flexNum struct {
 	v  float64
@@ -181,11 +221,18 @@ fetchBittensorAIWindow asks for one window only: from_time is the first
 	missing interval start and to_time (exclusive) is the end of the last one.
 */
 func fetchBittensorAIWindow(client *http.Client, key string, w fillWindow, ask func() error, now time.Time) (fillResult, error) {
+	/* the candles API answers only requests whose from_time and to_time sit on
+	   its own bucket boundaries: an hour for the 5m and 1h intervals, the
+	   interval itself above that. A 5m gap therefore has to be asked as the
+	   whole hour around it, or the request is refused with INVALID_WINDOW and
+	   the gap never fills. Ask the padded bucket, then keep only the rows the
+	   caller's own window asked for. */
+	askW := bittensorAskWindow(w)
 	q := url.Values{}
 	q.Set("interval", w.TF)
-	q.Set("from_time", time.Unix(w.From, 0).UTC().Format(time.RFC3339))
-	q.Set("to_time", time.Unix(w.To+w.Step, 0).UTC().Format(time.RFC3339))
-	q.Set("limit", strconv.Itoa(w.slots()))
+	q.Set("from_time", time.Unix(askW.From, 0).UTC().Format(time.RFC3339))
+	q.Set("to_time", time.Unix(askW.To+askW.Step, 0).UTC().Format(time.RFC3339))
+	q.Set("limit", strconv.Itoa(askW.slots()))
 	req, err := http.NewRequest(http.MethodGet, bittensorAIBaseURL+"?"+q.Encode(), nil)
 	if err != nil {
 		return fillResult{}, err
@@ -226,5 +273,26 @@ func fetchBittensorAIWindow(client *http.Client, key string, w fillWindow, ask f
 		return fillResult{}, err
 	}
 	sourceTelemetry.record("rest:bittensor.ai", sanitizeHost(bittensorAIBaseURL), "api", dur, nil, now)
-	return fillResult{Candles: p.Candles, Pending: p.Pending, Rejected: p.Rejected}, nil
+	/* the request covered the padded bucket; the caller's window decides what
+	   counts as an answer, so rows from the padding are dropped here */
+	in := func(ts int64) bool { return ts >= w.From && ts <= w.To }
+	candles := make([]priceCandle, 0, len(p.Candles))
+	for _, c := range p.Candles {
+		if in(c.T) {
+			candles = append(candles, c)
+		}
+	}
+	pending := make([]int64, 0, len(p.Pending))
+	for _, ts := range p.Pending {
+		if in(ts) {
+			pending = append(pending, ts)
+		}
+	}
+	rejected := make([]int64, 0, len(p.Rejected))
+	for _, ts := range p.Rejected {
+		if in(ts) {
+			rejected = append(rejected, ts)
+		}
+	}
+	return fillResult{Candles: candles, Pending: pending, Rejected: rejected}, nil
 }
