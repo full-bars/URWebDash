@@ -22,6 +22,36 @@ import (
 	"time"
 )
 
+/*
+epochHead is the block the open epoch has reached.
+
+	The live quote's block is used when it sits inside the epoch: it is a real
+	read, and the estimate below drifts whenever the coordinator has not yet
+	listed the previous epoch (its end_millis is the anchor, and with no row the
+	estimate would pin the head at the start block and show 0%). Otherwise the
+	head is estimated from the previous epoch's end time and the block time.
+*/
+func epochHead(sn snEpoch, epochs []epochView, liveBlock int64, now time.Time, blockSeconds int64) int64 {
+	if liveBlock >= sn.StartBlock && liveBlock <= sn.Finalize {
+		return liveBlock
+	}
+	startMs := now
+	for _, e := range epochs {
+		if e.Epoch == sn.Epoch-1 && e.EndMillis > 0 {
+			startMs = time.UnixMilli(e.EndMillis)
+			break
+		}
+	}
+	elapsed := now.Sub(startMs)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	if blockSeconds <= 0 {
+		return sn.StartBlock
+	}
+	return sn.StartBlock + int64(elapsed.Seconds())/blockSeconds
+}
+
 type dashEpoch struct {
 	Known           bool    `json:"known"` // false when no epoch row exists
 	N               int64   `json:"n"`
@@ -315,21 +345,13 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 		if end == 0 {
 			end = sn.earningEndBlock()
 		}
-		startMs := time.Now()
-		/* anchor to the epoch before the live one: the newest stored row may be
-		   the open epoch, whose end_millis is in the future, which would pin the
-		   estimate at the start block */
-		for _, e := range epochs {
-			if e.Epoch == sn.Epoch-1 && e.EndMillis > 0 {
-				startMs = time.UnixMilli(e.EndMillis)
-				break
-			}
+		/* the live quote already reads a block on every poll: it is the head,
+		   and it is the only figure here that is not an estimate */
+		liveBlock := int64(0)
+		if doc, _, ok := peekPrice(); ok {
+			liveBlock = doc.Block
 		}
-		elapsed := time.Since(startMs)
-		if elapsed < 0 {
-			elapsed = 0
-		}
-		head := sn.StartBlock + int64(elapsed.Seconds())/blockSeconds
+		head := epochHead(sn, epochs, liveBlock, time.Now(), blockSeconds)
 		left := end - head
 		if left < 0 {
 			left = 0
