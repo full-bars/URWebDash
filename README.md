@@ -15,6 +15,10 @@ Self-hosted wallet and payout stats dashboard for [URnetwork](https://ur.io) pro
 - Payout Report page: points, share, served bytes and reported alpha per epoch, with the finalizing epoch marked, the alpha price and value when the amount was first reported (newest completed interval, not the on-chain payout price), and CSV or JSON download
 - Persistent price archive: every completed alpha price interval the dashboard fetches is kept in SQLite (`GET /api/price-archive`), with a long-term price chart and CSV download on the Payout Report page
 - Markets page: SN25 alpha quote strip, a chart of the price at each interval end from the price archive with 1h to all-time ranges, aligned pool volume, keyboard interval readout and CSV export of the selected range
+- Markets views: Close, Price Range, Move Tape and Live Quotes, with the same range control, readout and CSV export in each
+- Graph styles: Terminal candles with a volume lane and price profile, Heatmap, Pulse for recorded live quotes, and Compare for SN25 alpha against TAO/USD on one time axis
+- Sources page: stored status and latency for the configured RPC endpoints and REST providers, read from their real requests. It makes no probe request when the page opens
+- TAO/USD history on the Markets page, with the same ranges and source labels as SN25, and a held-quote overlay that names the age of the last quote and when it was read. The live tail and overlay appear only in Live Quotes on the 1H window
 - Trade mix: buy and sell transaction counts per rolling pool window, stored about once a minute in SQLite (`GET /api/trade-flow`), with a chart of the stored snapshots on the Markets page
 - Price sources: the price archive keeps bittensor.ai, Taostats and GeckoTerminal intervals side by side and labels each row with its source. The two keyed sources are optional and use this install's own keys (see [Price sources and API keys](#price-sources-and-api-keys)). Markets adds a 90-day range in 4-hour intervals
 - Live quote from the chain (`bittensor-rpc`): the dashboard keeps two WebSockets open to distinct public Bittensor RPC endpoints and alternates reads of the runtime's SN25 alpha price in TAO, converted to USD with the CoinGecko TAO rate. It polls every 30 seconds while idle and every 5 seconds while Markets is visible. Endpoints are ranked by health and cached `system_health` latency. When either endpoint fails or is rate limited, the other answers on the same refresh, and a replacement connects in the background. A rate-limited endpoint rests for its `Retry-After`, else 60 seconds, and a failing one for 5 minutes. When no endpoint answers, the GeckoTerminal quote is used. Each quote is drawn as a live tail after the last stored interval and is not stored as a candle. The quote readout and the Markets CSV name the endpoint, for example `Source: bittensor-rpc (openTensor archive)` or `Source: taostats-rpc`. `PRICE_RPC=off` turns it off
@@ -217,6 +221,10 @@ Environment variables:
 | `HOST` | `127.0.0.1` | Listen address. Inside Docker set `0.0.0.0`; exposure is controlled by the port mapping |
 | `EPOCH_FIRST_V2` | `4` | First SN25 epoch that settled under the v2 payout model. Epochs at or after it are labelled `v2`, earlier ones `v1` |
 | `COINGECKO_API_KEY` | *(unset)* | Optional CoinGecko demo key for the TAO/USD history on the Markets page. Unkeyed requests work but share CoinGecko's public rate limit |
+| `BITTENSOR_AI_API_KEY` | *(unset)* | Optional SN25 price-history key for bittensor.ai. Per install: never share one key between installs. Without it the archive uses Taostats or GeckoTerminal |
+| `TAOSTATS_API_KEY` | *(unset)* | Optional Taostats key for SN25 and TAO/USD history. Its calls on both paths share the published 5-a-minute limit |
+| `BITTENSOR_AI_REFRESH` | *(unset)* | Set to `1` to ask bittensor.ai again after it refused this install's key (HTTP 401, 403 or a Cloudflare block). The per-minute and daily limits still hold |
+| `TAOSTATS_REFRESH` | *(unset)* | Set to `1` to ask Taostats again after a refusal. The per-minute and daily limits still hold |
 | `PRICE_RPC` | `on` | Set to `off` to skip the live chain quote; Markets then shows the GeckoTerminal pool quote |
 | `BT_RPC_URL` | `https://entrypoint-finney.opentensor.ai:443` | Bittensor RPC endpoint for on-chain wallet and alpha reads |
 
@@ -305,6 +313,13 @@ command that deletes only today's rows that sit on neither the configured grid n
 | Endpoint | Returns |
 |---|---|
 | `GET /api/dash-data` | Live epoch geometry, wallet balances, all-time points, alpha status, prices, and traffic metrics |
+| `GET /api/price-archive` | Stored SN25 price intervals, coverage per source and the missing intervals |
+| `GET /api/price-history` | Stored price history for one timeframe |
+| `GET /api/price-live` | The live chain quote and its held state |
+| `GET /api/tao-archive` | Stored TAO/USD intervals, coverage per source and the missing intervals |
+| `GET /api/tao-live` | The live TAO/USD quote |
+| `GET /api/trade-flow` | Stored trade-mix snapshots for the rolling pool windows |
+| `GET /api/sources-status` | Stored status and latency for each configured RPC endpoint and REST provider |
 | `GET /api/webhook-style` | Active webhook notification layout |
 | `POST /api/webhook-style` | Persist a new webhook notification layout |
 
