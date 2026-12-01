@@ -1,3 +1,22 @@
+# v0.0.30
+
+This release fills the 5 minute view. The keyed source that carries every interval can be asked for it now, and the request allowance no longer runs out before the live ranges are served.
+
+### Markets
+
+- bittensor.ai refuses any window that does not end on the hour, so a 5 minute gap asked as itself was refused every time and the view fell back to GeckoTerminal, which only reports the slots that traded. The request is padded to the hour around the gap and the answer is cut back to the window that was asked for.
+- Each source has its own daily allowance, sized for every timeframe: bittensor.ai 48 requests a day and Taostats 12, both well under their published ceilings. The live ranges fill before the coarse backfill, so the daily and 4 hour windows can no longer spend the allowance the 5 minute view needs.
+- A row stamped a fraction off the interval grid inside the last interval is kept for validation instead of vanishing in the cut, so a malformed answer is reported rather than recorded as a missing interval.
+
+### Payout report
+
+- The finalizing row is the closed epoch that is waiting to settle. It no longer shows the running epoch, which happened because the coordinator numbers the block epoch one ahead of the epoch its served figure belongs to.
+
+### Upgrade notes
+
+- No data migration is needed. Missing intervals fill on the next poll or page load.
+- Both keyed price sources stay optional, and the allowances apply only when a key is installed.
+
 # v0.0.29
 
 This release fixes the Payout Report showing the running epoch as finalizing.

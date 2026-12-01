@@ -2,6 +2,13 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
+## v0.0.30 - 2026-12-01
+
+### Fixed
+
+- The 5 minute Markets view was nearly empty. bittensor.ai refuses a window that does not end on the hour, so every 5 minute gap was refused and only GeckoTerminal's traded slots were stored. Gaps are asked as the hour around them now.
+- The daily allowance was four requests per source for every timeframe together, so the coarse backfill could spend it before the live ranges were asked. The allowance is per source now (bittensor.ai 48, Taostats 12) and the live ranges fill first.
+
 ## v0.0.29 - 2026-11-30
 
 ### Fixed
