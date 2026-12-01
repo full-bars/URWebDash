@@ -21,9 +21,26 @@ const tsKey = "tao-key:sig"
 /* raiseDailyBudget lifts the daily budget so only the minute budget is tested */
 func raiseDailyBudget(t *testing.T) {
 	t.Helper()
-	old := sourceDailyBudget
-	sourceDailyBudget = 1000
-	t.Cleanup(func() { sourceDailyBudget = old })
+	setDailyCap(t, sourceBittensorAI, 1000)
+	setDailyCap(t, sourceTaostats, 1000)
+}
+
+/*
+setDailyCap overrides one source's daily allowance for a test, and restores
+
+	it when the test ends
+*/
+func setDailyCap(t *testing.T, source string, n int) {
+	t.Helper()
+	old, had := sourceDailyBudget[source]
+	sourceDailyBudget[source] = n
+	t.Cleanup(func() {
+		if had {
+			sourceDailyBudget[source] = old
+			return
+		}
+		delete(sourceDailyBudget, source)
+	})
 }
 
 func logRequests(t *testing.T, db *sql.DB, source string, at time.Time, n int) {

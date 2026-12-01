@@ -28,8 +28,12 @@ import (
 /* the interval starts the archive should hold, per timeframe (the Markets ranges) */
 var coverageSlots = map[string]int{"5m": 288, "1h": 168, "4h": 540, "1d": 365}
 
-/* timeframes in fill order: coarse first, so one request covers the most time */
-var coverageOrder = []string{"1d", "4h", "1h", "5m"}
+/*
+timeframes in fill order: the live ranges first, so the view the page opens
+
+	is served before the coarse backfill spends the rest of the allowance
+*/
+var coverageOrder = []string{"5m", "1h", "4h", "1d"}
 
 /*
 coverageGrace keeps the newest closed intervals out of the gap list for a

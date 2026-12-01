@@ -143,6 +143,7 @@ func TestGapFillDoesNotRecordAnOffGridAnswerAsNoRow(t *testing.T) {
 // one request left, a daily gap whose first window holds only a rejected start
 // must not outrank the untried start in its second window.
 func TestGapFillRanksTheCappedWindowNotTheWholeGap(t *testing.T) {
+	setDailyCap(t, sourceBittensorAI, 4)
 	dailyAndHourlyWindow(t)
 	db := priceArchiveDB(t)
 	first := firstDaily(t)
@@ -157,7 +158,7 @@ func TestGapFillRanksTheCappedWindowNotTheWholeGap(t *testing.T) {
 	/* the older daily start was rejected, the newer one was never answered for */
 	noteSlotRejections(db, sourceBittensorAI, "1d", []int64{slotD(0)}, keysNow.Add(-time.Hour))
 	/* one request is left in the allowance */
-	for i := 0; i < sourceDailyBudget-1; i++ {
+	for i := 0; i < sourceDailyCap(sourceBittensorAI)-1; i++ {
 		if _, err := db.Exec(`INSERT INTO price_source_requests (source, at) VALUES (?, ?)`,
 			sourceBittensorAI, keysNow.Unix()); err != nil {
 			t.Fatal(err)
@@ -189,6 +190,7 @@ func TestGapFillRanksTheCappedWindowNotTheWholeGap(t *testing.T) {
 // the scan is not work: the next source must not rank the original gap as
 // untried and spend its last request on the start it already rejected.
 func TestGapFillReranksAfterAnotherSourceChangesTheGap(t *testing.T) {
+	setDailyCap(t, sourceBittensorAI, 4)
 	dailyAndHourlyWindow(t)
 	db := priceArchiveDB(t)
 	first := firstDaily(t)
@@ -202,7 +204,7 @@ func TestGapFillReranksAfterAnotherSourceChangesTheGap(t *testing.T) {
 	   untried for it */
 	noteSlotRejections(db, sourceBittensorAI, "1d", []int64{slotD(0)}, keysNow.Add(-time.Hour))
 	/* one request is left for the source under test */
-	for i := 0; i < sourceDailyBudget-1; i++ {
+	for i := 0; i < sourceDailyCap(sourceBittensorAI)-1; i++ {
 		if _, err := db.Exec(`INSERT INTO price_source_requests (source, at) VALUES (?, ?)`,
 			sourceBittensorAI, keysNow.Unix()); err != nil {
 			t.Fatal(err)
@@ -306,11 +308,12 @@ func TestGapFillChecksTheGridToTheEndOfTheLastInterval(t *testing.T) {
 // when another fill changes the next window and the plan is rebuilt, the rest
 // of the allowance must reach the window this run has not tried yet.
 func TestGapFillDoesNotAskARequestedWindowTwiceInOneRun(t *testing.T) {
+	setDailyCap(t, sourceBittensorAI, 4)
 	hourlyWindow(t)
 	db := priceArchiveDB(t)
 	storeHours(t, db, allButHours(5, 7, 9)...)
 	/* two requests are left in the allowance */
-	for i := 0; i < sourceDailyBudget-2; i++ {
+	for i := 0; i < sourceDailyCap(sourceBittensorAI)-2; i++ {
 		logRequests(t, db, sourceBittensorAI, keysNow, 1)
 	}
 	var asked []int64

@@ -89,6 +89,7 @@ func TestCoverageScansRejectUnservableCandle(t *testing.T) {
 // source's small daily allowance ahead of a later start the source has never
 // answered for: once the allowance renews, the untried gap is asked first.
 func TestGapFillAsksUntriedStartsBeforeRejectedOnes(t *testing.T) {
+	setDailyCap(t, sourceBittensorAI, 4)
 	hourlyWindow(t)
 	db := priceArchiveDB(t)
 	/* four older one-hour gaps the source rejects, and one it can fill */
@@ -180,6 +181,7 @@ func TestGapOrderPutsUntriedAndOldestRejectionsFirst(t *testing.T) {
 // few rejected daily gaps cannot spend the whole daily allowance before an
 // untried hourly gap is reached.
 func TestGapFillRanksRejectedWorkAcrossTimeframes(t *testing.T) {
+	setDailyCap(t, sourceBittensorAI, 4)
 	os, oo := coverageSlots, coverageOrder
 	coverageSlots = map[string]int{"1d": 7, "1h": 24}
 	coverageOrder = []string{"1d", "1h"}
@@ -200,6 +202,8 @@ func TestGapFillRanksRejectedWorkAcrossTimeframes(t *testing.T) {
 		t.Fatal(err)
 	}
 	storeHours(t, db, allButHours(3)...)
+	/* four requests a day is the allowance this scenario reasons about */
+	setDailyCap(t, sourceBittensorAI, 4)
 	/* the source rejected all four daily gaps, the lowest slot longest ago */
 	for n := 0; n < 4; n++ {
 		noteSlotRejections(db, sourceBittensorAI, "1d", []int64{slotD(2 * n)},
@@ -222,12 +226,12 @@ func TestGapFillRanksRejectedWorkAcrossTimeframes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if run.Requests != sourceDailyBudget {
+	if run.Requests != sourceDailyCap(sourceBittensorAI) {
 		t.Fatalf("requests = %d, want the whole daily allowance spent", run.Requests)
 	}
 	/* the untried hourly gap is asked first, whatever the coarse timeframe
 	   holds, and the rest of the allowance goes to the oldest rejections */
-	if len(asked) != sourceDailyBudget || asked[0] != slotH(3) {
+	if len(asked) != sourceDailyCap(sourceBittensorAI) || asked[0] != slotH(3) {
 		t.Fatalf("asked %v, want the untried hourly gap first", asked)
 	}
 	want := map[int64]bool{slotH(3): true, slotD(0): true, slotD(2): true, slotD(4): true}
