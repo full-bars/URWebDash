@@ -1180,6 +1180,10 @@ func serveHTTP(port string) {
 	/* keep live quotes moving on the warm pooled sockets, faster while the
 	   visible Markets page sends heartbeats */
 	go runLivePricePoll()
+	if marketCapEnabled() {
+		/* the pool document is the only source of the supply figures */
+		go runMarketCapRefresh()
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/update", updates.handle)
