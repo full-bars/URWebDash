@@ -364,3 +364,37 @@ func TestServedPendingUnkeyedNewestSkipsTheOpenEpoch(t *testing.T) {
 		t.Fatalf("payload pending = %+v, want epoch 12", payload.Pending)
 	}
 }
+
+// The live coordinator numbers the block epoch one ahead of the epoch its
+// served figure belongs to (block epoch 9 while the open epoch's figure is 8).
+// Bounding the candidates by the block number made the OPEN epoch the
+// finalizing row; the epoch the figure belongs to decides what is closed.
+func TestServedPendingBoundByPayloadEpochNotBlockEpoch(t *testing.T) {
+	db := servedTestDB(t)
+	openStart := pendEnd
+	openEnd := pendEnd + 2*time.Hour.Milliseconds()
+	/* the reading that carries closed epoch 12 names block epoch 13, one ahead */
+	if _, err := db.Exec(`INSERT INTO block_samples
+		(as_of_millis, block_number, block_start_millis, block_end_millis, block_epoch, block_bytes,
+		 epoch, epoch_bytes, epoch_start_millis, epoch_end_millis, fetched_at)
+		VALUES (?, 5, 1000, 2000, 13, ?, 12, ?, ?, ?, 'x')`,
+		pendT0.UnixMilli(), 30*gb, pendLastBytes, pendStart, pendEnd); err != nil {
+		t.Fatal(err)
+	}
+	/* the newest reading is the OPEN epoch 13, whose block epoch is 14 */
+	last := pendT0.Add(3 * time.Hour)
+	if _, err := db.Exec(`INSERT INTO block_samples
+		(as_of_millis, block_number, block_start_millis, block_end_millis, block_epoch, block_bytes,
+		 epoch, epoch_bytes, epoch_start_millis, epoch_end_millis, epoch_as_of_millis, fetched_at)
+		VALUES (?, 6, 1000, 2000, 14, ?, 13, ?, ?, ?, ?, 'x')`,
+		last.UnixMilli(), 3*gb, 2*gb, openStart, openEnd, last.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	p, err := buildServedPayload(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Pending == nil || p.Pending.Epoch != 12 || p.Pending.Bytes != pendLastBytes {
+		t.Fatalf("pending = %+v, want closed epoch 12, never the open epoch 13", p.Pending)
+	}
+}
