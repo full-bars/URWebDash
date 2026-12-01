@@ -1184,6 +1184,18 @@ func serveHTTP(port string) {
 		/* the pool document is the only source of the supply figures */
 		go runMarketCapRefresh()
 	}
+	if chainSamplingEnabled(chainDB) {
+		/* the sampler only runs while this process does: fill what a restart
+		   and an upgrade left out, from the chain's own past state */
+		go func() {
+			n, berr := runChainBackfill(chainDB, time.Now)
+			if berr != nil {
+				fmt.Printf("[price] chain backfill: %v\n", berr)
+			} else if n > 0 {
+				fmt.Printf("[price] chain backfill: %d five-minute candles\n", n)
+			}
+		}()
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/update", updates.handle)

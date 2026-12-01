@@ -3284,7 +3284,7 @@ function renderPrice(){
   set('alpha-mcap',haveQuote?money(p.marketCapUsd,0):'—');
   set('tao-price',haveQuote?money(p.taoUsd,2):'—');
   set('bt-alpha-src','Source: '+(haveQuote&&(p.source||'—')||'—'));
-  set('bt-mcap-src','Source: '+(haveQuote&&p.marketCapUsd!=null?(p.source||'geckoterminal pool 0-25'):'unavailable from source'));
+  set('bt-mcap-src','Source: '+(haveQuote&&p.marketCapUsd!=null?((p.supplySource||p.source)||'geckoterminal pool 0-25'):'unavailable from source'));
   set('bt-tao-src','Source: '+(haveQuote?(p.taoUsdSource||p.source||'—'):'—'));
   const cur=(typeof currency==='string'&&currency)?currency:'USD';
   set('bt-fx-src','FX ('+cur+'): '+(cur==='USD'?'USD native':'coingecko'));
@@ -5422,7 +5422,7 @@ function mkStrip(){
   const ch=have&&typeof p.change24h==='number'&&isFinite(p.change24h)?p.change24h:null;
   const chEl=mkSet('mk-chg',ch==null?'—':(ch>=0?'+':'')+ch.toFixed(2)+'%');
   if(chEl) chEl.className='mk-v'+(ch==null?'':ch>=0?' up':' down');
-  mkSet('mk-chg-src','Source: '+(ch!=null?(p.source||'geckoterminal pool 0-25'):have&&p.sourceFamily==='bittensor-rpc'?'not reported by chain RPC':'—'));
+  mkSet('mk-chg-src','Source: '+(ch!=null?((p.supplySource||p.source)||'geckoterminal pool 0-25'):have&&p.sourceFamily==='bittensor-rpc'?'not reported by chain RPC':'—'));
   const s=mkSession(mkNow());
   mkSet('mk-hi',mkUsd(s.hi)); mkSet('mk-lo',mkUsd(s.lo));
   mkSet('mk-hilo-sub',MK.hiloErr||(MK.arch['1h']===undefined?'Last 24h of stored hourly intervals':

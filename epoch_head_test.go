@@ -156,3 +156,57 @@ func TestEpochNoteSaysNothingWithoutHistory(t *testing.T) {
 		t.Fatalf("note = %q, want none when the history was not read", note)
 	}
 }
+
+// The block time is measured from two served-bytes samples, not assumed.
+func TestServedBlockSecondsMeasuresTheChain(t *testing.T) {
+	db := testDB(t)
+	if err := ensureServedSchema(db); err != nil {
+		t.Fatalf("served schema: %v", err)
+	}
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	insert := func(block int64, asOf time.Time) {
+		t.Helper()
+		if _, err := db.Exec(`INSERT INTO block_samples
+			(as_of_millis, block_number, block_bytes, fetched_at) VALUES (?, ?, 0, '')`,
+			asOf.UnixMilli(), block); err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+	}
+	// 300 blocks in one hour: 12s each
+	insert(1_000_000, now.Add(-time.Hour))
+	insert(1_000_300, now)
+	if got := servedBlockSeconds(db, now); got != 12 {
+		t.Fatalf("block seconds = %d, want 12", got)
+	}
+	// 600 blocks in one hour: 6s each, the low edge of the plausible range
+	if _, err := db.Exec(`UPDATE block_samples SET block_number = block_number * 2`); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if got := servedBlockSeconds(db, now); got != 6 {
+		t.Fatalf("block seconds = %d, want 6", got)
+	}
+	// a wild ratio falls back to the configured constant
+	if _, err := db.Exec(`UPDATE block_samples SET block_number = 1`); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if got := servedBlockSeconds(db, now); got != blockSeconds {
+		t.Fatalf("block seconds = %d, want the fallback %d", got, blockSeconds)
+	}
+}
+
+// One sample cannot measure a rate: the constant stands.
+func TestServedBlockSecondsNeedsTwoSamples(t *testing.T) {
+	db := testDB(t)
+	if err := ensureServedSchema(db); err != nil {
+		t.Fatalf("served schema: %v", err)
+	}
+	now := time.Now()
+	if _, err := db.Exec(`INSERT INTO block_samples
+		(as_of_millis, block_number, block_bytes, fetched_at) VALUES (?, 1, 0, '')`,
+		now.UnixMilli()); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	if got := servedBlockSeconds(db, now); got != blockSeconds {
+		t.Fatalf("block seconds = %d, want the fallback %d", got, blockSeconds)
+	}
+}

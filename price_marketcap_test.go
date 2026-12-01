@@ -11,12 +11,18 @@ func seedMarketCap(t *testing.T, mc, fdv float64, at time.Time) {
 	t.Helper()
 	marketCapCache.mu.Lock()
 	oldMC, oldFDV, oldAt, oldOK := marketCapCache.mc, marketCapCache.fdv, marketCapCache.at, marketCapCache.ok
+	oldChg, oldChgSet := marketCapCache.chg, marketCapCache.chgSet
+	oldSource := marketCapCache.source
 	marketCapCache.mc, marketCapCache.fdv = mc, fdv
+	marketCapCache.chg, marketCapCache.chgSet = 1.5, true
+	marketCapCache.source = "geckoterminal pool 0-25"
 	marketCapCache.at, marketCapCache.ok = at, mc > 0 || fdv > 0
 	marketCapCache.mu.Unlock()
 	t.Cleanup(func() {
 		marketCapCache.mu.Lock()
 		marketCapCache.mc, marketCapCache.fdv, marketCapCache.at, marketCapCache.ok = oldMC, oldFDV, oldAt, oldOK
+		marketCapCache.chg, marketCapCache.chgSet = oldChg, oldChgSet
+		marketCapCache.source = oldSource
 		marketCapCache.mu.Unlock()
 	})
 }
@@ -111,5 +117,28 @@ func TestRefreshMarketCapDoesNotRenewOnAnEmptyAnswer(t *testing.T) {
 	marketCapCache.mu.Unlock()
 	if !after.Equal(before) {
 		t.Fatalf("an empty answer renewed the cache time (%v -> %v)", before, after)
+	}
+}
+
+// The 24h change is a supply figure too: it is filled from the same document and
+// the same source is named, so the card never credits the chain for it.
+func TestWithMarketCapFillsTheChangeAndNamesTheSource(t *testing.T) {
+	seedMarketCap(t, 41_000_000, 44_000_000, time.Now())
+	doc := withMarketCap(priceDoc{AlphaUSD: 0.72})
+	if doc.Change24h == nil || *doc.Change24h != 1.5 {
+		t.Fatalf("change = %v, want the cached 1.5%%", doc.Change24h)
+	}
+	if doc.SupplySource != "geckoterminal pool 0-25" {
+		t.Fatalf("supply source = %q, want the pool document", doc.SupplySource)
+	}
+}
+
+// A quote that already carries the change is served as stored.
+func TestWithMarketCapKeepsAReportedChange(t *testing.T) {
+	seedMarketCap(t, 41_000_000, 44_000_000, time.Now())
+	chg := -2.25
+	doc := withMarketCap(priceDoc{AlphaUSD: 0.72, Change24h: &chg})
+	if doc.Change24h == nil || *doc.Change24h != -2.25 {
+		t.Fatalf("change = %v, want the quote's own -2.25", doc.Change24h)
 	}
 }

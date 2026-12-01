@@ -20,6 +20,8 @@ type marketCapState struct {
 	mu     sync.Mutex
 	mc     float64
 	fdv    float64
+	chg    float64
+	chgSet bool
 	source string
 	at     time.Time
 	ok     bool
@@ -49,6 +51,11 @@ func withMarketCap(doc priceDoc) priceDoc {
 		v := marketCapCache.fdv
 		doc.FDV = &v
 	}
+	if doc.Change24h == nil && marketCapCache.chgSet {
+		v := marketCapCache.chg
+		doc.Change24h = &v
+	}
+	doc.SupplySource = marketCapCache.source
 	return doc
 }
 
@@ -61,6 +68,7 @@ func refreshMarketCap() error {
 	a := pool.Data.Attributes
 	mc, mcOK := parseFloat(a.MarketCap)
 	fdv, fdvOK := parseFloat(a.FDV)
+	chg, chgOK := parseFloat(a.Change.H24)
 	fresh := false
 	marketCapCache.mu.Lock()
 	defer marketCapCache.mu.Unlock()
@@ -70,6 +78,9 @@ func refreshMarketCap() error {
 	if fdvOK && finite(fdv) && fdv > 0 {
 		marketCapCache.fdv, fresh = fdv, true
 	}
+	if chgOK && finite(chg) {
+		marketCapCache.chg, marketCapCache.chgSet, fresh = chg, true, true
+	}
 	if !fresh {
 		/* a response that carried neither figure refreshes nothing: renewing
 		   the timestamp would keep an old number on screen forever */
@@ -77,7 +88,7 @@ func refreshMarketCap() error {
 	}
 	marketCapCache.source = "geckoterminal pool 0-25"
 	marketCapCache.at = time.Now()
-	marketCapCache.ok = marketCapCache.mc > 0 || marketCapCache.fdv > 0
+	marketCapCache.ok = marketCapCache.mc > 0 || marketCapCache.fdv > 0 || marketCapCache.chgSet
 	return nil
 }
 

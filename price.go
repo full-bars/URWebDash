@@ -71,6 +71,9 @@ type priceDoc struct {
 	Block          int64   `json:"block,omitempty"`
 	AlphaTAO       float64 `json:"alpha_tao,omitempty"`
 	TAOUSDSource   string  `json:"tao_usd_source,omitempty"`
+	/* where the supply figures (market cap, FDV, 24h change) came from when the
+	   quote itself does not carry them */
+	SupplySource string `json:"supply_source,omitempty"`
 	/* why a preferred source was skipped for this quote, if one was */
 	Fallback string `json:"fallback,omitempty"`
 	/* the warm RPC pool at the time of the quote: active endpoint and standby,
