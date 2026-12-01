@@ -24,10 +24,10 @@ func TestDashboardRefresh(t *testing.T) {
 	lineStart := strings.LastIndex(indexHTML[:start], "\n") + 1
 	declaration := strings.Replace(indexHTML[lineStart:start+len(" D = __D__;")], "__D__", `{old:true}`, 1)
 	refresh := sliceBetween(t, indexHTML, "let dashPolling=", "setInterval(()=>{ if(!document.hidden) refreshDashData(); }")
-	runNode(t, node, declaration+`
+	runNodeAsync(t, node, declaration+`
 const document={hidden:false,getElementById(){return null}};
 let epLive=null, calls=[];
-const updateEpochSub=()=>calls.push('epoch'), renderPrice=()=>calls.push('price'), renderMountedTheme=()=>calls.push('theme');
+const updateEpochSub=()=>calls.push('epoch'), renderPrice=()=>calls.push('price'), renderMountedTheme=()=>{calls.push('theme');return false;}, renderPayoutReport=()=>calls.push('report'), renderMarkets=()=>calls.push('markets'), svFill=()=>calls.push('fill');
 let fail=false, warnings=0;
 console.warn=(...args)=>{if(args[0]!=='dashboard refresh failed') throw Error('wrong warning'); warnings++};
 const payload={epoch:{n:42,pct:10},epochs:[],points:{},wallet:{},alpha:{},legacy:{},traffic:{paidBytes:1,unpaidBytes:2}};
@@ -36,7 +36,7 @@ const fetch=async()=>{if(fail) throw Error('offline'); return {ok:true,json:asyn
 `+refresh+`
 (async()=>{
  await refreshDashData();
- if(D!==payload || calls.join(',')!=='epoch,price,theme') throw Error('data or renders not refreshed: '+JSON.stringify({D,calls}));
+ if(D!==payload || calls.join(',')!=='epoch,price,theme,report,markets,fill') throw Error('data or renders not refreshed: '+JSON.stringify({D,calls}));
  fail=true; await refreshDashData(); await refreshDashData();
  if(warnings!==1 || dashPolling) throw Error('failure streak not reported once');
  fail=false; await refreshDashData(); fail=true; await refreshDashData();
@@ -50,6 +50,7 @@ const fetch=async()=>{if(fail) throw Error('offline'); return {ok:true,json:asyn
  if(warnings!==3) throw Error('invalid data streak was not reported once');
  response=payload; await refreshDashData();
  if(dashRefreshFailed) throw Error('valid data did not clear failure streak');
+ console.log('__node_done__');
 })().catch(e=>{console.error(e);process.exitCode=1});`)
 }
 
@@ -68,11 +69,11 @@ func TestDashboardRefreshFailureNotice(t *testing.T) {
 		t.Skip("node not installed")
 	}
 	refresh := sliceBetween(t, indexHTML, "let dashPolling=", "setInterval(()=>{ if(!document.hidden) refreshDashData(); }")
-	runNode(t, node, `const old={old:true}; let D=old;
+	runNodeAsync(t, node, `const old={old:true}; let D=old;
 const notice={hidden:true};
 const document={hidden:false,getElementById(id){return id==='dash-refresh-warning'?notice:null}};
 let epLive=null, renders=0;
-const updateEpochSub=()=>renders++, renderPrice=()=>renders++, renderMountedTheme=()=>renders++;
+const updateEpochSub=()=>renders++, renderPrice=()=>renders++, renderMountedTheme=()=>renders++, renderPayoutReport=()=>renders++, renderMarkets=()=>renders++, svFill=()=>renders++;
 console.warn=()=>{};
 const payload={epoch:{n:42,pct:10},epochs:[],points:{},wallet:{},alpha:{},legacy:{},traffic:{}};
 let next;
@@ -98,5 +99,6 @@ const assert=(b,m)=>{if(!b)throw Error(m)};
   assert(notice.hidden,name+': notice not removed after recovery');
   assert(D===payload && !dashRefreshFailed,name+': recovery did not load data');
  }
+ console.log('__node_done__');
 })().catch(e=>{console.error(e);process.exitCode=1});`)
 }

@@ -125,6 +125,9 @@ func (b servedBlockWire) plausible() error {
 		return fmt.Errorf("current_block: no as_of_millis")
 	case b.BlockNumber <= 0:
 		return fmt.Errorf("current_block: no block_number")
+	case b.StartMillis <= 0:
+		/* a block with no window would key the partial week at 0 */
+		return fmt.Errorf("current_block: no start_millis")
 	case b.ServedByteCount < 0:
 		return fmt.Errorf("current_block: negative served_byte_count %d", b.ServedByteCount)
 	}
@@ -164,14 +167,14 @@ func storeServedSample(db *sql.DB, blk servedBlockWire, cur *servedEpochWire, no
 }
 
 // storeEpochServed records the per-epoch served bytes of finalized epochs.
-func storeEpochServed(db *sql.DB, acc epochAPIAccount) error {
-	for _, e := range acc.Epochs {
-		if e.ServedByteCount == nil || *e.ServedByteCount < 0 {
+func storeEpochServed(e txExecer, acc epochAPIAccount) error {
+	for _, x := range acc.Epochs {
+		if x.ServedByteCount == nil || *x.ServedByteCount < 0 {
 			continue
 		}
-		if _, err := db.Exec(`UPDATE epoch_stats SET served_bytes = ? WHERE epoch = ?`,
-			*e.ServedByteCount, e.Epoch); err != nil {
-			return fmt.Errorf("store epoch %d served bytes: %w", e.Epoch, err)
+		if _, err := e.Exec(`UPDATE epoch_stats SET served_bytes = ? WHERE epoch = ?`,
+			*x.ServedByteCount, x.Epoch); err != nil {
+			return fmt.Errorf("store epoch %d served bytes: %w", x.Epoch, err)
 		}
 	}
 	return nil
@@ -184,6 +187,13 @@ func ingestServed(db *sql.DB, acc epochAPIAccount, now time.Time) error {
 	if err := storeEpochServed(db, acc); err != nil {
 		return err
 	}
+	return ingestServedBlock(db, acc, now)
+}
+
+// ingestServedBlock stores the block reading of one response and runs the spike
+// check a new row gets. The epoch figures are not touched here: the epoch poll
+// commits them with its history and geometry.
+func ingestServedBlock(db *sql.DB, acc epochAPIAccount, now time.Time) error {
 	if acc.CurrentBlock == nil {
 		return nil
 	}
@@ -312,15 +322,47 @@ type servedPending struct {
 // servedPendingEpoch finds the newest sample of an epoch older than the block
 // the newest sample is in, and returns it when that epoch is not finalized.
 // AsOfMillis is the epoch's own as-of time. Rows stored before that was kept
-// fall back to the block's as-of time.
+// fall back to the block's as-of time. A newest sample whose block carries no
+// epoch falls back to the open epoch, and when the newest sample names no
+// epoch at all the most recent earlier reading that does bounds the query: the
+// open epoch's own row must never be selected as the one that is finalizing.
+// The candidates are also limited to the payload's own as-of time, so a poll
+// that writes a row for the open epoch while this reads cannot turn up as the
+// epoch that is finalizing. Only when no reading ever named an epoch is the
+// epoch filter dropped; the as-of bound always applies.
 func servedPendingEpoch(db *sql.DB, newest servedSample) (*servedPending, error) {
 	var p servedPending
 	var start, end sql.NullInt64
-	err := db.QueryRow(`SELECT epoch, epoch_bytes, COALESCE(epoch_as_of_millis, as_of_millis),
+	bound := newest.BlockEpoch
+	if bound <= 0 && newest.Epoch != nil {
+		bound = *newest.Epoch
+	}
+	if bound <= 0 {
+		/* the newest reading omits both epoch identifiers: use the most recent
+		   reading at or before it that carries one */
+		var prev sql.NullInt64
+		err := db.QueryRow(`SELECT CASE WHEN block_epoch > 0 THEN block_epoch ELSE epoch END
+			FROM block_samples
+			WHERE as_of_millis <= ? AND (block_epoch > 0 OR epoch IS NOT NULL)
+			ORDER BY as_of_millis DESC LIMIT 1`, newest.AsOfMillis).Scan(&prev)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if prev.Valid {
+			bound = prev.Int64
+		}
+	}
+	query := `SELECT epoch, epoch_bytes, COALESCE(epoch_as_of_millis, as_of_millis),
 		epoch_start_millis, epoch_end_millis
 		FROM block_samples
-		WHERE epoch IS NOT NULL AND epoch < ? AND epoch_bytes IS NOT NULL
-		ORDER BY as_of_millis DESC LIMIT 1`, newest.BlockEpoch).
+		WHERE epoch IS NOT NULL AND epoch_bytes IS NOT NULL AND as_of_millis <= ?`
+	args := []any{newest.AsOfMillis}
+	if bound > 0 {
+		query += ` AND epoch < ?`
+		args = append(args, bound)
+	}
+	query += ` ORDER BY as_of_millis DESC LIMIT 1`
+	err := db.QueryRow(query, args...).
 		Scan(&p.Epoch, &p.Bytes, &p.AsOfMillis, &start, &end)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

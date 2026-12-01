@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"os"
 	"strconv"
@@ -62,6 +63,10 @@ type epochView struct {
 	Finalized   int64    `json:"finalized"`
 	/* bytes served that the epoch's points are shared by; nil until reported */
 	ServedBytes *int64 `json:"served_bytes"`
+	/* newest closed candle when the alpha first appeared; nil when not stored */
+	ReportedPriceUsd       *float64 `json:"reported_price_usd"`
+	ReportedPriceCandleMs  *int64   `json:"reported_price_candle_ms"`
+	ReportedPriceFetchedMs *int64   `json:"reported_price_fetched_ms"`
 }
 
 // snEpoch is the live epoch's block geometry.
@@ -88,14 +93,17 @@ func (e snEpoch) earningEndBlock() int64 {
 // epochAPIAccount is the wire shape from /account/epochs.
 type epochAPIAccount struct {
 	Epochs []struct {
-		Epoch        int64   `json:"epoch"`
-		StartMillis  int64   `json:"start_millis"`
-		EndMillis    int64   `json:"end_millis"`
-		Points       float64 `json:"points"`
-		ShareBps     int64   `json:"share_bps"`
-		SettlementV  string  `json:"settlement_version"`
-		AlphaRao     *int64  `json:"alpha_rao"`
-		BlockchainID string  `json:"blockchain_id"`
+		Epoch       int64   `json:"epoch"`
+		StartMillis int64   `json:"start_millis"`
+		EndMillis   int64   `json:"end_millis"`
+		Points      float64 `json:"points"`
+		ShareBps    int64   `json:"share_bps"`
+		SettlementV string  `json:"settlement_version"`
+		/* the payout in rao as a decimal string; alpha_rao is the older
+		   numeric name, read only when amount_rao is absent */
+		AmountRao    json.RawMessage `json:"amount_rao"`
+		AlphaRao     json.RawMessage `json:"alpha_rao"`
+		BlockchainID string          `json:"blockchain_id"`
 		/* bytes served that the epoch's operator-block points are shared by;
 		   absent from a server that predates the field */
 		ServedByteCount *int64 `json:"served_byte_count"`
@@ -136,6 +144,7 @@ func ensureEpochSchema(db *sql.DB) error {
 			last_attempt TEXT NOT NULL DEFAULT '',
 			last_error TEXT NOT NULL DEFAULT ''
 		)`,
+		epochReportedPriceSchema,
 	}
 	for _, stmt := range stmts {
 		if _, err := db.Exec(stmt); err != nil {
@@ -191,6 +200,18 @@ func storeEpochs(db *sql.DB, rows []epochRow, now time.Time) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := storeEpochsTx(tx, rows, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// storeEpochsTx is storeEpochs inside a caller's transaction, so the history can
+// be committed together with the geometry of the same poll.
+func storeEpochsTx(tx *sql.Tx, rows []epochRow, now time.Time) error {
+	if len(rows) == 0 {
+		return nil
+	}
 	stmt, err := tx.Prepare(`INSERT INTO epoch_stats
 		(epoch, points, share_bps, alpha_rao, settlement, start_millis, end_millis, finalized, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -201,8 +222,12 @@ func storeEpochs(db *sql.DB, rows []epochRow, now time.Time) error {
 			share_bps=CASE WHEN epoch_stats.finalized=1 THEN epoch_stats.share_bps ELSE excluded.share_bps END,
 			alpha_rao=COALESCE(excluded.alpha_rao, epoch_stats.alpha_rao),
 			settlement=excluded.settlement,
-			start_millis=excluded.start_millis,
-			end_millis=excluded.end_millis,
+			/* the window is final too: a response that omits it must not zero a
+			   finalized row's geometry and drop it out of the week bars */
+			start_millis=CASE WHEN epoch_stats.finalized=1 AND excluded.start_millis=0
+				THEN epoch_stats.start_millis ELSE excluded.start_millis END,
+			end_millis=CASE WHEN epoch_stats.finalized=1 AND excluded.end_millis=0
+				THEN epoch_stats.end_millis ELSE excluded.end_millis END,
 			finalized=MAX(epoch_stats.finalized, excluded.finalized),
 			updated_at=excluded.updated_at`)
 	if err != nil {
@@ -210,6 +235,16 @@ func storeEpochs(db *sql.DB, rows []epochRow, now time.Time) error {
 	}
 	defer stmt.Close()
 	stamp := now.UTC().Format(time.RFC3339)
+	/* An epoch gets a price only when this dashboard was already watching: the
+	   table held at least one epoch before this poll and the epoch number is
+	   newer than the stored maximum. A first ingest into an empty table is
+	   history from before the dashboard ran, so it skips. */
+	var storedCount, storedMax int64
+	if err := tx.QueryRow(`SELECT count(*), COALESCE(MAX(epoch), 0) FROM epoch_stats`).
+		Scan(&storedCount, &storedMax); err != nil {
+		return fmt.Errorf("store epochs: read stored state: %w", err)
+	}
+	watching := storedCount > 0
 	for _, r := range rows {
 		var alpha interface{}
 		if r.AlphaRao != nil {
@@ -219,16 +254,45 @@ func storeEpochs(db *sql.DB, rows []epochRow, now time.Time) error {
 		if r.EndMillis > 0 && r.EndMillis <= now.UnixMilli() {
 			finalized = 1
 		}
+		/* the first poll that carries the alpha of an epoch already stored
+		   without one, or that lists a newer epoch while the dashboard is
+		   watching, notes the price at that moment */
+		transition := false
+		if r.AlphaRao != nil {
+			unreported, err := alphaWasUnreported(tx, r.Epoch)
+			if err != nil {
+				return fmt.Errorf("store epoch %d: %w", r.Epoch, err)
+			}
+			transition = unreported || (watching && r.Epoch > storedMax)
+		}
 		if _, err := stmt.Exec(r.Epoch, r.Points, r.ShareBps, alpha, r.Settlement,
 			r.StartMillis, r.EndMillis, finalized, stamp); err != nil {
 			return fmt.Errorf("store epoch %d: %w", r.Epoch, err)
 		}
+		if transition {
+			if err := recordReportedPrice(tx, r.Epoch, now); err != nil {
+				return fmt.Errorf("store epoch %d price: %w", r.Epoch, err)
+			}
+		}
+	}
+	return nil
+}
+
+func storeSNEpoch(db *sql.DB, e snEpoch, now time.Time) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := storeSNEpochTx(tx, e, now); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
 
-func storeSNEpoch(db *sql.DB, e snEpoch, now time.Time) error {
-	_, err := db.Exec(`INSERT INTO sn_epoch_state
+// storeSNEpochTx writes the live geometry inside a caller's transaction.
+func storeSNEpochTx(tx *sql.Tx, e snEpoch, now time.Time) error {
+	_, err := tx.Exec(`INSERT INTO sn_epoch_state
 		(id, epoch, start_block, earning_end_block, commit_block, finalize_block,
 		 t_epoch_blocks, chain_id, netuid, fetched_at)
 		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -240,6 +304,33 @@ func storeSNEpoch(db *sql.DB, e snEpoch, now time.Time) error {
 		e.Epoch, e.StartBlock, e.earningEndBlock(), e.CommitBlock, e.Finalize,
 		e.TEpochBlock, e.ChainID, e.Netuid, now.UTC().Format(time.RFC3339))
 	return err
+}
+
+/*
+storeEpochPoll commits one poll in one transaction: the epoch history, the
+
+	served figures carried on those rows and the live geometry. The read side
+	already holds one transaction, but a write split into two commits still lets
+	a read that starts between them see one poll's history next to another poll's
+	geometry. The poll status is written after the commit: it describes the
+	attempt, not the data.
+*/
+func storeEpochPoll(db *sql.DB, rows []epochRow, acc epochAPIAccount, state snEpoch, now time.Time) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := storeEpochsTx(tx, rows, now); err != nil {
+		return err
+	}
+	if err := storeEpochServed(tx, acc); err != nil {
+		return err
+	}
+	if err := storeSNEpochTx(tx, state, now); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // storeEpochAttempt records when the poll last ran and what it said, so a
@@ -258,19 +349,19 @@ func storeEpochAttempt(db *sql.DB, at time.Time, err error) {
 		at.UTC().Format(time.RFC3339), msg)
 }
 
-func readEpochAttempt(db *sql.DB) (time.Time, string) {
+func readEpochAttempt(q queryRower) (time.Time, string) {
 	var at, msg string
-	if err := db.QueryRow(`SELECT last_attempt, last_error FROM epoch_poll_state WHERE id = 1`).Scan(&at, &msg); err != nil {
+	if err := q.QueryRow(`SELECT last_attempt, last_error FROM epoch_poll_state WHERE id = 1`).Scan(&at, &msg); err != nil {
 		return time.Time{}, ""
 	}
 	ts, _ := time.Parse(time.RFC3339, at)
 	return ts, msg
 }
 
-func readSNEpoch(db *sql.DB) (snEpoch, time.Time, error) {
+func readSNEpoch(q queryRower) (snEpoch, time.Time, error) {
 	var e snEpoch
 	var fetched string
-	err := db.QueryRow(`SELECT epoch, start_block, earning_end_block, commit_block,
+	err := q.QueryRow(`SELECT epoch, start_block, earning_end_block, commit_block,
 		finalize_block, t_epoch_blocks, chain_id, netuid, fetched_at
 		FROM sn_epoch_state WHERE id = 1`).
 		Scan(&e.Epoch, &e.StartBlock, &e.EarningEnd, &e.CommitBlock, &e.Finalize,
@@ -282,12 +373,15 @@ func readSNEpoch(db *sql.DB) (snEpoch, time.Time, error) {
 	return e, ts, nil
 }
 
-func readEpochs(db *sql.DB, limit int) ([]epochView, error) {
+func readEpochs(q queryRower, limit int) ([]epochView, error) {
 	if limit <= 0 {
 		limit = 104
 	}
-	rows, err := db.Query(`SELECT epoch, points, share_bps, alpha_rao, settlement,
-		start_millis, end_millis, finalized, served_bytes FROM epoch_stats ORDER BY epoch DESC LIMIT ?`, limit)
+	rows, err := q.Query(`SELECT s.epoch, s.points, s.share_bps, s.alpha_rao, s.settlement,
+		s.start_millis, s.end_millis, s.finalized, s.served_bytes,
+		p.close, p.candle_ts, p.fetched_at
+		FROM epoch_stats s LEFT JOIN epoch_reported_price p ON p.epoch = s.epoch
+		ORDER BY s.epoch DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -296,10 +390,16 @@ func readEpochs(db *sql.DB, limit int) ([]epochView, error) {
 	for rows.Next() {
 		var r epochView
 		var alpha sql.NullFloat64
-		var served sql.NullInt64
+		var served, candleTs, fetchedAt sql.NullInt64
+		var price sql.NullFloat64
 		if err := rows.Scan(&r.Epoch, &r.Points, &r.ShareBps, &alpha, &r.Settlement,
-			&r.StartMillis, &r.EndMillis, &r.Finalized, &served); err != nil {
+			&r.StartMillis, &r.EndMillis, &r.Finalized, &served,
+			&price, &candleTs, &fetchedAt); err != nil {
 			return nil, err
+		}
+		if price.Valid && candleTs.Valid && fetchedAt.Valid {
+			v, c, f := price.Float64, candleTs.Int64*1000, fetchedAt.Int64*1000
+			r.ReportedPriceUsd, r.ReportedPriceCandleMs, r.ReportedPriceFetchedMs = &v, &c, &f
 		}
 		if served.Valid {
 			v := served.Int64
@@ -340,15 +440,25 @@ func fetchJSON(rawURL, token string, out interface{}) error {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	start := time.Now()
 	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	dur := time.Since(start)
 	if err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: %s", rawURL, resp.Status)
+		herr := fmt.Errorf("GET %s: %s", rawURL, resp.Status)
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
+		return herr
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
+		return err
+	}
+	sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, nil, time.Now())
+	return nil
 }
 
 // fetchAccountEpochs reads /account/epochs once: the finalized epochs and, from
@@ -378,13 +488,53 @@ func epochRowsFrom(acc epochAPIAccount, firstV2 int64) []epochRow {
 			StartMillis: e.StartMillis,
 			EndMillis:   e.EndMillis,
 		}
-		if e.AlphaRao != nil {
-			v := *e.AlphaRao
-			r.AlphaRao = &v
-		}
+		r.AlphaRao = epochRaoFrom(e.Epoch, e.AmountRao, e.AlphaRao)
 		out = append(out, r)
 	}
 	return out
+}
+
+// epochRaoFrom picks the epoch payout in rao: amount_rao when present, else
+// the older alpha_rao. A value that is not a whole number in int64 range is
+// left unknown rather than guessed, and a warning names only the epoch.
+func epochRaoFrom(epoch int64, amount, legacy json.RawMessage) *int64 {
+	field, raw := "amount_rao", amount
+	if rawAbsent(raw) {
+		field, raw = "alpha_rao", legacy
+	}
+	if rawAbsent(raw) {
+		return nil
+	}
+	v, err := parseRao(raw)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "epochs: epoch %d: ignoring %s: %v\n", epoch, field, err)
+		return nil
+	}
+	return &v
+}
+
+func rawAbsent(raw json.RawMessage) bool {
+	t := strings.TrimSpace(string(raw))
+	return t == "" || t == "null"
+}
+
+// parseRao reads a rao amount sent as a decimal string or a bare JSON integer.
+// math/big keeps every digit, so no value passes through float64.
+func parseRao(raw json.RawMessage) (int64, error) {
+	text := strings.TrimSpace(string(raw))
+	if strings.HasPrefix(text, `"`) {
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return 0, errors.New("not a valid string")
+		}
+	}
+	n, ok := new(big.Int).SetString(text, 10)
+	if !ok {
+		return 0, errors.New("not a whole decimal number")
+	}
+	if n.Sign() < 0 || !n.IsInt64() {
+		return 0, errors.New("out of range")
+	}
+	return n.Int64(), nil
 }
 
 func fetchSNEpoch(token string) (snEpoch, error) {
@@ -409,18 +559,26 @@ func fetchSNEpoch(token string) (snEpoch, error) {
 }
 
 // epochsPayload is the one document both endpoints serve, so a client cannot
-// see different shapes from the read and the refresh.
+// see different shapes from the read and the refresh. One read transaction
+// holds the three tables together: history, the poll state and the live
+// geometry are committed separately, so a read without it can pair a new epoch
+// row with the previous epoch's geometry.
 func epochsPayload(db *sql.DB) (map[string]interface{}, error) {
-	epochs, err := readEpochs(db, 104)
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	epochs, err := readEpochs(tx, 104)
 	if err != nil {
 		return nil, err
 	}
 	payload := map[string]interface{}{"epochs": epochs}
-	if at, msg := readEpochAttempt(db); !at.IsZero() {
+	if at, msg := readEpochAttempt(tx); !at.IsZero() {
 		payload["last_attempt"] = at.UTC().Format(time.RFC3339)
 		payload["last_error"] = msg
 	}
-	state, fetchedAt, stateErr := readSNEpoch(db)
+	state, fetchedAt, stateErr := readSNEpoch(tx)
 	switch {
 	case stateErr == nil:
 		payload["sn_epoch"] = state
@@ -430,6 +588,9 @@ func epochsPayload(db *sql.DB) (map[string]interface{}, error) {
 	default:
 		/* anything else is a real read failure and must not be hidden */
 		return nil, stateErr
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	return payload, nil
 }
@@ -460,8 +621,10 @@ func pollEpochs(db *sql.DB, token string, firstV2 int64) (err error) {
 	epochPollMu.Lock()
 	defer epochPollMu.Unlock()
 	defer func() { storeEpochAttempt(db, time.Now(), err) }()
-	/* fetch both before storing either: committing history and then failing on
-	   the state would leave a page showing epoch N+1 next to epoch N's geometry */
+	/* fetch both before storing either, then commit them together: committing
+	   the history before the geometry would let a read that starts between the
+	   two writes pair epoch N+1 with epoch N's geometry, even inside its own
+	   read transaction */
 	acc, err := fetchAccountEpochs(token, 104)
 	if err != nil {
 		return err
@@ -471,15 +634,16 @@ func pollEpochs(db *sql.DB, token string, firstV2 int64) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := storeEpochs(db, rows, time.Now()); err != nil {
+	if err := storeEpochPoll(db, rows, acc, state, time.Now()); err != nil {
 		return err
 	}
-	/* the served-byte figures ride on the same response; a failure here is
-	   reported but must not hide the epochs that were stored */
-	if err := ingestServed(db, acc, time.Now()); err != nil {
+	/* the block sample and its spike check serve the traffic pages, not this
+	   payload; a failure here is reported but must not hide the epochs that
+	   were stored */
+	if err := ingestServedBlock(db, acc, time.Now()); err != nil {
 		fmt.Printf("[served] %v\n", err)
 	}
-	return storeSNEpoch(db, state, time.Now())
+	return nil
 }
 
 // firstV2Epoch is the first epoch that settled under the v2 payout model. The
@@ -501,6 +665,9 @@ func handleRefreshEpochs(db *sql.DB, token string) http.HandlerFunc {
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			json.NewEncoder(w).Encode(map[string]string{"error": "POST required"})
+			return
+		}
+		if !refreshCSRFCheck(w, r) {
 			return
 		}
 		/* a client that hung up while the poll was queued behind the hourly

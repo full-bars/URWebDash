@@ -79,7 +79,10 @@ func pageInitialPaint(t *testing.T, page string) string {
 	return sliceBetween(t, page, "const series=", "const payTable=")
 }
 
-func runNode(t *testing.T, node, harness string) {
+// runNode runs a page-logic harness and returns its combined output. A caller
+// that needs proof the harness ran to the end must check a completion marker:
+// an unresolved promise lets Node exit 0 with the last assertions unrun.
+func runNode(t *testing.T, node, harness string) string {
 	t.Helper()
 	script := filepath.Join(t.TempDir(), "page_logic.js")
 	if err := os.WriteFile(script, []byte(harness), 0o600); err != nil {
@@ -93,6 +96,50 @@ func runNode(t *testing.T, node, harness string) {
 	out, err := cmd.CombinedOutput()
 	if err != nil || strings.Contains(string(out), "FAIL") {
 		t.Fatalf("page logic failed:\n%s", out)
+	}
+	return string(out)
+}
+
+// nodeDoneMarker is the last line every async page harness prints. A pending
+// promise with no remaining event-loop work lets Node exit 0 before the
+// assertions after the await run, so the marker is what separates a harness
+// that reached its end from one that stopped early.
+const nodeDoneMarker = "__node_done__"
+
+// runNodeAsync runs an async harness and fails unless it printed
+// nodeDoneMarker after its last awaited assertion.
+func runNodeAsync(t *testing.T, node, harness string) string {
+	t.Helper()
+	out := runNode(t, node, harness)
+	if !nodeReachedMarker(out, nodeDoneMarker) {
+		t.Fatalf("async page harness exited without %s; a pending promise skipped the remaining assertions:\n%s", nodeDoneMarker, out)
+	}
+	return out
+}
+
+// TestRunNodeAsyncRejectsUnfinishedHarness proves the guard on both silent
+// passes: a harness whose awaited promise never settles exits 0 with its
+// assertions unrun, and a harness that settles without printing the marker is
+// just as unproven. Only the missing marker turns either into a failure.
+func TestRunNodeAsyncRejectsUnfinishedHarness(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	if mode := os.Getenv("URWEBDASH_UNFINISHED_HARNESS"); mode != "" {
+		if mode == "settled" {
+			runNodeAsync(t, node, `(async()=>{ await Promise.resolve(); })().catch(()=>{});`)
+			return
+		}
+		runNodeAsync(t, node, `(async()=>{ await new Promise(()=>{}); })().catch(()=>{});`)
+		return
+	}
+	for _, mode := range []string{"pending", "settled"} {
+		cmd := exec.Command(os.Args[0], "-test.run=TestRunNodeAsyncRejectsUnfinishedHarness$")
+		cmd.Env = append(os.Environ(), "URWEBDASH_UNFINISHED_HARNESS="+mode)
+		if err := cmd.Run(); err == nil {
+			t.Fatalf("%s harness: runNodeAsync accepted one that never printed its completion marker", mode)
+		}
 	}
 }
 
@@ -295,8 +342,9 @@ let whConfigured = false;
 
   global.fetch = before;
   if (fail) { console.log(fail + ' assertion(s) failed'); process.exit(1); }
+  console.log('__node_done__');
 })().catch(e => { console.log('FAIL threw: ' + (e && e.message)); process.exit(1); });
 `
 
-	runNode(t, node, harness)
+	runNodeAsync(t, node, harness)
 }

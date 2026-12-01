@@ -96,12 +96,15 @@ var (
 	Version   = "dev"
 	startTime = time.Now()
 
-	payoutCache      []payoutRecord
-	payoutCacheMu    sync.RWMutex
-	payoutCacheTime  time.Time
-	payoutLastError  string
-	payoutLastUpdate string
-	payoutLastPoints float64
+	payoutCache     []payoutRecord
+	payoutCacheMu   sync.RWMutex
+	payoutCacheTime time.Time
+	/* when the fetch that produced payoutCache began: an older fetch that
+	   lands later must not replace it */
+	payoutCacheFetchAt time.Time
+	payoutLastError    string
+	payoutLastUpdate   string
+	payoutLastPoints   float64
 
 	httpClient = &http.Client{Timeout: statsFetchTimeout}
 	cachedJWT  string
@@ -477,6 +480,18 @@ func openDB() (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensurePriceArchiveSchema(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureTradeFlowSchema(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureTaoPriceSchema(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(2)
 	db.SetConnMaxLifetime(5 * time.Minute)
@@ -514,31 +529,40 @@ func networkNameFromJWT(token string) string {
 }
 
 func fetchStats(token string) (*walletStats, error) {
-	req, err := http.NewRequest("GET", "https://api.bringyour.com/transfer/stats", nil)
+	rawURL := "https://api.bringyour.com/transfer/stats"
+	req, err := http.NewRequest("GET", rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "*/*")
 
+	start := time.Now()
 	resp, err := httpClient.Do(req)
+	dur := time.Since(start)
 	if err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("read body: %w", err)
 	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
+		herr := fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
+		return nil, herr
 	}
 
 	var s walletStats
 	if err := json.Unmarshal(body, &s); err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("parse: %w", err)
 	}
+	sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, nil, time.Now())
 	return &s, nil
 }
 
@@ -663,61 +687,79 @@ func shortErr(err error) string {
 }
 
 func fetchPayouts(token string) (*accountResponse, error) {
-	req, err := http.NewRequest("GET", "https://api.bringyour.com/account/payments", nil)
+	rawURL := "https://api.bringyour.com/account/payments"
+	req, err := http.NewRequest("GET", rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "*/*")
 
+	start := time.Now()
 	resp, err := httpClient.Do(req)
+	dur := time.Since(start)
 	if err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("read body: %w", err)
 	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
+		herr := fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
+		return nil, herr
 	}
 
 	var r accountResponse
 	if err := json.Unmarshal(body, &r); err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("parse: %w", err)
 	}
+	sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, nil, time.Now())
 	return &r, nil
 }
 
 func fetchPoints(token string) ([]pointEntry, error) {
-	req, err := http.NewRequest("GET", "https://api.bringyour.com/account/points", nil)
+	rawURL := "https://api.bringyour.com/account/points"
+	req, err := http.NewRequest("GET", rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "*/*")
 
+	start := time.Now()
 	resp, err := httpClient.Do(req)
+	dur := time.Since(start)
 	if err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("read body: %w", err)
 	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
+		herr := fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
+		return nil, herr
 	}
 
 	var r pointsResponse
 	if err := json.Unmarshal(body, &r); err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("parse: %w", err)
 	}
 
+	sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, nil, time.Now())
 	return r.AccountPoints, nil
 }
 
@@ -1134,15 +1176,9 @@ func serveHTTP(port string) {
 	} else {
 		fmt.Printf("[price] startup warm: alpha $%.4f\n", doc.AlphaUSD)
 	}
-	go func() {
-		t := time.NewTicker(10 * time.Minute)
-		defer t.Stop()
-		for range t.C {
-			if _, _, err := cachedPrice(); err != nil {
-				fmt.Printf("[price] refresh failed: %v\n", err)
-			}
-		}
-	}()
+	/* keep live quotes moving on the warm pooled sockets, faster while the
+	   visible Markets page sends heartbeats */
+	go runLivePricePoll()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/update", updates.handle)
@@ -1164,10 +1200,26 @@ func serveHTTP(port string) {
 	alertSampleSource = func() (alertSample, error) { return buildAlertSample(db) }
 	mux.HandleFunc("/api/price", handlePrice)
 	mux.HandleFunc("/api/price-history", handlePriceHistory)
+	mux.HandleFunc("/api/price-live", handlePriceLive)
 	mux.HandleFunc("/api/dash-data", handleDashData(db, token))
 	/* every range is fetched in the background and served from memory, so a page
 	   load never waits on the price API and never shows an empty chart */
-	go priceHistoryWarmer()
+	go priceHistoryWarmer(db)
+	/* stored gaps are filled on demand: a start and a page load read local
+	   coverage first, and a source is asked only for a missing window */
+	priceFiller := newGapFiller(db, os.Getenv)
+	priceFiller.kick(time.Now(), true)
+	mux.HandleFunc("/api/price-archive", handlePriceArchiveFill(db, os.Getenv, priceFiller, time.Now))
+	/* buys and sells per rolling window, on a one-minute timer of its own */
+	startTradeFlowPoller(db)
+	mux.HandleFunc("/api/trade-flow", handleTradeFlow(db, time.Now))
+	/* TAO/USD first-class tracked archive and live tail */
+	taoFiller := newTaoGapFiller(db, os.Getenv)
+	startTaoPriceWarmer(db)
+	mux.HandleFunc("/api/tao-archive", handleTaoArchiveFill(db, os.Getenv, taoFiller, time.Now))
+	mux.HandleFunc("/api/tao-live", handleTaoLive)
+	/* stored endpoint/provider health and measured latency (zero live probes) */
+	mux.HandleFunc("/api/sources-status", handleSourcesStatus(db, os.Getenv, time.Now))
 	mux.HandleFunc("/api/refresh-epochs", handleRefreshEpochs(db, token))
 	mux.HandleFunc("/", handleIndex(db, token))
 
@@ -1301,39 +1353,12 @@ func handlePayoutStats(token string) http.HandlerFunc {
 		payoutCacheMu.RUnlock()
 
 		if needsRefresh {
-			/* payoutSource can report a failure as a field rather than a Go error;
-			   treating that as success caches an empty list and clears the last
-			   error, so the page reads as "no payouts" instead of "fetch failed" */
-			if resp, err := payoutSource(token); err == nil && resp.Error == nil {
-				pointEntries, _ := fetchPoints(token)
-				pointsByPayment := make(map[string]float64)
-				reliabilityByPayment := make(map[string]float64)
-				var totalPoints float64
-				var totalReliability float64
-				for _, pe := range pointEntries {
-					pointsByPayment[pe.AccountPaymentID] += float64(pe.PointValue) / 1e6
-					totalPoints += float64(pe.PointValue) / 1e6
-					if pe.Event == "payout_reliability" {
-						reliabilityByPayment[pe.AccountPaymentID] += float64(pe.PointValue) / 1e6
-						totalReliability += float64(pe.PointValue) / 1e6
-					}
-				}
-				for i := range resp.AccountPayments {
-					resp.AccountPayments[i].PointsEarned = pointsByPayment[resp.AccountPayments[i].PaymentID]
-					resp.AccountPayments[i].ReliabilityPts = reliabilityByPayment[resp.AccountPayments[i].PaymentID]
-				}
-				payoutCacheMu.Lock()
-				payoutCache = resp.AccountPayments
-				payoutCacheTime = time.Now()
-				payoutLastUpdate = time.Now().UTC().Format(time.RFC3339)
-				payoutLastError = ""
-				payoutLastPoints = totalPoints
-				payoutCacheMu.Unlock()
-
-				// Seed the notification baseline on cold start; never
-				// announce from the lazy page-load path.
-				syncPayoutNotifyStore(resp.AccountPayments, false)
-			}
+			/* the same gate the startup primer uses: one fetch at a time and a
+			   30-second floor, so a burst of page loads or a failing upstream
+			   cannot run a fetch per request. A failure is recorded in
+			   payoutLastError and reported below, and the section keeps the
+			   figures it already had. */
+			_, _ = primePayoutCache(token)
 		}
 
 		payoutCacheMu.RLock()
@@ -1367,6 +1392,9 @@ func handleRefresh(token string, db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" {
 			http.Error(w, "method not allowed", 405)
+			return
+		}
+		if !refreshCSRFCheck(w, r) {
 			return
 		}
 
@@ -1419,7 +1447,11 @@ func handleRefreshPayout(token string) http.HandlerFunc {
 			http.Error(w, "method not allowed", 405)
 			return
 		}
+		if !refreshCSRFCheck(w, r) {
+			return
+		}
 
+		started := time.Now()
 		resp, err := payoutSource(token)
 		if err != nil {
 			payoutCacheMu.Lock()
@@ -1437,44 +1469,30 @@ func handleRefreshPayout(token string) http.HandlerFunc {
 			return
 		}
 
-		pointEntries, _ := fetchPoints(token)
-		pointsByPayment := make(map[string]float64)
-		reliabilityByPayment := make(map[string]float64)
-		var totalPoints float64
-		var totalReliability float64
-		for _, pe := range pointEntries {
-			pointsByPayment[pe.AccountPaymentID] += float64(pe.PointValue) / 1e6
-			totalPoints += float64(pe.PointValue) / 1e6
-			if pe.Event == "payout_reliability" {
-				reliabilityByPayment[pe.AccountPaymentID] += float64(pe.PointValue) / 1e6
-				totalReliability += float64(pe.PointValue) / 1e6
-			}
-		}
-		for i := range resp.AccountPayments {
-			resp.AccountPayments[i].PointsEarned = pointsByPayment[resp.AccountPayments[i].PaymentID]
-			resp.AccountPayments[i].ReliabilityPts = reliabilityByPayment[resp.AccountPayments[i].PaymentID]
+		entries, perr := fetchPoints(token)
+		points := applyPoints(resp.AccountPayments, entries)
+		payments := resp.AccountPayments
+		if storePayoutCache(payments, points, perr == nil, started) {
+			syncPayoutNotifyStore(resp.AccountPayments, true)
+		} else {
+			/* a fetch that began earlier landed after a newer one: answer with
+			   the newer list rather than replacing it with older payments */
+			payoutCacheMu.RLock()
+			payments = append([]payoutRecord(nil), payoutCache...)
+			points = payoutLastPoints
+			payoutCacheMu.RUnlock()
 		}
 
-		payoutCacheMu.Lock()
-		payoutCache = resp.AccountPayments
-		payoutCacheTime = time.Now()
-		payoutLastError = ""
-		payoutLastUpdate = time.Now().UTC().Format(time.RFC3339)
-		payoutLastPoints = totalPoints
-		payoutCacheMu.Unlock()
-
-		syncPayoutNotifyStore(resp.AccountPayments, true)
-
-		respPayments := make([]payoutRecord, len(resp.AccountPayments))
-		copy(respPayments, resp.AccountPayments)
+		respPayments := make([]payoutRecord, len(payments))
+		copy(respPayments, payments)
 		estimatedPending := enrichPayoutEstimates(respPayments)
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"success":           true,
-			"count":             len(resp.AccountPayments),
+			"count":             len(payments),
 			"payments":          respPayments,
-			"points":            totalPoints,
+			"points":            points,
 			"estimated_pending": estimatedPending,
 		})
 	}
@@ -2076,16 +2094,32 @@ func runTestWebhook(url string, stdout, stderr io.Writer) int {
 // missing Content-Type) are refused; browsers attach an Origin header to
 // POSTs, and a foreign Origin is refused. Requests without an Origin
 // header (curl, scripts, tests) pass — the check only exists to stop
-// browser-driven CSRF.
+// browser-driven CSRF. refreshCSRFCheck shares the Origin rule with the
+// bodyless refresh POSTs.
 func webhookCSRFCheck(w http.ResponseWriter, r *http.Request) bool {
+	return writeCSRFCheck(w, r, true)
+}
+
+// refreshCSRFCheck guards the bodyless refresh POSTs. The dashboard posts
+// them without a body, so the browser sends no Content-Type; requiring JSON
+// would break the page's own Refresh button. The Origin/Host comparison is
+// what stops a browser-driven cross-site request, and a request that does
+// carry a media type must still be JSON.
+func refreshCSRFCheck(w http.ResponseWriter, r *http.Request) bool {
+	return writeCSRFCheck(w, r, false)
+}
+
+func writeCSRFCheck(w http.ResponseWriter, r *http.Request, requireJSON bool) bool {
 	reject := func(msg string) {
 		w.WriteHeader(http.StatusForbidden)
 		json.NewEncoder(w).Encode(map[string]string{"error": msg})
 	}
 	ct := r.Header.Get("Content-Type")
-	if mt, _, err := mime.ParseMediaType(ct); ct == "" || err != nil || mt != "application/json" {
-		reject("Content-Type must be application/json")
-		return false
+	if requireJSON || ct != "" {
+		if mt, _, err := mime.ParseMediaType(ct); ct == "" || err != nil || mt != "application/json" {
+			reject("Content-Type must be application/json")
+			return false
+		}
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
 		u, err := url.Parse(origin)

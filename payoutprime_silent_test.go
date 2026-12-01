@@ -13,6 +13,7 @@ The prime runs at startup and re-reads the whole payment list. Announcing from
 	it must seed silently and must not touch the store at all for fixture data.
 */
 func TestPrimeDoesNotNotify(t *testing.T) {
+	resetPayoutState(t)
 	dir := t.TempDir()
 
 	oldSend := notifySend

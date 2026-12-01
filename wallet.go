@@ -78,27 +78,35 @@ func fetchSNWallet(token string) (*snWalletEntry, error) {
 	}
 	snWalletCache.mu.Unlock()
 
-	req, err := http.NewRequest("GET", "https://api.bringyour.com/sn/wallet", nil)
+	rawURL := "https://api.bringyour.com/sn/wallet"
+	req, err := http.NewRequest("GET", rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	start := time.Now()
 	client := &http.Client{Timeout: 20 * time.Second}
 	resp, err := client.Do(req)
+	dur := time.Since(start)
 	if err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		upstreamFailed("snwallet")
 		return nil, err
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != 200 {
+		herr := fmt.Errorf("sn/wallet: HTTP %d", resp.StatusCode)
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
 		upstreamFailed("snwallet")
-		return nil, fmt.Errorf("sn/wallet: HTTP %d", resp.StatusCode)
+		return nil, herr
 	}
 	var out snWalletResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, err
 	}
+	sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, nil, time.Now())
 	/* the current mapping is the last consent actually in force; fall back to the
 	   newest history row so a deployment without a live consent still names its key */
 	/* pick explicitly: the current mapping is the entry that carries a consent

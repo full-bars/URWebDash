@@ -61,9 +61,9 @@ func TestClockStorageBlocked(t *testing.T) {
 	}
 	code := sliceBetween(t, indexHTML, "let clockChoice=", "const fmtTime=")
 	runNode(t, node, `const localStorage={getItem(){throw Error('blocked')},setItem(){throw Error('blocked')}};
-let calls=0; const svFill=()=>calls++, renderWalletTable=()=>calls++, renderMountedTheme=()=>calls++, renderPrice=()=>calls++, ufRefreshSample=()=>calls++;`+code+`
+let calls=0; const svFill=()=>calls++, renderWalletTable=()=>calls++, renderMountedTheme=()=>calls++, renderPrice=()=>calls++, ufRefreshSample=()=>calls++, renderMarkets=()=>calls++;`+code+`
 clockSet('24h');
-if(clockChoice!=='24h'||calls!==5) throw Error('blocked storage broke selection');
+if(clockChoice!=='24h'||calls!==6) throw Error('blocked storage broke selection');
 if(!clockFormat(new Date('2030-01-02T15:04:00Z'),'en-US',{timeZone:'UTC',hour:'numeric',minute:'2-digit'}).includes('15:04')) throw Error('format not applied');
 `)
 }
@@ -82,7 +82,7 @@ func TestClockLegacyOutput(t *testing.T) {
 	fmt := sliceBetween(t, indexHTML, "const fmtTime=", "/* a window is only late")
 	lag := funcBody(t, indexHTML, "function lagNote(")
 	refresh := funcBody(t, indexHTML, "async function ufRefreshSample(")
-	runNode(t, node, `process.env.TZ='UTC'; let clockChoice='auto'; const TZ='UTC', LATE_MS=120000;
+	runNodeAsync(t, node, `process.env.TZ='UTC'; let clockChoice='auto'; const TZ='UTC', LATE_MS=120000;
 const SV_P=n=>String(n).padStart(2,'0');
 let el={textContent:''}; const document={querySelectorAll:()=>[el]};
 const fetch=async()=>({ok:true,json:async()=>({unix:1893510240})});
@@ -105,6 +105,7 @@ clockChoice='12h';
 eq('midnight',svTime(Date.parse('2030-01-01T00:04:00Z')),'01-01 12:04 AM');
 eq('noon',svTime(Date.parse('2030-01-01T12:04:00Z')),'01-01 12:04 PM');
 if(failures.length) throw Error(failures.join('\n'));
+console.log('__node_done__');
 })().catch(e=>{console.error(e);process.exitCode=1});`)
 }
 

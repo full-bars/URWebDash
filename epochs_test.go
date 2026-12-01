@@ -24,6 +24,52 @@ func testDB(t *testing.T) *sql.DB {
 	return db
 }
 
+// A poll publishes the epoch history, the served figures on those rows and the
+// live geometry in one commit: a failed geometry write must not leave the new
+// history behind for a read to pair with the previous epoch's geometry.
+func TestEpochPollCommitsHistoryAndGeometryTogether(t *testing.T) {
+	db := testDB(t)
+	now := time.Now()
+	rows := []epochRow{{
+		Epoch: 12, Points: 5, StartMillis: now.Add(-time.Hour).UnixMilli(),
+		EndMillis: now.Add(time.Hour).UnixMilli(),
+	}}
+	state := snEpoch{Epoch: 12, StartBlock: 100, CommitBlock: 200, Finalize: 300, TEpochBlock: 100}
+
+	if _, err := db.Exec(`ALTER TABLE sn_epoch_state RENAME TO sn_epoch_state_hidden`); err != nil {
+		t.Fatal(err)
+	}
+	if err := storeEpochPoll(db, rows, epochAPIAccount{}, state, now); err == nil {
+		t.Fatal("want the geometry write to fail")
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM epoch_stats`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("history committed without its geometry: %d rows", n)
+	}
+
+	if _, err := db.Exec(`ALTER TABLE sn_epoch_state_hidden RENAME TO sn_epoch_state`); err != nil {
+		t.Fatal(err)
+	}
+	if err := storeEpochPoll(db, rows, epochAPIAccount{}, state, now); err != nil {
+		t.Fatalf("store the whole poll: %v", err)
+	}
+	payload, err := epochsPayload(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	epochs, _ := payload["epochs"].([]epochView)
+	if len(epochs) != 1 || epochs[0].Epoch != 12 {
+		t.Fatalf("epochs = %+v, want the committed row", epochs)
+	}
+	got, ok := payload["sn_epoch"].(snEpoch)
+	if !ok || got.Epoch != 12 || got.StartBlock != 100 {
+		t.Fatalf("sn_epoch = %+v, want the geometry of the same poll", payload["sn_epoch"])
+	}
+}
+
 // An epoch reported mid-flight must be overwritten when it closes: points on an
 // open epoch are partial, so "keep the larger value" would freeze them.
 func TestStoreEpochsOverwritesPartialPoints(t *testing.T) {
@@ -314,5 +360,109 @@ func TestSchemaBackfillsFinalized(t *testing.T) {
 	rows, _ := readEpochs(db, 5)
 	if rows[0].Finalized != 1 {
 		t.Errorf("closed epoch not backfilled: %d", rows[0].Finalized)
+	}
+}
+
+// The window of a finalized epoch is final too: a later response that omits it
+// must not zero the geometry the week bars are keyed on, while an epoch that is
+// still open keeps taking a corrected window.
+func TestStoreEpochsKeepsFinalizedWindow(t *testing.T) {
+	db := servedTestDB(t)
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	closed := epochRow{Epoch: 5, Points: 10, ShareBps: 120, Settlement: "v2",
+		StartMillis: 1_700_000_000_000, EndMillis: 1_700_100_000_000}
+	if err := storeEpochs(db, []epochRow{closed}, now); err != nil {
+		t.Fatalf("first store: %v", err)
+	}
+	/* a partial response: the window is gone */
+	if err := storeEpochs(db, []epochRow{{Epoch: 5, Points: 10, ShareBps: 120, Settlement: "v2"}}, now.Add(time.Hour)); err != nil {
+		t.Fatalf("second store: %v", err)
+	}
+	var finalized, start, end int64
+	if err := db.QueryRow(`SELECT finalized, start_millis, end_millis FROM epoch_stats WHERE epoch = 5`).
+		Scan(&finalized, &start, &end); err != nil {
+		t.Fatal(err)
+	}
+	if finalized != 1 {
+		t.Fatalf("epoch not finalized: %d", finalized)
+	}
+	if start != closed.StartMillis || end != closed.EndMillis {
+		t.Fatalf("finalized window = %d..%d, want %d..%d", start, end, closed.StartMillis, closed.EndMillis)
+	}
+
+	/* an open epoch still takes the corrected window */
+	openEnd := now.Add(24 * time.Hour).UnixMilli()
+	if err := storeEpochs(db, []epochRow{{Epoch: 6, Points: 1, StartMillis: 1000, EndMillis: openEnd}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := storeEpochs(db, []epochRow{{Epoch: 6, Points: 2, StartMillis: 2000, EndMillis: openEnd}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT start_millis FROM epoch_stats WHERE epoch = 6`).Scan(&start); err != nil {
+		t.Fatal(err)
+	}
+	if start != 2000 {
+		t.Fatalf("open epoch start = %d, want the corrected 2000", start)
+	}
+}
+
+// epochsPayload reads history and the live geometry in one transaction, so a
+// poll that commits between the two reads cannot pair a new epoch row with the
+// previous epoch's geometry. The snapshot below is what makes that hold.
+func TestEpochsPayloadReadsOneSnapshot(t *testing.T) {
+	db := servedTestDB(t)
+	now := time.Now()
+	if err := storeEpochs(db, []epochRow{{Epoch: 1, Points: 1}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := storeSNEpoch(db, snEpoch{Epoch: 8, StartBlock: 10, EarningEnd: 20, CommitBlock: 30,
+		Finalize: 40, TEpochBlock: 50, ChainID: 964, Netuid: 25}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	beforeEpochs, err := readEpochs(tx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeState, _, err := readSNEpoch(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	/* another connection commits while this read is open */
+	if err := storeEpochs(db, []epochRow{{Epoch: 2, Points: 2}}, now); err != nil {
+		t.Fatalf("concurrent epoch store: %v", err)
+	}
+	if err := storeSNEpoch(db, snEpoch{Epoch: 9, StartBlock: 100, EarningEnd: 200, CommitBlock: 300,
+		Finalize: 400, TEpochBlock: 500, ChainID: 964, Netuid: 25}, now); err != nil {
+		t.Fatalf("concurrent state store: %v", err)
+	}
+
+	afterEpochs, err := readEpochs(tx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterState, _, err := readSNEpoch(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterEpochs) != len(beforeEpochs) || afterState.Epoch != beforeState.Epoch {
+		t.Fatalf("the open transaction saw the commit: %d rows then %d, epoch %d then %d",
+			len(beforeEpochs), len(afterEpochs), beforeState.Epoch, afterState.Epoch)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := readEpochs(db, 10)
+	if err != nil || len(fresh) != 2 {
+		t.Fatalf("after the commit: %d rows, err %v; want both epochs", len(fresh), err)
+	}
+	if payload, err := epochsPayload(db); err != nil || payload["sn_epoch"] == nil {
+		t.Fatalf("payload after the commit: %v %v", payload, err)
 	}
 }

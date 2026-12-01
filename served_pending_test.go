@@ -112,6 +112,58 @@ func TestServedPendingOmittedWithoutOlderEpochSample(t *testing.T) {
 	}
 }
 
+// A poll that stores a row for the open epoch while the payload is being built
+// must not become the finalizing row: candidates are limited to the payload's
+// own as-of time, which is the newest reading the payload was built from.
+func TestServedPendingIgnoresRowsNewerThanThePayload(t *testing.T) {
+	db := servedTestDB(t)
+	newest := servedSample{AsOfMillis: pendT0.UnixMilli(), BlockNumber: 7, BlockStartMillis: 1_000}
+	/* the only epoch-bearing row is the open epoch, stored after the payload's
+	   newest reading; no earlier reading names an epoch, so there is no epoch
+	   bound to keep it out */
+	openAt := pendT0.Add(5 * time.Hour).UnixMilli()
+	if _, err := db.Exec(`INSERT INTO block_samples
+		(as_of_millis, block_number, block_start_millis, block_end_millis, block_epoch, block_bytes,
+		 epoch, epoch_bytes, epoch_start_millis, epoch_end_millis, fetched_at)
+		VALUES (?, 8, 1000, 2000, 13, ?, 13, ?, ?, ?, 'x')`,
+		openAt, 9*gb, 3*gb, pendStart, pendEnd); err != nil {
+		t.Fatal(err)
+	}
+	p, err := servedPendingEpoch(db, newest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p != nil {
+		t.Fatalf("pending = %+v, want the row written after the payload excluded", p)
+	}
+
+	/* a closed epoch before the payload's time is still the answer, with a
+	   reading of the open epoch as the bound */
+	openBefore := pendT0.Add(-time.Minute).UnixMilli()
+	if _, err := db.Exec(`INSERT INTO block_samples
+		(as_of_millis, block_number, block_start_millis, block_end_millis, block_epoch, block_bytes,
+		 epoch, epoch_bytes, epoch_start_millis, epoch_end_millis, fetched_at)
+		VALUES (?, 6, 1000, 2000, 13, ?, 13, ?, ?, ?, 'x')`,
+		openBefore, 3*gb, 3*gb, pendStart, pendEnd); err != nil {
+		t.Fatal(err)
+	}
+	closedAt := pendT0.Add(-time.Hour).UnixMilli()
+	if _, err := db.Exec(`INSERT INTO block_samples
+		(as_of_millis, block_number, block_start_millis, block_end_millis, block_epoch, block_bytes,
+		 epoch, epoch_bytes, epoch_start_millis, epoch_end_millis, fetched_at)
+		VALUES (?, 5, 1000, 2000, 12, ?, 12, ?, ?, ?, 'x')`,
+		closedAt, 4*gb, 2*gb, pendStart, pendEnd); err != nil {
+		t.Fatal(err)
+	}
+	p, err = servedPendingEpoch(db, newest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p == nil || p.Epoch != 12 || p.Bytes != 2*gb {
+		t.Fatalf("pending = %+v, want the closed epoch 12", p)
+	}
+}
+
 func TestServedPendingOnAPIAndDashboard(t *testing.T) {
 	db := servedTestDB(t)
 	seedClosedEpoch(t, db)
@@ -228,5 +280,87 @@ func TestServedPendingLegacyRowFallsBackToBlockAsOf(t *testing.T) {
 	}
 	if p.Block == nil || p.Block.EpochAsOfMillis != nil {
 		t.Fatalf("legacy block sample = %+v, want no epoch as-of", p.Block)
+	}
+}
+
+// A reading that omits its own epoch must not filter every stored row out: the
+// "finalizing" row would vanish for the one poll that carried no epoch.
+func TestServedPendingSurvivesAnUnkeyedNewestSample(t *testing.T) {
+	db := servedTestDB(t)
+	seedClosedEpoch(t, db)
+
+	/* the newest sample says nothing about the epoch it is in */
+	newest := servedSample{AsOfMillis: pendT0.Add(6 * time.Hour).UnixMilli(), BlockNumber: 7, BlockStartMillis: 1_000}
+	p, err := servedPendingEpoch(db, newest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p == nil || p.Epoch != 12 || p.Bytes != pendLastBytes {
+		t.Fatalf("pending = %+v, want the closed epoch 12", p)
+	}
+
+	/* the same through the payload the page reads */
+	if _, err := db.Exec(`INSERT INTO block_samples
+		(as_of_millis, block_number, block_start_millis, block_end_millis, block_epoch, block_bytes, fetched_at)
+		VALUES (?, 7, 1000, 2000, 0, ?, ?)`,
+		newest.AsOfMillis, 3*gb, pendT0.Add(6*time.Hour).Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := buildServedPayload(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload.Pending == nil || payload.Pending.Epoch != 12 {
+		t.Fatalf("payload pending = %+v, want epoch 12", payload.Pending)
+	}
+
+	/* a block with no epoch of its own still bounds by the open epoch, so an
+	   open epoch is never shown as the finalizing one */
+	openEpoch := int64(13)
+	p, err = servedPendingEpoch(db, servedSample{AsOfMillis: newest.AsOfMillis, BlockNumber: 7, Epoch: &openEpoch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p == nil || p.Epoch != 12 {
+		t.Fatalf("pending with the open epoch known = %+v, want epoch 12", p)
+	}
+}
+
+// A poll that omits both epoch identifiers must be bounded by the last reading
+// that named an epoch. Unbounded, the query selects the open epoch's own row
+// (it has running bytes) and shows it in place of the closed epoch.
+func TestServedPendingUnkeyedNewestSkipsTheOpenEpoch(t *testing.T) {
+	db := servedTestDB(t)
+	seedClosedEpoch(t, db)
+	/* a later poll still reports the open epoch 13 with running bytes, so the
+	   newest epoch-carrying reading is the open epoch itself */
+	at := pendT0.Add(5*time.Hour + 30*time.Minute)
+	open := &servedEpochWire{Epoch: 13, StartMillis: pendStart, EndMillis: pendEnd, ServedByteCount: 3 * gb, AsOfMillis: at.UnixMilli()}
+	blk := servedBlockWire{BlockNumber: 6, StartMillis: 1_000, EndMillis: 2_000, ServedByteCount: 3 * gb, AsOfMillis: at.UnixMilli(), Epoch: 13}
+	if _, err := storeServedSample(db, blk, open, at); err != nil {
+		t.Fatal(err)
+	}
+	/* the next poll drops both epoch identifiers */
+	newest := servedSample{AsOfMillis: pendT0.Add(6 * time.Hour).UnixMilli(), BlockNumber: 7, BlockStartMillis: 1_000}
+	p, err := servedPendingEpoch(db, newest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p == nil || p.Epoch != 12 {
+		t.Fatalf("pending = %+v, want the closed epoch 12, never the open 13", p)
+	}
+	/* the same through the payload the page reads */
+	if _, err := db.Exec(`INSERT INTO block_samples
+		(as_of_millis, block_number, block_start_millis, block_end_millis, block_epoch, block_bytes, fetched_at)
+		VALUES (?, 7, 1000, 2000, 0, ?, ?)`,
+		newest.AsOfMillis, 4*gb, time.UnixMilli(newest.AsOfMillis).UTC().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := buildServedPayload(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload.Pending == nil || payload.Pending.Epoch != 12 {
+		t.Fatalf("payload pending = %+v, want epoch 12", payload.Pending)
 	}
 }

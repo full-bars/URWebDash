@@ -1,0 +1,256 @@
+{
+  "data": [
+    {
+      "id": "bittensor_9609053_9609053-0018_239_1795912972",
+      "type": "trade",
+      "attributes": {
+        "block_number": 9609053,
+        "block_timestamp": "2026-11-29T00:38:24Z",
+        "tx_hash": "9609053-0018",
+        "tx_from_address": "5D7vcG1MYzJ2rddrtBQad2XsGng2BSCNBfftn2bw2noEPZED",
+        "kind": "buy",
+        "from_token_address": "0",
+        "to_token_address": "25",
+        "from_token_amount": "0.027551189",
+        "to_token_amount": "6.840418548",
+        "price_from_in_usd": "181.12",
+        "price_to_in_usd": "0.729497956399027",
+        "price_from_in_currency_token": "1.0",
+        "price_to_in_currency_token": "0.00402770514796283",
+        "volume_in_usd": "4.99007135168",
+        "is_anomalous": false
+      }
+    },
+    {
+      "id": "bittensor_9609053_9609053-0018_230_1795912972",
+      "type": "trade",
+      "attributes": {
+        "block_number": 9609053,
+        "block_timestamp": "2026-11-29T00:38:24Z",
+        "tx_hash": "9609053-0018",
+        "tx_from_address": "5D7vcG1MYzJ2rddrtBQad2XsGng2BSCNBfftn2bw2noEPZED",
+        "kind": "buy",
+        "from_token_address": "0",
+        "to_token_address": "25",
+        "from_token_amount": "0.04406333",
+        "to_token_amount": "10.940133552",
+        "price_from_in_usd": "181.12",
+        "price_to_in_usd": "0.729492952866285",
+        "price_from_in_currency_token": "1.0",
+        "price_to_in_currency_token": "0.00402767752245078",
+        "volume_in_usd": "7.9807503296",
+        "is_anomalous": false
+      }
+    },
+    {
+      "id": "bittensor_9609002_9609002-0002_222_1795912370",
+      "type": "trade",
+      "attributes": {
+        "block_number": 9609002,
+        "block_timestamp": "2026-11-29T00:28:12Z",
+        "tx_hash": "9609002-0002",
+        "tx_from_address": "5DqL4gWCaoRYxzAabw4VFJVhVHPJ5vvJthU73QtUeGvQWCPt",
+        "kind": "buy",
+        "from_token_address": "0",
+        "to_token_address": "25",
+        "from_token_amount": "0.022851485",
+        "to_token_amount": "5.673688001",
+        "price_from_in_usd": "181.0",
+        "price_to_in_usd": "0.729000040938275",
+        "price_from_in_currency_token": "1.0",
+        "price_to_in_currency_token": "0.00402762453557058",
+        "volume_in_usd": "4.136118785",
+        "is_anomalous": false
+      }
+    },
+    {
+      "id": "bittensor_9609002_9609002-0002_213_1795912370",
+      "type": "trade",
+      "attributes": {
+        "block_number": 9609002,
+        "block_timestamp": "2026-11-29T00:28:12Z",
+        "tx_hash": "9609002-0002",
+        "tx_from_address": "5DqL4gWCaoRYxzAabw4VFJVhVHPJ5vvJthU73QtUeGvQWCPt",
+        "kind": "buy",
+        "from_token_address": "0",
+        "to_token_address": "25",
+        "from_token_amount": "0.044140616",
+        "to_token_amount": "10.959536778",
+        "price_from_in_usd": "181.0",
+        "price_to_in_usd": "0.728995363384144",
+        "price_from_in_currency_token": "1.0",
+        "price_to_in_currency_token": "0.00402759869273008",
+        "volume_in_usd": "7.989451496",
+        "is_anomalous": false
+      }
+    },
+    {
+      "id": "bittensor_9608954_9608954-0005_241_1795911768",
+      "type": "trade",
+      "attributes": {
+        "block_number": 9608954,
+        "block_timestamp": "2026-11-29T00:18:36Z",
+        "tx_hash": "9608954-0005",
+        "tx_from_address": "5CACoaFhqmx6wsnpp9w6ToomHXwEpD2ZSTVoMSUdPqSS81kN",
+        "kind": "buy",
+        "from_token_address": "0",
+        "to_token_address": "25",
+        "from_token_amount": "0.044277013",
+        "to_token_amount": "10.993565315",
+        "price_from_in_usd": "181.2",
+        "price_to_in_usd": "0.729790065890012",
+        "price_from_in_currency_token": "1.0",
+        "price_to_in_currency_token": "0.00402753899497799",
+        "volume_in_usd": "8.0229947556",
+        "is_anomalous": false
+      }
+    },
+    {
+      "id": "bittensor_9608511_9608511-0002_156_1795906350",
+      "type": "trade",
+      "attributes": {
+        "block_number": 9608511,
+        "block_timestamp": "2026-11-28T22:50:00Z",
+        "tx_hash": "9608511-0002",
+        "tx_from_address": "5DnQnpF1tXDAe7UbEPtPnEp3dNNfzx4j6rV7eSE7PgCqTu7u",
+        "kind": "sell",
+        "from_token_address": "25",
+        "to_token_address": "0",
+        "from_token_amount": "953.972713756",
+        "to_token_amount": "3.843363699",
+        "price_from_in_usd": "0.729293078052259",
+        "price_to_in_usd": "181.02",
+        "price_from_in_currency_token": "0.00402879835406176",
+        "price_to_in_currency_token": "1.0",
+        "volume_in_usd": "695.72569679298",
+        "is_anomalous": false
+      }
+    },
+    {
+      "id": "bittensor_9608503_9608503-0016_209_1795906350",
+      "type": "trade",
+      "attributes": {
+        "block_number": 9608503,
+        "block_timestamp": "2026-11-28T22:48:24Z",
+        "tx_hash": "9608503-0016",
+        "tx_from_address": "5FU6QbriG7D6J4jhgq1caxyHZoiuNw1bd6fDJtfEgdkokDvP",
+        "kind": "sell",
+        "from_token_address": "25",
+        "to_token_address": "0",
+        "from_token_amount": "330.309939445",
+        "to_token_amount": "1.331410483",
+        "price_from_in_usd": "0.729653870051921",
+        "price_to_in_usd": "181.02",
+        "price_from_in_currency_token": "0.00403079145979406",
+        "price_to_in_currency_token": "1.0",
+        "volume_in_usd": "241.01192563266",
+        "is_anomalous": false
+      }
+    },
+    {
+      "id": "bittensor_9608495_9608495-0005_172_1795906053",
+      "type": "trade",
+      "attributes": {
+        "block_number": 9608495,
+        "block_timestamp": "2026-11-28T22:46:48Z",
+        "tx_hash": "9608495-0005",
+        "tx_from_address": "5Gmyg5w9ZoPvPbiHq58W8dPL5Ey43NL5mEssJpjF7bto9FF3",
+        "kind": "sell",
+        "from_token_address": "25",
+        "to_token_address": "0",
+        "from_token_amount": "783.134050884",
+        "to_token_amount": "3.158004528",
+        "price_from_in_usd": "0.729966956504151",
+        "price_to_in_usd": "181.02",
+        "price_from_in_currency_token": "0.00403252102808613",
+        "price_to_in_currency_token": "1.0",
+        "volume_in_usd": "571.66197965856",
+        "is_anomalous": false
+      }
+    },
+    {
+      "id": "bittensor_9608487_9608487-0002_166_1795906050",
+      "type": "trade",
+      "attributes": {
+        "block_number": 9608487,
+        "block_timestamp": "2026-11-28T22:45:12Z",
+        "tx_hash": "9608487-0002",
+        "tx_from_address": "5GpphKdWLs4iwoiPQjrR5bdN7viNJv6MNXevNtkiXGvxM6yT",
+        "kind": "sell",
+        "from_token_address": "25",
+        "to_token_address": "0",
+        "from_token_amount": "3018.622367242",
+        "to_token_amount": "12.19054596",
+        "price_from_in_usd": "0.731039646968298",
+        "price_to_in_usd": "181.02",
+        "price_from_in_currency_token": "0.00403844683995303",
+        "price_to_in_currency_token": "1.0",
+        "volume_in_usd": "2206.7326296792",
+        "is_anomalous": false
+      }
+    },
+    {
+      "id": "bittensor_9608479_9608479-0002_195_1795906050",
+      "type": "trade",
+      "attributes": {
+        "block_number": 9608479,
+        "block_timestamp": "2026-11-28T22:43:36Z",
+        "tx_hash": "9608479-0002",
+        "tx_from_address": "5DA3SvCtoc4Z4MQMWo7h7tnmnHrGZwpdrCRwMm4zLk1cekFD",
+        "kind": "sell",
+        "from_token_address": "25",
+        "to_token_address": "0",
+        "from_token_amount": "679.645708691",
+        "to_token_amount": "2.748635189",
+        "price_from_in_usd": "0.732084283841177",
+        "price_to_in_usd": "181.02",
+        "price_from_in_currency_token": "0.00404421767672731",
+        "price_to_in_currency_token": "1.0",
+        "volume_in_usd": "497.55794191278",
+        "is_anomalous": false
+      }
+    },
+    {
+      "id": "bittensor_9608471_9608471-0011_201_1795906050",
+      "type": "trade",
+      "attributes": {
+        "block_number": 9608471,
+        "block_timestamp": "2026-11-28T22:42:00Z",
+        "tx_hash": "9608471-0011",
+        "tx_from_address": "5EHeNvRofLuEQ7VSHngu3tjdVUJFrnEeAELJ3ac4fW9seWsc",
+        "kind": "sell",
+        "from_token_address": "25",
+        "to_token_address": "0",
+        "from_token_amount": "724.489046017",
+        "to_token_amount": "2.931580108",
+        "price_from_in_usd": "0.73248123497192",
+        "price_to_in_usd": "181.02",
+        "price_from_in_currency_token": "0.00404641053459242",
+        "price_to_in_currency_token": "1.0",
+        "volume_in_usd": "530.67463115016",
+        "is_anomalous": false
+      }
+    },
+    {
+      "id": "bittensor_9608363_9608363-0015_203_1795904531",
+      "type": "trade",
+      "attributes": {
+        "block_number": 9608363,
+        "block_timestamp": "2026-11-28T22:20:24Z",
+        "tx_hash": "9608363-0015",
+        "tx_from_address": "5DP1eZTrcgjpQBwUY4byB2EP5ogDN1v7tGmT1o3Q2ZAYfCGf",
+        "kind": "buy",
+        "from_token_address": "0",
+        "to_token_address": "25",
+        "from_token_amount": "1.201534496",
+        "to_token_amount": "295.244316998",
+        "price_from_in_usd": "180.38",
+        "price_to_in_usd": "0.734079472188277",
+        "price_from_in_currency_token": "1.0",
+        "price_to_in_currency_token": "0.00406962785335556",
+        "volume_in_usd": "216.73279238848",
+        "is_anomalous": false
+      }
+    }
+  ]
+}

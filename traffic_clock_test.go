@@ -15,7 +15,7 @@ func TestTrafficViewsClockChoices(t *testing.T) {
 	clock := sliceBetween(t, indexHTML, "let clockChoice=", "const fmtTime=")
 	runNode(t, node, `process.env.TZ='UTC'; const window={}; let D;
 const localStorage={getItem(){return null},setItem(){}};
-let rendered; function svFill(){rendered=views()}; function renderWalletTable(){} function renderMountedTheme(){} function renderPrice(){} function ufRefreshSample(){}`+clock+code+`
+let rendered; function svFill(){rendered=views()}; function renderWalletTable(){} function renderMountedTheme(){} function renderPrice(){} function ufRefreshSample(){} function renderMarkets(){}`+clock+code+`
 const start=Date.UTC(2030,0,1), iv={kind:'interval',fromMillis:start+15*3600000,toMillis:start+16*3600000,bytes:3600,bytesPerSec:1};
 const data=tpBuckets([iv],start+18*3600000);
 function views(){return [tpClock(data),tpHeatmap(data),tpRecords([iv],data,[])];}
@@ -29,7 +29,7 @@ for(const [mode,hour,next,midnight] of [['12h','3:00 PM','4:00 PM','12:00 AM'],[
  assert(heat.includes('>'+hour+'</span>')&&heat.includes(' '+hour+': '),mode+' heatmap axis/tooltip');
  assert(records.includes(hour+' - ')&&records.includes(next),mode+' records');
  const chart=svChart([iv],'all');
- assert(chart.includes('title="01-01 '+hour+' → 01-01 '+next),mode+' rate chart tooltip');
+ assert(chart.includes('data-tip="01-01 '+hour+' → 01-01 '+next),mode+' rate chart tooltip');
  assert(chart.includes('<span>01-01 '+hour+'</span>')&&chart.includes('<span>01-01 '+next+'</span>'),mode+' rate chart axis');
  assert(tpHour(23)!==tpHour(0),mode+' day boundary');
 }

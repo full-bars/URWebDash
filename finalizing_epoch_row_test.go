@@ -18,7 +18,7 @@ func TestIndexHTML_FinalizingEpochRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := string(data)
-	for _, def := range []string{"function EP_PENDING(D_){", "function EP_NOTE(p){", "function EP_ROWS(D_,row,pend,list){", "D_.served.pending"} {
+	for _, def := range []string{"function EP_FINALIZED(D_, e){", "function EP_PENDING(D_){", "function EP_NOTE(p){", "function EP_ROWS(D_,row,pend,list){", "D_.served.pending"} {
 		if !strings.Contains(html, def) {
 			t.Fatalf("missing helper: %s", def)
 		}
@@ -58,7 +58,7 @@ func TestIndexHTML_FinalizingEpochRow(t *testing.T) {
 		t.Error("the placeholder must say finalizing")
 	}
 	/* nothing about one account or one epoch is baked in */
-	helpers := sliceBetween(t, html, "function EP_PENDING(D_){", "function SV_WEEK(){")
+	helpers := sliceBetween(t, html, "function EP_FINALIZED(D_, e){", "function SV_WEEK(){")
 	if regexp.MustCompile(`\d{4,}|Nov|20\d\d`).MatchString(helpers) {
 		t.Errorf("EP helpers carry a literal date or figure:\n%s", helpers)
 	}
@@ -115,9 +115,27 @@ for (const id of ids) {
   const plain = window.URTHEMES[id].render(D);
   if (plain.includes('ep-pend') || plain.includes('finalizing')) throw Error(id + ': placeholder shown with no pending epoch');
   D = JSON.parse(JSON.stringify(full));
-  D.epochs.unshift({epoch: 12, points: 0, shareBps: 0, alpha: null, settlement: 'SETTLED_X', servedBytes: null, startMillis: 0, endMillis: 0});
-  if (window.URTHEMES[id].render(D).includes('ep-pend')) throw Error(id + ': placeholder duplicates a listed epoch');
+  D.epochs.unshift({epoch: 12, points: 0, shareBps: 0, alpha: null, settlement: 'SETTLED_X', servedBytes: null, startMillis: 0, endMillis: 0, finalized: 1});
+  if (window.URTHEMES[id].render(D).includes('ep-pend')) throw Error(id + ': placeholder duplicates a finalized epoch');
 }
+/* a stored row the payload does not call finalized is not drawn as a final
+   row, and the closed epoch keeps its one finalizing row */
+D = JSON.parse(JSON.stringify(full));
+D.epochs[0].finalized = 0;
+const unfin = EP_ROWS(D, e => '[' + e.epoch + ']', p => '<' + p.epoch + '>');
+if (unfin !== '<12>[10]') throw Error('unfinalized row drawn as final: ' + unfin);
+if (EP_FINALIZED(D, D.epochs[0]) || !EP_FINALIZED(D, D.epochs[1])) throw Error('EP_FINALIZED reads the flag');
+D = JSON.parse(JSON.stringify(full));
+D.epochs.unshift({epoch: 12, points: 0, shareBps: 0, alpha: null, settlement: null, servedBytes: null, startMillis: 0, endMillis: 0, finalized: 0});
+if (EP_PENDING(D) === null) throw Error('an unfinalized row hid the finalizing epoch');
+const once = EP_ROWS(D, e => '[' + e.epoch + ']', p => '<' + p.epoch + '>');
+if (once !== '<12>[11][10]') throw Error('finalizing row drawn twice or lost: ' + once);
+/* the payload without the flag still bounds the unfinalized rows: epochs
+   finalize in order, so the newest rows beyond the finalized count are not */
+const counted = {points: {epochsFinalized: 1}, epochs: [{epoch: 3}, {epoch: 2}]};
+if (EP_FINALIZED(counted, {epoch: 3}) || !EP_FINALIZED(counted, {epoch: 2})) throw Error('EP_FINALIZED count fallback');
+if (EP_FINALIZED({}, {epoch: 9, finalized: false}) || !EP_FINALIZED({}, {epoch: 9, finalized: true})) throw Error('EP_FINALIZED boolean flag');
+if (!EP_FINALIZED({epochs: [{epoch: 3}]}, {epoch: 3})) throw Error('no flag and no count must keep the finalized label');
 D = full;
 const p = EP_PENDING(D);
 if (!p || p.epoch !== 12 || p.servedBytes !== D.served.pending.bytes) throw Error('EP_PENDING: ' + JSON.stringify(p));
