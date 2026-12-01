@@ -642,6 +642,24 @@ func taoBusyTestDB(t *testing.T) *sql.DB {
 	return db
 }
 
+/*
+waitForCheckedOutConns waits until at least n connections are in use, so a test
+can order a competing write into a held lock without guessing at a sleep.
+*/
+func waitForCheckedOutConns(t *testing.T, db *sql.DB, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if inUse := db.Stats().InUse; inUse >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("competing writer never reached the database: %d connections in use, want %d", db.Stats().InUse, n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // The refusal check is part of the state write, not a read before it: a 401
 // that lands while a generic failure already decided to write must survive that
 // write. The failure holds its write behind a lock until the refusal lands, so
@@ -658,20 +676,36 @@ func TestRefusalLandedDuringTheStateWriteSurvivesIt(t *testing.T) {
 	if _, err := lock.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		t.Fatal(err)
 	}
+	/* a failed assertion below must not leave the writer parked behind this
+	   lock for the rest of the test binary's life */
+	defer func() { _, _ = lock.ExecContext(ctx, "ROLLBACK") }()
 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		noteTaoSourceError(db, sourceCoinGecko, "refused-key", errors.New("synthetic fetch fault"), now)
 	}()
-	/* let the failure read the state and reach its blocked write */
-	time.Sleep(300 * time.Millisecond)
+	/* the failure holds a second pooled connection and is waiting on the lock,
+	   so it has already read the state and will write as soon as the lock
+	   clears; waiting on the pool instead of a fixed sleep keeps the ordering
+	   the test names without a timing guess */
+	waitForCheckedOutConns(t, db, 2)
 	/* the other request's 401 lands while the failure waits to write */
 	if _, err := lock.ExecContext(ctx, `INSERT INTO tao_source_state (source, state, detail, until, updated_at, updated_ns) VALUES (?, ?, ?, ?, ?, ?)`,
 		sourceCoinGecko, stateUnavailable,
 		"HTTP 401 (access refused) [key "+keyFingerprint("refused-key")+"]",
 		now.Add(taoBlockedCooldown).Unix(), now.Add(-time.Second).Unix(), now.Add(-time.Second).UnixNano()); err != nil {
 		t.Fatal(err)
+	}
+	/* the 401 is committed before the guarded write may run: prove the
+	   competing write really landed, so a statement that silently failed
+	   cannot leave the ordering unexercised */
+	var landed string
+	if err := lock.QueryRowContext(ctx, `SELECT state FROM tao_source_state WHERE source = ?`, sourceCoinGecko).Scan(&landed); err != nil {
+		t.Fatalf("the competing 401 is not in the database: %v", err)
+	}
+	if landed != stateUnavailable {
+		t.Fatalf("competing row state = %q, want the 401 committed", landed)
 	}
 	if _, err := lock.ExecContext(ctx, "COMMIT"); err != nil {
 		t.Fatal(err)
