@@ -254,6 +254,7 @@ type dashPrice struct {
 	/* where market cap, FDV and the 24h change came from when the quote did
 	   not report them */
 	SupplySource string `json:"supplySource,omitempty"`
+	ChangeSource string `json:"changeSource,omitempty"`
 	FetchedAt    string `json:"fetchedAt"`
 	/* bittensor-rpc or geckoterminal, and for RPC the endpoint, block and TAO price */
 	SourceFamily   string  `json:"sourceFamily,omitempty"`
@@ -488,8 +489,8 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 		}
 		if headResult.Known {
 			d.Epoch.CloseAt = now.Add(time.Duration(left) * time.Duration(blockSecs) * time.Second).UTC().Format("Mon 02 Jan 15:04 MST")
-			d.Epoch.CommitIn = humanBlocks(sn.CommitBlock - head)
-			d.Epoch.FinalizeIn = humanBlocks(sn.Finalize - head)
+			d.Epoch.CommitIn = humanBlocksAt(sn.CommitBlock-head, blockSecs)
+			d.Epoch.FinalizeIn = humanBlocksAt(sn.Finalize-head, blockSecs)
 		}
 		_ = snAt
 		d.Alpha.ThisEpoch = "pending finalize"
@@ -506,8 +507,8 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 			MarketCap: doc.MarketCap, FDV: doc.FDV, Pool: doc.Pool,
 			Source: doc.Source, FetchedAt: doc.FetchedAt,
 			SourceFamily: doc.SourceFamily, SourceEndpoint: doc.SourceEndpoint, Block: doc.Block,
-			SupplySource: doc.SupplySource,
-			AlphaTAO:     doc.AlphaTAO, TaoUSDSource: doc.TAOUSDSource, Fallback: doc.Fallback,
+			SupplySource: doc.SupplySource, ChangeSource: doc.ChangeSource,
+			AlphaTAO: doc.AlphaTAO, TaoUSDSource: doc.TAOUSDSource, Fallback: doc.Fallback,
 			PoolState: doc.PoolState,
 		}
 		for cur, rate := range doc.FX {
@@ -606,11 +607,17 @@ func percent(part, whole int64) float64 {
 	return p
 }
 
-func humanBlocks(blocks int64) string {
+func humanBlocks(blocks int64) string { return humanBlocksAt(blocks, blockSeconds) }
+
+/* humanBlocksAt renders a block countdown at the chain's measured block time */
+func humanBlocksAt(blocks, seconds int64) string {
 	if blocks <= 0 {
 		return "0m"
 	}
-	s := blocks * blockSeconds
+	if seconds <= 0 {
+		seconds = blockSeconds
+	}
+	s := blocks * seconds
 	d, h, m := s/86400, (s%86400)/3600, (s%3600)/60
 	switch {
 	case d > 0:

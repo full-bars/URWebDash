@@ -27,6 +27,9 @@ const chainBackfillSlots = 288
 /* the pause between two chain reads, so a backfill never looks like a burst */
 const chainBackfillPause = 250 * time.Millisecond
 
+/* how often the backfill looks for holes while the process runs */
+const chainBackfillEvery = 30 * time.Minute
+
 /* one slot to read from the chain */
 type chainBackfillPoint struct {
 	Slot   int64
@@ -89,8 +92,13 @@ func planChainBackfill(db *sql.DB, now time.Time, slots int, step int64) ([]chai
 		if have[ts] {
 			continue
 		}
-		/* the block whose timestamp is nearest the slot's close */
+		/* the block whose timestamp is nearest the slot's close. A slot older
+		   than the measured interval is left alone: extrapolating the block
+		   map backwards past its own samples is a guess, not a measurement */
 		closeMs := (ts + step) * 1000
+		if closeMs < tOld {
+			continue
+		}
 		block := bNew - int64(float64(tNew-closeMs)*blocksPerMilli)
 		if block <= 0 || block > bNew {
 			continue
@@ -115,9 +123,13 @@ taoUSDAt is the newest stored TAO/USD candle at or before millis, within six
 */
 func taoUSDAt(db *sql.DB, millis int64) (float64, bool, error) {
 	const window = int64(6 * time.Hour / time.Millisecond)
+	/* the candle must have CLOSED at or before the slot: a 30m candle that
+	   opened before it and closes after it describes a later market */
 	var rate float64
 	err := db.QueryRow(`SELECT close FROM tao_price_candles
-		WHERE ts <= ? AND ts >= ? AND close > 0 AND carried = 0
+		WHERE ts + CASE WHEN granularity > 0 THEN granularity ELSE 1800 END <= ?
+		  AND ts + CASE WHEN granularity > 0 THEN granularity ELSE 1800 END >= ?
+		  AND close > 0 AND carried = 0
 		ORDER BY ts DESC LIMIT 1`,
 		millis/1000, (millis-window)/1000).Scan(&rate)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -224,4 +236,26 @@ func alphaAtBlock(ctx context.Context, ep rpcEndpoint, block int64) (float64, er
 		return 0, fmt.Errorf("state_call at %d: %w", block, err)
 	}
 	return decodeAlphaPrice(res)
+}
+
+/*
+runChainBackfillLoop keeps filling while the process runs. A slot skipped for
+want of a stored TAO rate becomes fillable once that rate arrives, and a long
+uptime can still lose slots to a dead sampler; one startup pass would leave both
+cases empty until the next restart.
+*/
+func runChainBackfillLoop(db *sql.DB, now func() time.Time, logf func(string, ...any)) {
+	first := true
+	for {
+		n, err := runChainBackfill(db, now)
+		switch {
+		case err != nil:
+			logf("[price] chain backfill: %v\n", err)
+		case n > 0:
+			logf("[price] chain backfill: %d five-minute candles\n", n)
+		}
+		first = false
+		_ = first
+		time.Sleep(chainBackfillEvery)
+	}
 }

@@ -139,3 +139,45 @@ func TestStoreChainBackfillWritesOnce(t *testing.T) {
 		t.Fatal("a backfilled slot is closed, so it must not be provisional")
 	}
 }
+
+// Slots older than the measured block map are not planned: the projection would
+// be extrapolation, not a measurement.
+func TestPlanChainBackfillRejectsSlotsOlderThanTheMap(t *testing.T) {
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	db := seedChainBackfill(t, now)                    // the map spans one hour
+	points, err := planChainBackfill(db, now, 48, 300) // four hours requested
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	oldestSample := now.Add(-time.Hour).Unix()
+	for _, p := range points {
+		if p.Slot+300 < oldestSample {
+			t.Fatalf("slot %d closes before the measured map (%d)", p.Slot, oldestSample)
+		}
+	}
+}
+
+// A TAO candle that closes after the slot describes a later market and must not
+// price it.
+func TestTaoUSDAtNeedsACandleThatClosed(t *testing.T) {
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	db := seedChainBackfill(t, now)
+	if _, err := db.Exec(`DELETE FROM tao_price_candles`); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	// a 30m candle that opens 10 minutes before the slot and closes 20 after it
+	open := now.Unix() - 600
+	if _, err := db.Exec(`INSERT INTO tao_price_candles
+		(timeframe, ts, source, endpoint, kind, open, high, low, close, fetched_at, carried, granularity)
+		VALUES ('30m', ?, 'coingecko', '', 'OHLC candle', 185, 186, 184, 185.5, ?, 0, 1800)`,
+		open, now.Unix()); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	if _, ok, err := taoUSDAt(db, now.UnixMilli()); err != nil || ok {
+		t.Fatalf("rate for a slot inside an open candle: ok=%v err=%v", ok, err)
+	}
+	// the same candle prices a slot that starts after it closed
+	if rate, ok, err := taoUSDAt(db, (open+1800+300)*1000); err != nil || !ok || rate != 185.5 {
+		t.Fatalf("rate after the close: %v %v %v", rate, ok, err)
+	}
+}

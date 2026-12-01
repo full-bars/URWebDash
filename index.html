@@ -5444,7 +5444,7 @@ function mkStrip(){
   const ch=have&&typeof p.change24h==='number'&&isFinite(p.change24h)?p.change24h:null;
   const chEl=mkSet('mk-chg',ch==null?'—':(ch>=0?'+':'')+ch.toFixed(2)+'%');
   if(chEl) chEl.className='mk-v'+(ch==null?'':ch>=0?' up':' down');
-  mkSet('mk-chg-src','Source: '+(ch!=null?((p.supplySource||p.source)||'geckoterminal pool 0-25'):have&&p.sourceFamily==='bittensor-rpc'?'not reported by chain RPC':'—'));
+  mkSet('mk-chg-src','Source: '+(ch!=null?((p.changeSource||p.source)||'geckoterminal pool 0-25'):have&&p.sourceFamily==='bittensor-rpc'?'not reported by chain RPC':'—'));
   const s=mkSession(mkNow());
   mkSet('mk-hi',mkUsd(s.hi)); mkSet('mk-lo',mkUsd(s.lo));
   mkSet('mk-hilo-sub',MK.hiloErr||(MK.arch['1h']===undefined?'Last 24h of stored hourly intervals':

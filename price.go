@@ -74,6 +74,8 @@ type priceDoc struct {
 	/* where the supply figures (market cap, FDV, 24h change) came from when the
 	   quote itself does not carry them */
 	SupplySource string `json:"supply_source,omitempty"`
+	/* where the 24h change came from when the quote did not report it */
+	ChangeSource string `json:"change_source,omitempty"`
 	/* why a preferred source was skipped for this quote, if one was */
 	Fallback string `json:"fallback,omitempty"`
 	/* the warm RPC pool at the time of the quote: active endpoint and standby,
