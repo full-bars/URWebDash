@@ -333,15 +333,22 @@ type servedPending struct {
 func servedPendingEpoch(db *sql.DB, newest servedSample) (*servedPending, error) {
 	var p servedPending
 	var start, end sql.NullInt64
-	bound := newest.BlockEpoch
-	if bound <= 0 && newest.Epoch != nil {
+	/* the payload's own epoch is the numbering the epoch rows use. The block
+	   epoch can run one ahead of it (the live coordinator reports block epoch 9
+	   while the open epoch's own figure is 8), and bounding by the block number
+	   then selects the OPEN epoch as the one that is finalizing. Prefer the
+	   sample's epoch and keep the block epoch only as the fallback. */
+	bound := int64(0)
+	if newest.Epoch != nil && *newest.Epoch > 0 {
 		bound = *newest.Epoch
+	} else {
+		bound = newest.BlockEpoch
 	}
 	if bound <= 0 {
 		/* the newest reading omits both epoch identifiers: use the most recent
 		   reading at or before it that carries one */
 		var prev sql.NullInt64
-		err := db.QueryRow(`SELECT CASE WHEN block_epoch > 0 THEN block_epoch ELSE epoch END
+		err := db.QueryRow(`SELECT CASE WHEN epoch > 0 THEN epoch ELSE block_epoch END
 			FROM block_samples
 			WHERE as_of_millis <= ? AND (block_epoch > 0 OR epoch IS NOT NULL)
 			ORDER BY as_of_millis DESC LIMIT 1`, newest.AsOfMillis).Scan(&prev)
