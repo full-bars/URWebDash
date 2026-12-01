@@ -203,6 +203,8 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .mk-yl .mk-yl-covered{visibility:hidden}
 .mk-readout{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:calc(var(--radius) * .7);overflow:hidden;margin-top:12px}
 .mk-readout > div{background:var(--panel2);padding:8px 10px;min-width:0}
+.mk-readout > div.mk-wide{grid-column:1/-1}
+.mk-readout > div.mk-wide .mk-rv{display:inline;margin-top:0}
 .src-chip{display:inline-block;font:600 9.5px/1.4 var(--mono);letter-spacing:.04em;padding:0 4px;border:1px solid currentColor;border-radius:3px;color:var(--muted)}
 .src-chip.src-disputed,.src-chip.src-outlier{color:var(--warn,var(--head))}
 .mk-readout .mk-rv{display:block;font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:13px;color:var(--head);margin-top:2px;overflow-wrap:anywhere}
@@ -3293,7 +3295,7 @@ function renderPrice(){
   set('alpha-mcap',haveQuote?money(p.marketCapUsd,0):'—');
   set('tao-price',haveQuote?money(p.taoUsd,2):'—');
   set('bt-alpha-src','Source: '+(haveQuote&&(p.source||'—')||'—'));
-  set('bt-mcap-src','Source: '+(haveQuote&&p.marketCapUsd!=null?(p.source||'geckoterminal pool 0-25'):'unavailable from source'));
+  set('bt-mcap-src','Source: '+(haveQuote&&p.marketCapUsd!=null?((p.supplySource||p.source)||'geckoterminal pool 0-25'):'unavailable from source'));
   set('bt-tao-src','Source: '+(haveQuote?(p.taoUsdSource||p.source||'—'):'—'));
   const cur=(typeof currency==='string'&&currency)?currency:'USD';
   set('bt-fx-src','FX ('+cur+'): '+(cur==='USD'?'USD native':'coingecko'));
@@ -5442,7 +5444,7 @@ function mkStrip(){
   const ch=have&&typeof p.change24h==='number'&&isFinite(p.change24h)?p.change24h:null;
   const chEl=mkSet('mk-chg',ch==null?'—':(ch>=0?'+':'')+ch.toFixed(2)+'%');
   if(chEl) chEl.className='mk-v'+(ch==null?'':ch>=0?' up':' down');
-  mkSet('mk-chg-src','Source: '+(ch!=null?(p.source||'geckoterminal pool 0-25'):have&&p.sourceFamily==='bittensor-rpc'?'not reported by chain RPC':'—'));
+  mkSet('mk-chg-src','Source: '+(ch!=null?((p.changeSource||p.source)||'geckoterminal pool 0-25'):have&&p.sourceFamily==='bittensor-rpc'?'not reported by chain RPC':'—'));
   const s=mkSession(mkNow());
   mkSet('mk-hi',mkUsd(s.hi)); mkSet('mk-lo',mkUsd(s.lo));
   mkSet('mk-hilo-sub',MK.hiloErr||(MK.arch['1h']===undefined?'Last 24h of stored hourly intervals':
@@ -5812,7 +5814,8 @@ function mkRender(){
   if(live) mkUpdateLiveBar(v);
   mkSet('mk-source',mkSourceText(v)+(!live&&MK.err&&v.rows.length?' '+MK.err:''));
   mkSet('mk-xcap',v.stops.length?(toTape?'Tile time: ': 'Time axis: ')+
-    (live?'quote timestamp':v.source==='cache'?'cache timestamp':'interval start')+', '+zone+'.'+(toTape?'':' Right axis: USD.'):'');
+    (live?'quote timestamp':v.source==='cache'?'cache timestamp':'interval start')+', '+zone+'.'+(toTape?'':' Right axis: USD.')+
+    (live&&v.rows.length?' The strip under the chart marks each recorded quote; it has no scale.':''):'');
   const last=v.rows[v.rows.length-1];
   mkSet('mk-range-last',mkUsd(last?.close));
   mkSet('mk-range-kind',!last?'':last.live?'latest recorded quote':last.cache?'latest cached close':last.source==='taostats'?'latest pool sample':'latest stored close');
@@ -5830,6 +5833,9 @@ function mkRender(){
   if(typeof msRender==='function') msRender();
 }
 function mkCell(kv){ return '<div><span class="mk-l">'+esc(kv[0])+'</span><span class="mk-rv">'+esc(kv[1])+'</span></div>'; }
+/* a value that names another panel, a price and a source is longer than one
+   grid cell: it takes the whole row instead of wrapping into a tall column */
+function mkCellWide(kv){ return '<div class="mk-wide"><span class="mk-l">'+esc(kv[0])+'</span> <span class="mk-rv">'+esc(kv[1])+'</span></div>'; }
 function mkMove(c){
   if(c.cache||c.live||c.source==='taostats'||c.open==null) return null;
   const pct=(c.close-c.open)/c.open*100;
@@ -8011,8 +8017,9 @@ function msCursor(){
   }
   mkHTML('ms-over',o);
   let fields=msFields(h);
-  if(link) fields=fields.concat([['Same time, other panel',msAsset(link)+' '+mkDetail(link.v,link.v.rows[link.row]).close+' · source '+srcText(link.v.rows[link.row])]]);
-  mkHTML('ms-readout',fields.map(mkCell).join(''));
+  let readout=fields.map(mkCell).join('');
+  if(link) readout+=mkCellWide(['Same time, other panel',msAsset(link)+' '+mkDetail(link.v,link.v.rows[link.row]).close+' · source '+srcText(link.v.rows[link.row])]);
+  mkHTML('ms-readout',readout);
   if(tip){
     const html=msTipHtml(h);
     if(tip.innerHTML!==html) tip.innerHTML=html;

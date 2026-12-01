@@ -97,6 +97,38 @@ func epochNote(sn snEpoch, epochs []epochView, head epochHeadResult, now time.Ti
 }
 
 /*
+servedBlockSeconds measures the chain's block time from the served-bytes
+samples: two block numbers with their own timestamps. It falls back to the
+configured constant when there are not two usable samples, and refuses a value
+outside a plausible range rather than putting a wild close date on the card.
+*/
+func servedBlockSeconds(db *sql.DB, now time.Time) int64 {
+	if db == nil {
+		return blockSeconds
+	}
+	var bOld, tOld int64
+	if err := db.QueryRow(`SELECT block_number, as_of_millis FROM block_samples
+		WHERE as_of_millis >= ? ORDER BY as_of_millis ASC LIMIT 1`,
+		now.Add(-24*time.Hour).UnixMilli()).Scan(&bOld, &tOld); err != nil {
+		return blockSeconds
+	}
+	var bNew, tNew int64
+	if err := db.QueryRow(`SELECT block_number, as_of_millis FROM block_samples
+		ORDER BY as_of_millis DESC LIMIT 1`).Scan(&bNew, &tNew); err != nil {
+		return blockSeconds
+	}
+	blocks, millis := bNew-bOld, tNew-tOld
+	if blocks <= 0 || millis <= 0 {
+		return blockSeconds
+	}
+	secs := float64(millis) / 1000 / float64(blocks)
+	if secs < 6 || secs > 30 {
+		return blockSeconds
+	}
+	return int64(math.Round(secs))
+}
+
+/*
 recentServedBlock is the newest block the coordinator's served-bytes sample
 
 	reported, when that sample is recent enough to stand in for the head
@@ -219,7 +251,11 @@ type dashPrice struct {
 	FDV       *float64 `json:"fdvUsd"`
 	Pool      string   `json:"pool"`
 	Source    string   `json:"source"`
-	FetchedAt string   `json:"fetchedAt"`
+	/* where market cap, FDV and the 24h change came from when the quote did
+	   not report them */
+	SupplySource string `json:"supplySource,omitempty"`
+	ChangeSource string `json:"changeSource,omitempty"`
+	FetchedAt    string `json:"fetchedAt"`
 	/* bittensor-rpc or geckoterminal, and for RPC the endpoint, block and TAO price */
 	SourceFamily   string  `json:"sourceFamily,omitempty"`
 	SourceEndpoint string  `json:"sourceEndpoint,omitempty"`
@@ -422,7 +458,9 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 		if doc, age, ok := peekPrice(); ok && age <= 5*time.Minute {
 			liveBlock = doc.Block
 		}
-		headResult := epochHeadFrom(sn, liveBlock, recentServedBlock(db, time.Now()), epochs, time.Now(), blockSeconds)
+		now := time.Now()
+		blockSecs := servedBlockSeconds(db, now)
+		headResult := epochHeadFrom(sn, liveBlock, recentServedBlock(db, now), epochs, now, blockSecs)
 		head := headResult.Block
 		left := end - head
 		if left < 0 {
@@ -442,17 +480,17 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 			N:     sn.Epoch, NextEpoch: sn.Epoch + 1, Phase: phase,
 			StartBlock: sn.StartBlock, EarningEndBlock: end,
 			CommitBlock: sn.CommitBlock, FinalizeBlock: sn.Finalize,
-			TBlocks: sn.TEpochBlock, BlockSeconds: blockSeconds,
+			TBlocks: sn.TEpochBlock, BlockSeconds: blockSecs,
 			HeadKnown: headResult.Known,
 			Note:      epochNote(sn, epochs, headResult, time.Now()),
 			Head:      head, ElapsedBlocks: head - sn.StartBlock, LeftBlocks: left,
 			Pct:             percent(head-sn.StartBlock, sn.TEpochBlock),
-			EpochLengthDays: float64(sn.TEpochBlock*blockSeconds) / 86400,
+			EpochLengthDays: float64(sn.TEpochBlock*blockSecs) / 86400,
 		}
 		if headResult.Known {
-			d.Epoch.CloseAt = time.Now().Add(time.Duration(left) * blockSeconds * time.Second).UTC().Format("Mon 02 Jan 15:04 MST")
-			d.Epoch.CommitIn = humanBlocks(sn.CommitBlock - head)
-			d.Epoch.FinalizeIn = humanBlocks(sn.Finalize - head)
+			d.Epoch.CloseAt = now.Add(time.Duration(left) * time.Duration(blockSecs) * time.Second).UTC().Format("Mon 02 Jan 15:04 MST")
+			d.Epoch.CommitIn = humanBlocksAt(sn.CommitBlock-head, blockSecs)
+			d.Epoch.FinalizeIn = humanBlocksAt(sn.Finalize-head, blockSecs)
 		}
 		_ = snAt
 		d.Alpha.ThisEpoch = "pending finalize"
@@ -469,6 +507,7 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 			MarketCap: doc.MarketCap, FDV: doc.FDV, Pool: doc.Pool,
 			Source: doc.Source, FetchedAt: doc.FetchedAt,
 			SourceFamily: doc.SourceFamily, SourceEndpoint: doc.SourceEndpoint, Block: doc.Block,
+			SupplySource: doc.SupplySource, ChangeSource: doc.ChangeSource,
 			AlphaTAO: doc.AlphaTAO, TaoUSDSource: doc.TAOUSDSource, Fallback: doc.Fallback,
 			PoolState: doc.PoolState,
 		}
@@ -568,11 +607,17 @@ func percent(part, whole int64) float64 {
 	return p
 }
 
-func humanBlocks(blocks int64) string {
+func humanBlocks(blocks int64) string { return humanBlocksAt(blocks, blockSeconds) }
+
+/* humanBlocksAt renders a block countdown at the chain's measured block time */
+func humanBlocksAt(blocks, seconds int64) string {
 	if blocks <= 0 {
 		return "0m"
 	}
-	s := blocks * blockSeconds
+	if seconds <= 0 {
+		seconds = blockSeconds
+	}
+	s := blocks * seconds
 	d, h, m := s/86400, (s%86400)/3600, (s%3600)/60
 	switch {
 	case d > 0:

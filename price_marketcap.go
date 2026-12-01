@@ -17,12 +17,12 @@ import (
 const marketCapEvery = 10 * time.Minute
 
 type marketCapState struct {
-	mu     sync.Mutex
-	mc     float64
-	fdv    float64
-	source string
-	at     time.Time
-	ok     bool
+	mu sync.Mutex
+	/* each figure carries its own time: a response that reports only one of
+	   them must not renew the others */
+	mc, fdv, chg       float64
+	mcAt, fdvAt, chgAt time.Time
+	source             string
 }
 
 var marketCapCache marketCapState
@@ -33,21 +33,30 @@ withMarketCap fills the supply figures from the pool document when the quote
 	itself does not carry them
 */
 func withMarketCap(doc priceDoc) priceDoc {
-	if doc.MarketCap != nil && doc.FDV != nil {
+	if doc.MarketCap != nil && doc.FDV != nil && doc.Change24h != nil {
 		return doc
 	}
+	now := time.Now()
+	fresh := func(at time.Time) bool { return !at.IsZero() && now.Sub(at) <= 3*marketCapEvery }
+
 	marketCapCache.mu.Lock()
 	defer marketCapCache.mu.Unlock()
-	if !marketCapCache.ok || time.Since(marketCapCache.at) > 3*marketCapEvery {
-		return doc
-	}
-	if doc.MarketCap == nil && marketCapCache.mc > 0 {
+	filledSupply := false
+	if doc.MarketCap == nil && marketCapCache.mc > 0 && fresh(marketCapCache.mcAt) {
 		v := marketCapCache.mc
-		doc.MarketCap = &v
+		doc.MarketCap, filledSupply = &v, true
 	}
-	if doc.FDV == nil && marketCapCache.fdv > 0 {
+	if doc.FDV == nil && marketCapCache.fdv > 0 && fresh(marketCapCache.fdvAt) {
 		v := marketCapCache.fdv
-		doc.FDV = &v
+		doc.FDV, filledSupply = &v, true
+	}
+	if filledSupply {
+		doc.SupplySource = marketCapCache.source
+	}
+	if doc.Change24h == nil && fresh(marketCapCache.chgAt) {
+		v := marketCapCache.chg
+		doc.Change24h = &v
+		doc.ChangeSource = marketCapCache.source
 	}
 	return doc
 }
@@ -61,23 +70,22 @@ func refreshMarketCap() error {
 	a := pool.Data.Attributes
 	mc, mcOK := parseFloat(a.MarketCap)
 	fdv, fdvOK := parseFloat(a.FDV)
-	fresh := false
+	chg, chgOK := parseFloat(a.Change.H24)
+	now := time.Now()
 	marketCapCache.mu.Lock()
 	defer marketCapCache.mu.Unlock()
+	/* a figure the response did not carry keeps its own age, so an old value
+	   expires on its own schedule instead of inheriting a fresh timestamp */
 	if mcOK && finite(mc) && mc > 0 {
-		marketCapCache.mc, fresh = mc, true
+		marketCapCache.mc, marketCapCache.mcAt = mc, now
 	}
 	if fdvOK && finite(fdv) && fdv > 0 {
-		marketCapCache.fdv, fresh = fdv, true
+		marketCapCache.fdv, marketCapCache.fdvAt = fdv, now
 	}
-	if !fresh {
-		/* a response that carried neither figure refreshes nothing: renewing
-		   the timestamp would keep an old number on screen forever */
-		return nil
+	if chgOK && finite(chg) {
+		marketCapCache.chg, marketCapCache.chgAt = chg, now
 	}
 	marketCapCache.source = "geckoterminal pool 0-25"
-	marketCapCache.at = time.Now()
-	marketCapCache.ok = marketCapCache.mc > 0 || marketCapCache.fdv > 0
 	return nil
 }
 
