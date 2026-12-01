@@ -96,6 +96,7 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .ms-sw-up{background:var(--ms-up)}.ms-sw-down{background:var(--ms-down)}.ms-sw-flat{background:var(--ms-muted)}.ms-sw-vol{background:var(--ms-vol)}
 .ms-sw-sample,.ms-sw-dot{width:9px;height:9px;border-radius:50%;background:var(--ms-head)}
 .ms-sw-line{height:3px;background:var(--ms-up)}
+.ms-sw-prov{background:transparent;border:1.5px dashed var(--ms-up)}
 .ms-sw-held{height:0;border-top:2px dashed var(--ms-muted)}
 .ms-sw-gap{background:repeating-linear-gradient(45deg,#2a3a57 0 2px,transparent 2px 5px);border:1px solid #2a3a57}
 .ms-status{display:flex;flex-wrap:wrap;gap:6px 8px;margin-bottom:8px}
@@ -128,6 +129,9 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .ms-svg .ms-wick.ms-down,.ms-svg .ms-body.ms-down{stroke:var(--ms-down);fill:var(--ms-down)}
 .ms-svg .ms-wick.ms-flat,.ms-svg .ms-body.ms-flat{stroke:var(--ms-muted);fill:var(--ms-muted)}
 .ms-svg .ms-body{stroke-width:.8}
+/* a row still being built from live samples: outline only, so a candle that
+   can still move never looks settled */
+.ms-svg .ms-body.ms-prov{fill:none;stroke-width:1.5;stroke-dasharray:3 2}
 .ms-svg .ms-sample{fill:var(--ms-head);stroke:var(--ms-bg);stroke-width:1.5}
 .ms-svg .ms-vol{fill:var(--ms-vol);fill-opacity:.75}
 .ms-svg .ms-prof{fill:var(--ms-vol);fill-opacity:.55}
@@ -7699,7 +7703,7 @@ function msTerminal(v,W){
       const dir=c.close>c.open?'up':c.close<c.open?'down':'flat';
       const yo=s.y(c.open), yc=s.y(c.close), t0=Math.min(yo,yc), h=Math.max(1.2,Math.abs(yo-yc));
       out+='<line class="ms-wick ms-'+dir+'" x1="'+msR(cx)+'" x2="'+msR(cx)+'" y1="'+msR(s.y(c.high))+'" y2="'+msR(s.y(c.low))+'"/>'+
-        '<rect class="ms-body ms-'+dir+'" x="'+msR(cx-bw/2)+'" y="'+msR(t0)+'" width="'+msR(bw)+'" height="'+msR(h)+'"/>';
+        '<rect class="ms-body ms-'+dir+(c.provisional?' ms-prov':'')+'" x="'+msR(cx-bw/2)+'" y="'+msR(t0)+'" width="'+msR(bw)+'" height="'+msR(h)+'"/>';
     }else{
       out+='<circle class="ms-sample" cx="'+msR(cx)+'" cy="'+msR(s.y(c.close))+'" r="3.2"/>';
     }
@@ -8069,7 +8073,7 @@ function msStatus(v){
 }
 function msLegend(){
   const L={
-    terminal:[['up','Rose (close above open)'],['down','Fell (close below open)'],['vol','Reported volume'],['sample','Close only (no OHLC)'],['gap','No stored interval']],
+    terminal:[['up','Rose (close above open)'],['down','Fell (close below open)'],['vol','Reported volume'],['sample','Close only (no OHLC)'],['prov','Provisional (interval open)'],['gap','No stored interval']],
     heatmap:[['up','Rose'],['down','Fell'],['flat','Unchanged'],['vol','Reported volume'],['gap','No stored interval']],
     pulse:[['up','Rise'],['down','Fall'],['line','Held price between quotes'],['held','Held to last check'],['gap','No quote recorded']],
     compare:[['line','Close or quote, USD · joins neighbours only'],['dot','One stored interval or quote'],['gap','No stored interval or no quote']]
