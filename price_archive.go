@@ -41,6 +41,9 @@ type priceCandle struct {
 	Trades *int64 `json:"trades"`
 	/* the source carried the previous price into an interval with no trade */
 	Carried bool `json:"carried"`
+	/* the row is still being built from live samples: high, low and close can
+	   move until the interval closes, so a chart must not present it as final */
+	Provisional bool `json:"provisional,omitempty"`
 	/* set on served rows: why this source was shown, and which other sources
 	   also hold the same interval */
 	Choice     string   `json:"choice,omitempty"`
@@ -91,6 +94,9 @@ const priceCandlesDDL = `CREATE TABLE IF NOT EXISTS %s (
 		fetched_at INTEGER NOT NULL,
 		trades INTEGER,
 		carried INTEGER NOT NULL DEFAULT 0,
+		/* 1 while a row is still being built from live samples: its high, low
+		   and close can still move, and it never becomes a stored "no row" */
+		provisional INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (timeframe, ts, source)
 	)`
 
@@ -111,6 +117,15 @@ func ensurePriceArchiveSchema(db *sql.DB) error {
 	}
 	if !has {
 		if err := migratePriceCandlesSource(db); err != nil {
+			return fmt.Errorf("price archive migration: %w", err)
+		}
+	}
+	hasProv, err := tableHasColumn(db, "price_candles", "provisional")
+	if err != nil {
+		return fmt.Errorf("price archive schema: %w", err)
+	}
+	if !hasProv {
+		if _, err := db.Exec(`ALTER TABLE price_candles ADD COLUMN provisional INTEGER NOT NULL DEFAULT 0`); err != nil {
 			return fmt.Errorf("price archive migration: %w", err)
 		}
 	}
@@ -324,7 +339,7 @@ readCandles returns every stored row of one timeframe, oldest first, and
 	whole archive.
 */
 func readCandles(db *sql.DB, timeframe string) ([]priceCandle, error) {
-	return readCandlesQuery(db, timeframe, `SELECT ts, source, open, high, low, close, volume, fetched_at, trades, carried
+	return readCandlesQuery(db, timeframe, `SELECT ts, source, open, high, low, close, volume, fetched_at, trades, carried, provisional
 		FROM price_candles WHERE timeframe = ? ORDER BY ts ASC, source ASC`, timeframe)
 }
 
@@ -340,7 +355,7 @@ func readCandlesWindow(db *sql.DB, timeframe string, before int64, slots int) ([
 		return []priceCandle{}, nil
 	}
 	/* the oldest start the window keeps: slots distinct starts, newest first */
-	q := `SELECT ts, source, open, high, low, close, volume, fetched_at, trades, carried
+	q := `SELECT ts, source, open, high, low, close, volume, fetched_at, trades, carried, provisional
 		FROM price_candles WHERE timeframe = ?`
 	args := []any{timeframe}
 	if before > 0 {
@@ -373,10 +388,11 @@ func readCandlesQuery(db *sql.DB, timeframe, q string, args ...any) ([]priceCand
 	for rows.Next() {
 		c := priceCandle{Timeframe: timeframe}
 		var trades sql.NullInt64
-		var carried int64
-		if err := rows.Scan(&c.T, &c.Source, &c.Open, &c.High, &c.Low, &c.Close, &c.Volume, &c.FetchedAt, &trades, &carried); err != nil {
+		var carried, provisional int64
+		if err := rows.Scan(&c.T, &c.Source, &c.Open, &c.High, &c.Low, &c.Close, &c.Volume, &c.FetchedAt, &trades, &carried, &provisional); err != nil {
 			return nil, err
 		}
+		c.Provisional = provisional != 0
 		if trades.Valid {
 			n := trades.Int64
 			c.Trades = &n

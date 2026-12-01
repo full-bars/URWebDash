@@ -174,8 +174,12 @@ livePriceTick is one turn of the live poller: a real lookup on the active
 	the standby's ping or its five-minute lookup.
 */
 func livePriceTick() {
-	if _, _, err := refreshPriceNow(); err != nil {
+	doc, _, err := refreshPriceNow()
+	if err != nil {
 		fmt.Printf("[price] live refresh failed: %v\n", err)
+	} else if serr := recordChainSample(chainDB, time.Now(), doc.AlphaUSD); serr != nil {
+		/* a chart row failing must not stop the live quote */
+		fmt.Printf("[price] chain sample: %v\n", serr)
 	}
 	if len(rpcEndpoints) > 0 && !strings.EqualFold(strings.TrimSpace(os.Getenv("PRICE_RPC")), "off") {
 		rpcLivePool.tendStandby()

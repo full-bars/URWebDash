@@ -1169,6 +1169,7 @@ func serveHTTP(port string) {
 		payoutCacheMu.RUnlock()
 	}
 	startPayoutPrimer(token)
+	chainDB = db
 	/* every quote is also a point on the price chart, so it is stored as it is
 	   fetched rather than sampled on a second timer that could drift apart */
 	if doc, _, perr := cachedPrice(); perr != nil {
