@@ -14,7 +14,8 @@ func epochGeometryForTest() snEpoch {
 }
 
 func settledEpoch7(now time.Time, age time.Duration) epochView {
-	return epochView{Epoch: 7, EndMillis: now.Add(-age).UnixMilli()}
+	root := 0.72
+	return epochView{Epoch: 7, EndMillis: now.Add(-age).UnixMilli(), Alpha: &root}
 }
 
 // A block read from the chain is the measurement the card trusts first.
@@ -84,7 +85,8 @@ func TestEpochNoteExplainsALateFinalize(t *testing.T) {
 	sn := epochGeometryForTest()
 	now := time.Now()
 	got := epochHeadFrom(sn, 9628000, 0, nil, now, 12)
-	note := epochNote(sn, nil, got, now)
+	unsettled := []epochView{{Epoch: 7, EndMillis: now.Add(-48 * time.Hour).UnixMilli()}}
+	note := epochNote(sn, unsettled, got, now)
 	if !strings.Contains(note, "has not settled yet") || !strings.Contains(note, "live chain quote") {
 		t.Fatalf("note = %q, want it to name the late finalize and the source", note)
 	}
@@ -126,5 +128,31 @@ func TestRecentServedBlockNeedsAFreshSample(t *testing.T) {
 	insert(9616000, now.Add(-2*time.Minute))
 	if b := recentServedBlock(db, now); b != 9616000 {
 		t.Fatalf("block = %d, want the fresh sample 9616000", b)
+	}
+}
+
+// An end time with no root is not a settled epoch: it is the late-finalize case,
+// so it anchors nothing and the note has to say so.
+func TestEpochAnEndTimeWithoutARootIsNotSettled(t *testing.T) {
+	sn := epochGeometryForTest()
+	now := time.Now()
+	noRoot := epochView{Epoch: 7, EndMillis: now.Add(-48 * time.Hour).UnixMilli()}
+	got := epochHeadFrom(sn, 0, 0, []epochView{noRoot}, now, 12)
+	if got.Known {
+		t.Fatalf("head = %+v, want unknown: a row without a root is not settlement", got)
+	}
+	live := epochHeadFrom(sn, 9628000, 0, []epochView{noRoot}, now, 12)
+	if note := epochNote(sn, []epochView{noRoot}, live, now); !strings.Contains(note, "has not settled yet") {
+		t.Fatalf("note = %q, want it to name the unsettled previous epoch", note)
+	}
+}
+
+// A failed history read establishes nothing: the card must not claim the
+// previous epoch is late when it simply has no rows to look at.
+func TestEpochNoteSaysNothingWithoutHistory(t *testing.T) {
+	sn := epochGeometryForTest()
+	live := epochHeadFrom(sn, 9628000, 0, nil, time.Now(), 12)
+	if note := epochNote(sn, nil, live, time.Now()); note != "" {
+		t.Fatalf("note = %q, want none when the history was not read", note)
 	}
 }

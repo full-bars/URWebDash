@@ -47,11 +47,8 @@ func epochHeadFrom(sn snEpoch, liveBlock, sampleBlock int64, epochs []epochView,
 	}
 	if blockSeconds > 0 {
 		for _, e := range epochs {
-			if e.Epoch != sn.Epoch-1 || e.EndMillis <= 0 {
+			if !epochSettled(e, sn.Epoch-1, now) {
 				continue
-			}
-			if time.UnixMilli(e.EndMillis).After(now) {
-				continue /* an end time in the future is not an anchor */
 			}
 			elapsed := now.Sub(time.UnixMilli(e.EndMillis))
 			if elapsed < 0 {
@@ -67,25 +64,36 @@ func epochHeadFrom(sn snEpoch, liveBlock, sampleBlock int64, epochs []epochView,
 }
 
 /*
+epochSettled reports whether one epoch row is finished: it has ended, its end
+time is not in the future, and the coordinator served a root for it. An end time
+alone is not settlement, and a row without a root is exactly the late-finalize
+case the card has to name.
+*/
+func epochSettled(e epochView, want int64, now time.Time) bool {
+	return e.Epoch == want && e.EndMillis > 0 && e.Alpha != nil &&
+		!time.UnixMilli(e.EndMillis).After(now)
+}
+
+/*
 epochNote explains a late finalize or an unknown position in the card's own
 
-	words rather than as a silent zero
+	words rather than as a silent zero. It only says the previous epoch has not
+	settled when the history was actually read: an unavailable history states
+	nothing about finalization.
 */
 func epochNote(sn snEpoch, epochs []epochView, head epochHeadResult, now time.Time) string {
-	prevSettled := false
+	if !head.Known {
+		return "Window position unknown: no recent chain block and no settled epoch to anchor an estimate. It fills in on the next block read."
+	}
+	if len(epochs) == 0 {
+		return ""
+	}
 	for _, e := range epochs {
-		if e.Epoch == sn.Epoch-1 && e.EndMillis > 0 && !time.UnixMilli(e.EndMillis).After(now) {
-			prevSettled = true
-			break
+		if epochSettled(e, sn.Epoch-1, now) {
+			return ""
 		}
 	}
-	switch {
-	case !head.Known:
-		return "Window position unknown: no recent chain block and no settled epoch to anchor an estimate. It fills in on the next block read."
-	case !prevSettled:
-		return "The previous epoch has not settled yet (its root has not been posted), so the position is read from " + head.Source + "."
-	}
-	return ""
+	return "The previous epoch has not settled yet (its root has not been posted), so the position is read from " + head.Source + "."
 }
 
 /*

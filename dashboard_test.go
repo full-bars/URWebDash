@@ -131,9 +131,11 @@ func TestEpochEstimateIgnoresOpenEpochRow(t *testing.T) {
 	}
 	now := time.Now()
 	/* epoch 4 is the live one with a future end; epoch 3 finished 3 days ago */
+	/* a settled epoch carries a root: the end time alone is not settlement */
+	root := int64(710_000_000)
 	if err := storeEpochs(db, []epochRow{
 		{Epoch: 4, Points: 0, StartMillis: now.Add(-24 * time.Hour).UnixMilli(), EndMillis: now.Add(48 * time.Hour).UnixMilli()},
-		{Epoch: 3, Points: 10, StartMillis: now.Add(-8 * 24 * time.Hour).UnixMilli(), EndMillis: now.Add(-3 * 24 * time.Hour).UnixMilli()},
+		{Epoch: 3, Points: 10, AlphaRao: &root, StartMillis: now.Add(-8 * 24 * time.Hour).UnixMilli(), EndMillis: now.Add(-3 * 24 * time.Hour).UnixMilli()},
 	}, now); err != nil {
 		t.Fatalf("store: %v", err)
 	}
