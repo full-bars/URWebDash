@@ -125,7 +125,10 @@ func ensurePriceArchiveSchema(db *sql.DB) error {
 		return fmt.Errorf("price archive schema: %w", err)
 	}
 	if !hasProv {
-		if _, err := db.Exec(`ALTER TABLE price_candles ADD COLUMN provisional INTEGER NOT NULL DEFAULT 0`); err != nil {
+		/* run and serve can open the same file at once on an upgrade: the
+		   other process may add the column between the check and the ALTER */
+		if _, err := db.Exec(`ALTER TABLE price_candles ADD COLUMN provisional INTEGER NOT NULL DEFAULT 0`); err != nil &&
+			!strings.Contains(err.Error(), "duplicate column name") {
 			return fmt.Errorf("price archive migration: %w", err)
 		}
 	}

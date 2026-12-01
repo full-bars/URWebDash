@@ -53,6 +53,19 @@ func chainSamplingEnabled(db *sql.DB) bool {
 }
 
 /*
+archiveLiveQuote decides whether one live quote is a sample of the interval that
+is open now and, when it is, records it. A failed refresh serves the cached
+quote with a stale age and no error, so the age is what keeps an old observation
+out of the current candle.
+*/
+func archiveLiveQuote(db *sql.DB, now time.Time, doc priceDoc, age time.Duration) error {
+	if doc.AlphaUSD <= 0 || age > liveSampleMaxAge {
+		return nil
+	}
+	return recordChainSample(db, now, doc.AlphaUSD)
+}
+
+/*
 recordChainSample folds one observed pool price into the archive.
 
 	The current 5m candle is created or extended (open stays the first sample,
@@ -97,9 +110,6 @@ func recordChainSample(db *sql.DB, now time.Time, price float64) error {
 
 	chainRollupMu.Lock()
 	rollup := slot != chainLastSlot
-	if rollup {
-		chainLastSlot = slot
-	}
 	chainRollupMu.Unlock()
 	if rollup {
 		if err := rollupChainBuckets(tx, now); err != nil {
@@ -109,7 +119,11 @@ func recordChainSample(db *sql.DB, now time.Time, price float64) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	chainLastPrice = price
+	/* only a committed write may move the cursors: a failed one leaves the
+	   slot to be rolled up by the next sample */
+	chainRollupMu.Lock()
+	chainLastSlot, chainLastPrice = slot, price
+	chainRollupMu.Unlock()
 	return nil
 }
 

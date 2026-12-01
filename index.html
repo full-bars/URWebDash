@@ -8073,7 +8073,7 @@ function msStatus(v){
 }
 function msLegend(){
   const L={
-    terminal:[['up','Rose (close above open)'],['down','Fell (close below open)'],['vol','Reported volume'],['sample','Close only (no OHLC)'],['prov','Provisional (interval open)'],['gap','No stored interval']],
+    terminal:[['up','Rose (close above open)'],['down','Fell (close below open)'],['vol','Reported volume'],['sample','Close only (no OHLC)'],['prov','Provisional (open or partly sampled)'],['gap','No stored interval']],
     heatmap:[['up','Rose'],['down','Fell'],['flat','Unchanged'],['vol','Reported volume'],['gap','No stored interval']],
     pulse:[['up','Rise'],['down','Fall'],['line','Held price between quotes'],['held','Held to last check'],['gap','No quote recorded']],
     compare:[['line','Close or quote, USD · joins neighbours only'],['dot','One stored interval or quote'],['gap','No stored interval or no quote']]

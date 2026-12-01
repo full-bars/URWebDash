@@ -146,3 +146,24 @@ func TestArchiveReadKeepsProvisional(t *testing.T) {
 		t.Fatal("the chain row was not read back")
 	}
 }
+
+// A refresh that fails serves the cached quote with its age and no error: that
+// old observation is not a sample of the interval open now.
+func TestArchiveLiveQuoteSkipsAStaleQuote(t *testing.T) {
+	t.Setenv("PRICE_RPC", "")
+	chainLastSlot, chainLastPrice = 0, 0
+	db := priceArchiveDB(t)
+	doc := priceDoc{AlphaUSD: 1.25}
+	if err := archiveLiveQuote(db, chainT0, doc, liveSampleMaxAge+time.Second); err != nil {
+		t.Fatalf("stale quote: %v", err)
+	}
+	if _, ok := chainCandle(t, db, "5m", chainT0.Unix()); ok {
+		t.Fatal("a stale quote was archived as a fresh sample")
+	}
+	if err := archiveLiveQuote(db, chainT0, doc, time.Second); err != nil {
+		t.Fatalf("fresh quote: %v", err)
+	}
+	if _, ok := chainCandle(t, db, "5m", chainT0.Unix()); !ok {
+		t.Fatal("a fresh quote was not archived")
+	}
+}
