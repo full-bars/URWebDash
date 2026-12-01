@@ -17,6 +17,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 )
@@ -54,11 +55,17 @@ func planChainBackfill(db *sql.DB, now time.Time, slots int, step int64) ([]chai
 	if err := db.QueryRow(`SELECT block_number, as_of_millis FROM block_samples
 		WHERE as_of_millis >= ? ORDER BY as_of_millis ASC LIMIT 1`,
 		now.Add(-48*time.Hour).UnixMilli()).Scan(&bOld, &tOld); err != nil {
-		return nil, nil /* no measured block map: nothing to plan against */
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil /* no measured block map: nothing to plan against */
+		}
+		return nil, fmt.Errorf("chain backfill block map: %w", err)
 	}
 	if err := db.QueryRow(`SELECT block_number, as_of_millis FROM block_samples
 		ORDER BY as_of_millis DESC LIMIT 1`).Scan(&bNew, &tNew); err != nil {
-		return nil, nil
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("chain backfill block map: %w", err)
 	}
 	spanBlocks, spanMillis := bNew-bOld, tNew-tOld
 	if spanBlocks <= 0 || spanMillis <= 0 {
@@ -99,7 +106,7 @@ func planChainBackfill(db *sql.DB, now time.Time, slots int, step int64) ([]chai
 		if closeMs < tOld {
 			continue
 		}
-		block := bNew - int64(float64(tNew-closeMs)*blocksPerMilli)
+		block := bNew - int64(math.Round(float64(tNew-closeMs)*blocksPerMilli))
 		if block <= 0 || block > bNew {
 			continue
 		}

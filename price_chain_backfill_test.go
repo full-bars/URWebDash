@@ -181,3 +181,16 @@ func TestTaoUSDAtNeedsACandleThatClosed(t *testing.T) {
 		t.Fatalf("rate after the close: %v %v %v", rate, ok, err)
 	}
 }
+
+// A broken block map read is an error, not an empty plan: a silent nil would
+// hide a database problem behind "nothing to do".
+func TestPlanChainBackfillReturnsReadErrors(t *testing.T) {
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	db := seedChainBackfill(t, now)
+	if _, err := db.Exec(`DROP TABLE block_samples`); err != nil {
+		t.Fatalf("drop: %v", err)
+	}
+	if _, err := planChainBackfill(db, now, 12, 300); err == nil {
+		t.Fatal("a missing block_samples table was reported as an empty plan")
+	}
+}
