@@ -1519,14 +1519,14 @@ window.URTHEMES = window.URTHEMES || {};
       return '<div class="th-legacy">' +
         '<div class="cards">' +
           '<div class="card"><div class="label">Time Left</div><div class="value green">' + D.epoch.finalizeIn + '</div><div class="sub">closes ' + D.epoch.closeAt + '</div></div>' +
-          '<div class="card"><div class="label">Blocks Done</div><div class="value">' + f(D.epoch.elapsedBlocks) + '</div><div class="sub">of ' + f(D.epoch.tBlocks) + ' this epoch</div></div>' +
+          '<div class="card"><div class="label">Blocks Done</div><div class="value">' + EP_N(D, D.epoch.elapsedBlocks) + '</div><div class="sub">of ' + f(D.epoch.tBlocks) + ' this epoch</div></div>' +
           '<div class="card"><div class="label">This Epoch Pays</div><div class="value amber">' + D.alpha.thisEpoch + '</div><div class="sub">root commits in ' + D.epoch.commitIn + '</div></div>' +
           '<div class="card"><div class="label">Alpha Unclaimed</div><div class="value violet">\u2014</div><div class="sub">first paying epoch ' + D.alpha.firstPayingEpoch + '</div></div>' +
           '<div class="card"><div class="label">Points All Time</div><div class="value blue">' + f(D.points.total, 2) + '</div><div class="sub">' + D.points.epochsWithPoints + ' of ' + D.points.epochsFinalized + ' epochs</div></div>' +
         '</div>' +
         '<div class="panel"><div class="chart-title">Earning Window \u00b7 Epoch ' + D.epoch.n + '</div>' +
-          '<div class="track"><i style="width:' + D.epoch.pct + '%"></i><span>' + D.epoch.pct.toFixed(1) + '%</span></div>' +
-          '<div class="marks"><span>block ' + f(D.epoch.startBlock) + ' (open)</span><span>' + f(D.epoch.leftBlocks) + ' blocks left</span><span>block ' + f(D.epoch.earningEndBlock) + ' (closes)</span></div>' +
+          '<div class="track"><i style="width:' + EP_W(D) + '%"></i><span>' + EP_PCT(D) + '</span></div>' +
+          '<div class="marks"><span>block ' + f(D.epoch.startBlock) + ' (open)</span><span>' + EP_N(D, D.epoch.leftBlocks) + ' blocks left</span><span>block ' + f(D.epoch.earningEndBlock) + ' (closes)</span></div>' +
           '<div class="note">Points accrue only during the earning window. The root commits about four hours after it closes, and the epoch becomes claimable roughly two days after that \u2014 while epoch ' + D.epoch.nextEpoch + ' is already earning.</div>' +
         '</div>' +
         '<div class="phases">' +
@@ -1559,6 +1559,14 @@ var DS_FMT = function (v, dp) {
   return Number(v).toLocaleString(undefined, { minimumFractionDigits: dp || 0, maximumFractionDigits: dp || 0 });
 };
 var DS_SHORT = function (k) { return k.slice(0, 8) + '…' + k.slice(-6); };
+/* The epoch's position in its window is only a measurement when a chain block
+   pinned the head. Without one the server reports pct 0 and the full window as
+   left, which would read as "no progress"; print an em dash instead and draw
+   progress bars at zero. */
+function EPK(D){ return !(D && D.epoch) || D.epoch.headKnown !== false; }
+function EP_PCT(D){ return EPK(D) ? D.epoch.pct.toFixed(1) + '%' : '—'; }
+function EP_N(D, v){ return EPK(D) ? DS_FMT(v) : '—'; }
+function EP_W(D){ return EPK(D) ? D.epoch.pct : 0; }
 
 /* ---------------------------------------------------------------- hero ---- */
 window.URTHEMES['hero'] = {
@@ -1613,12 +1621,12 @@ window.URTHEMES['hero'] = {
       '<div class="k">Current epoch · subnet 25</div>' +
       '<div class="row1"><span class="n">' + D.epoch.n + '</span><span class="pill">earning</span>' +
       '<span class="dim" style="margin-left:auto;font-size:12px">chain 964 · netuid 25 · block ' + DS_FMT(D.epoch.head) + '</span></div>' +
-      '<div class="track"><div class="fill" style="width:' + D.epoch.pct + '%"></div></div>' +
-      '<div class="marks"><span>block ' + DS_FMT(D.epoch.startBlock) + '</span><span>' + D.epoch.pct.toFixed(1) +
-      '% earned · ' + DS_FMT(D.epoch.leftBlocks) + ' blocks left</span><span>block ' + DS_FMT(D.epoch.earningEndBlock) + '</span></div>' +
+      '<div class="track"><div class="fill" style="width:' + EP_W(D) + '%"></div></div>' +
+      '<div class="marks"><span>block ' + DS_FMT(D.epoch.startBlock) + '</span><span>' + EP_PCT(D) +
+      ' earned · ' + EP_N(D, D.epoch.leftBlocks) + ' blocks left</span><span>block ' + DS_FMT(D.epoch.earningEndBlock) + '</span></div>' +
       '<div class="chips">' +
         '<div class="chip"><div class="k">Time left</div><div class="v">' + D.epoch.finalizeIn + '</div><div class="note" style="margin-top:2px">closes ' + D.epoch.closeAt + '</div></div>' +
-        '<div class="chip"><div class="k">Blocks done</div><div class="v">' + DS_FMT(D.epoch.elapsedBlocks) + '</div><div class="note" style="margin-top:2px">of ' + DS_FMT(D.epoch.tBlocks) + ' this epoch</div></div>' +
+        '<div class="chip"><div class="k">Blocks done</div><div class="v">' + EP_N(D, D.epoch.elapsedBlocks) + '</div><div class="note" style="margin-top:2px">of ' + DS_FMT(D.epoch.tBlocks) + ' this epoch</div></div>' +
         '<div class="chip"><div class="k">This epoch pays</div><div class="v amber" style="font-size:17px">' + D.alpha.thisEpoch + '</div><div class="note" style="margin-top:2px">root commits in ' + D.epoch.commitIn + '</div></div>' +
         '<div class="chip"><div class="k">Points all time</div><div class="v">' + DS_FMT(D.points.total, 2) + '</div><div class="note" style="margin-top:2px">' + D.points.epochsWithPoints + ' of ' + D.points.epochsFinalized + ' epochs</div></div>' +
       '</div>' +
@@ -1690,14 +1698,14 @@ window.URTHEMES['console'] = {
       '<div class="grid">' +
         '<div class="panel"><h2>Current epoch <span>earning</span></h2>' +
           '<div class="epoch"><span class="n">' + D.epoch.n + '</span><span class="meta">block ' + DS_FMT(D.epoch.head) + '<br>of ' + DS_FMT(D.epoch.startBlock) + ' → ' + DS_FMT(D.epoch.earningEndBlock) + '</span></div>' +
-          '<div class="gauge"><i style="width:' + D.epoch.pct + '%"></i></div>' +
-          '<div class="lbl"><span>' + D.epoch.pct.toFixed(1) + '% done</span><span>' + DS_FMT(D.epoch.leftBlocks) + ' blocks left</span></div>' +
+          '<div class="gauge"><i style="width:' + EP_W(D) + '%"></i></div>' +
+          '<div class="lbl"><span>' + EP_PCT(D) + ' done</span><span>' + EP_N(D, D.epoch.leftBlocks) + ' blocks left</span></div>' +
           '<div class="kv" style="margin-top:10px">' +
             '<div class="k">close in</div><div class="v g">' + D.epoch.finalizeIn + '</div>' +
             '<div class="k">close at</div><div class="v">' + D.epoch.closeAt + '</div>' +
             '<div class="k">root committed</div><div class="v y">in ' + D.epoch.commitIn + '</div>' +
             '<div class="k">α claimable</div><div class="v y">in ' + D.epoch.finalizeIn + '</div>' +
-            '<div class="k">blocks done</div><div class="v d">' + DS_FMT(D.epoch.elapsedBlocks) + ' / ' + DS_FMT(D.epoch.tBlocks) + '</div>' +
+            '<div class="k">blocks done</div><div class="v d">' + EP_N(D, D.epoch.elapsedBlocks) + ' / ' + DS_FMT(D.epoch.tBlocks) + '</div>' +
           '</div></div>' +
         '<div class="panel"><h2>Epoch cycle <span>9 days end to end</span></h2>' +
           '<div class="phase now"><b>earning</b><span>' + DS_FMT(D.epoch.tBlocks) + ' blocks · points accrue</span><span>now</span></div>' +
@@ -1813,13 +1821,16 @@ window.URTHEMES['urnetwork'] = {
       '<div class="hero">' +
         '<div class="big"><small>Epoch</small>' + D.epoch.n + '</div>' +
         '<div class="state"><span class="tag">earning now</span>' +
-          '<span class="sub"><b>' + D.epoch.pct.toFixed(1) + '%</b> of the window spent · <b>' +
-            DS_FMT(D.epoch.leftBlocks) + '</b> blocks left</span>' +
-          '<span class="sub">closes <b>' + D.epoch.closeAt + '</b> · α <b>' + D.alpha.thisEpoch + '</b></span></div>' +
+          '<span class="sub">' + (D.epoch.headKnown
+            ? '<b>' + EP_PCT(D) + '</b> of the window spent · <b>' + DS_FMT(D.epoch.leftBlocks) + '</b> blocks left'
+            : '<b>—</b> of the window spent · position unknown') + '</span>' +
+          '<span class="sub">closes <b>' + (D.epoch.headKnown ? D.epoch.closeAt : 'unknown') + '</b> · α <b>' + D.alpha.thisEpoch + '</b></span>' +
+          (D.epoch.note ? '<span class="sub">' + esc(D.epoch.note) + '</span>' : '') +
+        '</div>' +
       '</div>' +
-      '<div class="meter"><i style="width:' + D.epoch.pct + '%"></i></div>' +
+      '<div class="meter"><i style="width:' + (D.epoch.headKnown ? D.epoch.pct : 0) + '%"></i></div>' +
       '<div class="meterlabels"><span>block ' + DS_FMT(D.epoch.startBlock) + ' open</span>' +
-        '<span>' + DS_FMT(D.epoch.elapsedBlocks) + ' / ' + DS_FMT(D.epoch.tBlocks) + '</span>' +
+        '<span>' + (D.epoch.headKnown ? DS_FMT(D.epoch.elapsedBlocks) : '—') + ' / ' + DS_FMT(D.epoch.tBlocks) + '</span>' +
         '<span>block ' + DS_FMT(D.epoch.earningEndBlock) + ' close</span></div>' +
       '<div class="strip">' +
         '<div class="cell"><div class="k">Commits in</div><div class="v pink">' + D.epoch.commitIn + '</div><div class="s">root posted to the coordinator</div></div>' +
@@ -1878,9 +1889,10 @@ window.URTHEMES = window.URTHEMES || {};
     }).join('');
     return {
       title: 'Epoch ' + esc(e.n),
-      progress: num(e.pct, 2) + '%',
-      progressWidth: Math.max(0, Math.min(100, Number(e.pct) || 0)),
-      blocks: num(e.elapsedBlocks, 0) + ' of ' + num(e.tBlocks, 0) + ' blocks · ' + num(e.leftBlocks, 0) + ' left',
+      progress: EPK(D) ? num(e.pct, 2) + '%' : '—',
+      progressWidth: EPK(D) ? Math.max(0, Math.min(100, Number(e.pct) || 0)) : 0,
+      blocks: EPK(D) ? num(e.elapsedBlocks, 0) + ' of ' + num(e.tBlocks, 0) + ' blocks · ' + num(e.leftBlocks, 0) + ' left'
+        : '— of ' + num(e.tBlocks, 0) + ' blocks · position unknown',
       closing: 'Closes ' + esc(e.closeAt),
       phases: phases,
       alpha: esc(D.alpha.thisEpoch),
@@ -2013,7 +2025,7 @@ window.URTHEMES = window.URTHEMES || {};
     live: function (D) { return ['earning', 'commit', 'finalize'].indexOf(D.epoch.phase); },
     phaseTime: function (D) {
       return [
-        H.n(D.epoch.leftBlocks, 0) + ' blocks left',
+        EP_N(D, D.epoch.leftBlocks) + ' blocks left',
         'commit ' + D.epoch.commitIn,
         'finalize ' + D.epoch.finalizeIn
       ];
@@ -2090,9 +2102,9 @@ window.URTHEMES = window.URTHEMES || {};
       });
       return `<div class="tx-editorial"><div class="w">
 <div class="kick">Subnet 25 · Weekly epoch report</div>
-<h1>Epoch ${e.n} is <em>${H.n(e.pct, 2)}%</em> earned, and closes ${H.esc(e.closeAt)}.</h1>
-<p class="lede"><b>${H.n(e.elapsedBlocks, 0)}</b> of <b>${H.n(e.tBlocks, 0)}</b> blocks are done and <b>${H.n(e.leftBlocks, 0)}</b> are left. The commit phase takes ${H.esc(e.commitIn)}; the epoch finalizes in ${H.esc(e.finalizeIn)}.</p>
-<div class="rule"><i style="width:${e.pct}%"></i><u style="left:${e.pct}%"></u><span style="left:${e.pct}%">epoch ${e.n} · ${H.n(e.pct, 2)}%</span></div>
+<h1>Epoch ${e.n} is <em>${EP_PCT(D)}</em> earned, and closes ${H.esc(e.closeAt)}.</h1>
+<p class="lede"><b>${EP_N(D, e.elapsedBlocks)}</b> of <b>${H.n(e.tBlocks, 0)}</b> blocks are done and <b>${EP_N(D, e.leftBlocks)}</b> are left. The commit phase takes ${H.esc(e.commitIn)}; the epoch finalizes in ${H.esc(e.finalizeIn)}.</p>
+<div class="rule"><i style="width:${EP_W(D)}%"></i><u style="left:${EP_W(D)}%"></u><span style="left:${EP_W(D)}%">epoch ${e.n} · ${EP_PCT(D)}</span></div>
 <ol class="phases">${phases}</ol>
 <div class="cols">
 <div><h2>Points</h2>
@@ -2174,12 +2186,12 @@ window.URTHEMES = window.URTHEMES || {};
           '" stroke-dashoffset="' + (-off).toFixed(2) + '" transform="rotate(-90 120 120)"/>';
         off += len / sp * C;
       });
-      var pl = e.elapsedBlocks / sp * C;
+      var pl = EPK(D) ? e.elapsedBlocks / sp * C : 0;
       var prog = '<circle cx="120" cy="120" r="' + R + '" fill="none" stroke="#34e0c0" stroke-width="16" stroke-linecap="round" stroke-dasharray="' +
         pl.toFixed(2) + ' ' + (C - pl).toFixed(2) + '" transform="rotate(-90 120 120)"/>';
-      var ang = (e.elapsedBlocks / sp) * 2 * Math.PI - Math.PI / 2;
+      var ang = EPK(D) ? (e.elapsedBlocks / sp) * 2 * Math.PI - Math.PI / 2 : -Math.PI / 2;
       var hx = 120 + R * Math.cos(ang), hy = 120 + R * Math.sin(ang);
-      var dot = '<circle cx="' + hx.toFixed(2) + '" cy="' + hy.toFixed(2) + '" r="5" fill="#061413" stroke="#f1fffc" stroke-width="2.5"/>';
+      var dot = EPK(D) ? '<circle cx="' + hx.toFixed(2) + '" cy="' + hy.toFixed(2) + '" r="5" fill="#061413" stroke="#f1fffc" stroke-width="2.5"/>' : '';
       var inner = '<circle cx="120" cy="120" r="76" fill="none" stroke="#14403c" stroke-width="1" stroke-dasharray="2 5"/>';
       var key = names.map(function (n, i) {
         return '<div class="' + (i === live ? 'on' : '') + '"><i style="background:' + cols[i] + '"></i>' + n +
@@ -2201,12 +2213,12 @@ window.URTHEMES = window.URTHEMES || {};
       });
       return `<div class="tx-orbit">
 <div class="top">
-<div class="ring"><svg viewBox="0 0 240 240" role="img" aria-label="Epoch ${e.n} is ${e.pct}% done">${inner}${arcs}${prog}${dot}</svg>
-<div class="core"><small>Epoch</small><strong>${e.n}</strong><span>${H.n(e.pct, 2)}%</span></div></div>
+<div class="ring"><svg viewBox="0 0 240 240" role="img" aria-label="Epoch ${e.n} is ${EP_PCT(D)} done">${inner}${arcs}${prog}${dot}</svg>
+<div class="core"><small>Epoch</small><strong>${e.n}</strong><span>${EP_PCT(D)}</span></div></div>
 <div class="read"><h2>Subnet 25 · live epoch</h2>
 <p class="big">Closes ${H.esc(e.closeAt)}</p>
-<dl><dt>Blocks done</dt><dd>${H.n(e.elapsedBlocks, 0)} of ${H.n(e.tBlocks, 0)}</dd>
-<dt>Blocks left</dt><dd>${H.n(e.leftBlocks, 0)}</dd>
+<dl><dt>Blocks done</dt><dd>${EP_N(D, e.elapsedBlocks)} of ${H.n(e.tBlocks, 0)}</dd>
+<dt>Blocks left</dt><dd>${EP_N(D, e.leftBlocks)}</dd>
 <dt>Commit</dt><dd>${H.esc(e.commitIn)}</dd>
 <dt>Finalize</dt><dd>${H.esc(e.finalizeIn)}</dd></dl>
 <div class="key">${key}</div></div>
@@ -2294,7 +2306,7 @@ window.URTHEMES = window.URTHEMES || {};
       var segs = '', acc = 0;
       sg.forEach(function (len, i) {
         var wd = len / sp * 100;
-        var fill = i === 0 ? e.elapsedBlocks / len * 100 : 0;
+        var fill = i === 0 && EPK(D) ? e.elapsedBlocks / len * 100 : 0;
         segs += '<div class="seg" style="left:' + acc.toFixed(3) + '%;width:' + wd.toFixed(3) + '%;background:#2c1820">' +
           '<i style="width:' + (i === 0 ? fill.toFixed(2) : 0) + '%;background:' + cols[i] + '"></i>' +
           (wd > 8 ? '<em>' + names[i] + '</em>' : '') + '</div>';
@@ -2305,12 +2317,12 @@ window.URTHEMES = window.URTHEMES || {};
         '<div class="tk" style="left:' + pos(e.earningEndBlock).toFixed(3) + '%;top:-44px"><span style="color:' + cols[0] + '">earning ends</span><br>' + H.n(e.earningEndBlock, 0) + '</div>' +
         '<div class="tk" style="left:' + pos(e.commitBlock).toFixed(3) + '%">commit<br>' + H.n(e.commitBlock, 0) + '</div>' +
         '<div class="tk r" style="left:100%">finalize<br>' + H.n(e.finalizeBlock, 0) + '</div>';
-      var headx = (e.elapsedBlocks / sp * 100).toFixed(3);
+      var headx = EPK(D) ? (e.elapsedBlocks / sp * 100).toFixed(3) : 0;
       var legend = names.map(function (n, i) {
-        var tm = i === 0 ? H.n(e.leftBlocks, 0) + ' blocks left' : i === 1 ? e.commitIn : e.finalizeIn;
+        var tm = i === 0 ? EP_N(D, e.leftBlocks) + ' blocks left' : i === 1 ? e.commitIn : e.finalizeIn;
         return '<div class="' + (i === live ? 'on' : '') + '">' + (i + 1) + '. ' + n + (i === live ? ' (live)' : '') + ' · <b>' + H.esc(tm) + '</b></div>';
       }).join('');
-      var log = '<li class="now"><div class="ln"><b>Epoch ' + e.n + '</b><span>earning · ' + H.n(e.pct, 2) + '% · closes ' + H.esc(e.closeAt) + '</span></div>' +
+      var log = '<li class="now"><div class="ln"><b>Epoch ' + e.n + '</b><span>earning · ' + EP_PCT(D) + ' · closes ' + H.esc(e.closeAt) + '</span></div>' +
         '<div class="meta"><span>points pending</span><span class="al">alpha — ' + H.esc(a.thisEpoch) + '</span></div></li>';
       log += EP_ROWS(D, function (r) {
         var wd = Math.max(r.points / max * 100, r.points > 0 ? 1.5 : 0);
@@ -2322,7 +2334,7 @@ window.URTHEMES = window.URTHEMES || {};
           '<div class="meta"><span>share —</span><span class="al">alpha —</span></div></li>';
       });
       return `<div class="tx-timeline"><div class="in">
-<div class="hd"><h1>Epoch <b>${e.n}</b> · ${H.n(e.pct, 2)}%</h1><span>${H.n(e.elapsedBlocks, 0)} of ${H.n(e.tBlocks, 0)} blocks done, ${H.n(e.leftBlocks, 0)} left · closes ${H.esc(e.closeAt)}</span></div>
+<div class="hd"><h1>Epoch <b>${e.n}</b> · ${EP_PCT(D)}</h1><span>${EP_N(D, e.elapsedBlocks)} of ${H.n(e.tBlocks, 0)} blocks done, ${EP_N(D, e.leftBlocks)} left · closes ${H.esc(e.closeAt)}</span></div>
 <div class="track">${segs}${ticks}<div class="head" style="left:${headx}%">block ${H.n(e.head, 0)}</div></div>
 <div class="legend">${legend}</div>
 <div class="main">
@@ -3470,15 +3482,20 @@ function enhanceEpochBar(){
   if(!wrap.querySelector('.ep-tick')){
     const tk = document.createElement('span'); tk.className = 'ep-tick'; wrap.appendChild(tk);
   }
-  epLive={track, fill, pct:(D.epoch&&D.epoch.pct)||0,
-          done:(D.epoch&&D.epoch.elapsedBlocks)||0,
+  epLive={track, fill, pct:EPK(D)?((D.epoch&&D.epoch.pct)||0):null,
+          done:EPK(D)?((D.epoch&&D.epoch.elapsedBlocks)||0):null,
           total:(D.epoch&&D.epoch.tBlocks)||0,
-          left:(D.epoch&&D.epoch.leftBlocks)||0};
+          left:EPK(D)?((D.epoch&&D.epoch.leftBlocks)||0):null};
   /* place both decorations now: waiting for the first 12s tick left the tick
      sitting at the left edge, which read as "no animation at all" */
   const host0=track.parentElement;
-  const gl0=host0.querySelector('.ep-glow'); if(gl0) gl0.style.left=Math.min(99,epLive.pct)+'%';
-  const tk0=host0.querySelector('.ep-tick'); if(tk0) tk0.style.left=Math.min(99,epLive.pct)+'%';
+  /* an unknown position has no head to place: a light at 0% would read as
+     progress nobody measured */
+  const known=EPK(D);
+  const gl0=host0.querySelector('.ep-glow');
+  if(gl0){ gl0.style.display=known?'':'none'; if(known) gl0.style.left=Math.min(99,epLive.pct)+'%'; }
+  const tk0=host0.querySelector('.ep-tick');
+  if(tk0){ tk0.style.display=known?'':'none'; if(known) tk0.style.left=Math.min(99,epLive.pct)+'%'; }
   if(epTimer) clearInterval(epTimer);
   /* one tick per block: 12s on chain. Kept as a single timer for whichever
      theme is mounted, and stopped when the page is hidden. */
@@ -3525,6 +3542,9 @@ function epTextTrack(){
   /* the bar themes already have a progress element; only the text-only themes
      need a rule drawn under their figure */
   if(!EP_TEXT_THEMES[currentTheme]){ const old=mount.querySelector('.ep-tracklet'); if(old) old.remove(); return; }
+  /* with no measured position there is no epoch figure to underline, and the
+     next percentage on the page (a share, a rate) is not one */
+  if(!EPK(D)) return;
   if(mount.querySelector('.ep-tracklet')) return;
   let host=null, pct=null;
   [...mount.querySelectorAll('*')].some(e=>{
@@ -3577,6 +3597,9 @@ function epGrowthNoBar(){
 }
 
 function epTick(){
+  /* nothing pins the head: there is no block to advance, and inventing one
+     would print a position the chain never gave us */
+  if(!EPK(D)) return;
   epOrbitMark();
   if(!epLive){ epGrowthNoBar(); return; }
   const bar=epLive;
@@ -3591,7 +3614,7 @@ function epTick(){
   bar.done+=1; if(bar.left>0) bar.left-=1;
   const before=bar.pct;
   if(bar.total>0) bar.pct=Math.min(100, bar.done/bar.total*100);
-  if(D.epoch){
+  if(D.epoch && EPK(D)){
     D.epoch.elapsedBlocks=bar.done;
     D.epoch.leftBlocks=bar.left;
     D.epoch.pct=bar.pct;
@@ -8277,7 +8300,7 @@ function renderMountedTheme(){
 function updateEpochSub(){
   const el=document.getElementById('epoch-sub');
   if(el && D.epoch && D.epoch.n){
-    el.innerHTML='Epoch '+D.epoch.n+' in progress &middot; '+(D.epoch.pct!=null?D.epoch.pct.toFixed(1):'-')+'% of the window spent';
+    el.innerHTML='Epoch '+D.epoch.n+' in progress &middot; '+EP_PCT(D)+' of the window spent';
   }
 }
 
@@ -8301,10 +8324,17 @@ async function refreshDashData(){
       throw new Error('invalid dashboard data');
     D=data;
     if(D.epoch && epLive){
-      epLive.done=D.epoch.elapsedBlocks||epLive.done;
-      epLive.total=D.epoch.tBlocks||epLive.total;
-      epLive.left=D.epoch.leftBlocks||epLive.left;
-      epLive.pct=D.epoch.pct!=null?D.epoch.pct:epLive.pct;
+      /* an unknown head carries no position: do not overwrite the live bar with
+         the server's placeholder zeros (or keep stale numbers beside it) */
+      if(D.epoch.headKnown===false){
+        epLive.total=D.epoch.tBlocks||epLive.total;
+        epLive.done=null; epLive.left=null; epLive.pct=null;
+      } else {
+        epLive.done=D.epoch.elapsedBlocks||epLive.done;
+        epLive.total=D.epoch.tBlocks||epLive.total;
+        epLive.left=D.epoch.leftBlocks||epLive.left;
+        epLive.pct=D.epoch.pct!=null?D.epoch.pct:epLive.pct;
+      }
     }
     updateEpochSub();
     renderPrice();
