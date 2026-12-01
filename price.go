@@ -528,6 +528,11 @@ func loadPrice(force bool) (priceDoc, time.Duration, error) {
 	priceCache.mu.Unlock()
 
 	doc, err := fetchPrice()
+	if err == nil {
+		/* the chain reports a price, not a supply: the pool document fills the
+		   two figures it alone knows */
+		doc = withMarketCap(doc)
+	}
 
 	priceCache.mu.Lock()
 	defer priceCache.mu.Unlock()
