@@ -3489,8 +3489,13 @@ function enhanceEpochBar(){
   /* place both decorations now: waiting for the first 12s tick left the tick
      sitting at the left edge, which read as "no animation at all" */
   const host0=track.parentElement;
-  const gl0=host0.querySelector('.ep-glow'); if(gl0) gl0.style.left=Math.min(99,epLive.pct)+'%';
-  const tk0=host0.querySelector('.ep-tick'); if(tk0) tk0.style.left=Math.min(99,epLive.pct)+'%';
+  /* an unknown position has no head to place: a light at 0% would read as
+     progress nobody measured */
+  const known=EPK(D);
+  const gl0=host0.querySelector('.ep-glow');
+  if(gl0){ gl0.style.display=known?'':'none'; if(known) gl0.style.left=Math.min(99,epLive.pct)+'%'; }
+  const tk0=host0.querySelector('.ep-tick');
+  if(tk0){ tk0.style.display=known?'':'none'; if(known) tk0.style.left=Math.min(99,epLive.pct)+'%'; }
   if(epTimer) clearInterval(epTimer);
   /* one tick per block: 12s on chain. Kept as a single timer for whichever
      theme is mounted, and stopped when the page is hidden. */
