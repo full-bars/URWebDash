@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -642,24 +643,6 @@ func taoBusyTestDB(t *testing.T) *sql.DB {
 	return db
 }
 
-/*
-waitForCheckedOutConns waits until at least n connections are in use, so a test
-can order a competing write into a held lock without guessing at a sleep.
-*/
-func waitForCheckedOutConns(t *testing.T, db *sql.DB, n int) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if inUse := db.Stats().InUse; inUse >= n {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("competing writer never reached the database: %d connections in use, want %d", db.Stats().InUse, n)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 // The refusal check is part of the state write, not a read before it: a 401
 // that lands while a generic failure already decided to write must survive that
 // write. The failure holds its write behind a lock until the refusal lands, so
@@ -681,15 +664,22 @@ func TestRefusalLandedDuringTheStateWriteSurvivesIt(t *testing.T) {
 	defer func() { _, _ = lock.ExecContext(ctx, "ROLLBACK") }()
 
 	done := make(chan struct{})
+	observed := make(chan struct{})
+	var once sync.Once
+	/* the hook fires after the failure classified its state and before the
+	   guarded statement executes; the lock still holds that statement back, so
+	   the 401 below commits before the write can run */
+	taoStateWriteObserved = func() { once.Do(func() { close(observed) }) }
+	t.Cleanup(func() { taoStateWriteObserved = nil })
 	go func() {
 		defer close(done)
 		noteTaoSourceError(db, sourceCoinGecko, "refused-key", errors.New("synthetic fetch fault"), now)
 	}()
-	/* the failure holds a second pooled connection and is waiting on the lock,
-	   so it has already read the state and will write as soon as the lock
-	   clears; waiting on the pool instead of a fixed sleep keeps the ordering
-	   the test names without a timing guess */
-	waitForCheckedOutConns(t, db, 2)
+	select {
+	case <-observed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the guarded state write never started: a generic failure no longer writes through setTaoSourceStateUnlessRefused")
+	}
 	/* the other request's 401 lands while the failure waits to write */
 	if _, err := lock.ExecContext(ctx, `INSERT INTO tao_source_state (source, state, detail, until, updated_at, updated_ns) VALUES (?, ?, ?, ?, ?, ?)`,
 		sourceCoinGecko, stateUnavailable,

@@ -1246,6 +1246,14 @@ func setTaoSourceStateIfNotOlder(db *sql.DB, s sourceState) {
 }
 
 /*
+taoStateWriteObserved, when set by a test, runs just before a guarded state
+
+	write executes its statement, so the test can commit a competing refusal
+	while the write cannot run. It is nil outside tests.
+*/
+var taoStateWriteObserved func()
+
+/*
 setTaoSourceStateUnlessRefused records a state only while no live refusal for
 the same key is stored, and the check is part of the write.
 
@@ -1262,6 +1270,11 @@ the same key is stored, and the check is part of the write.
 func setTaoSourceStateUnlessRefused(db *sql.DB, s sourceState, key string, now time.Time) bool {
 	if db == nil {
 		return false
+	}
+	/* a test that must land a competing refusal between the decision and the
+	   statement observes the write here; nil outside tests */
+	if taoStateWriteObserved != nil {
+		taoStateWriteObserved()
 	}
 	marker := "[key " + keyFingerprint(key) + "]"
 	res, err := db.Exec(`INSERT INTO tao_source_state (source, state, detail, until, updated_at, updated_ns) VALUES (?, ?, ?, ?, ?, ?)
