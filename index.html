@@ -532,6 +532,25 @@ tbody tr:hover td{filter:brightness(1.08)}
 .text-mono{font-family:var(--mono);font-size:12px}
 #pr-table td{white-space:nowrap}
 .webhook-warning{background:var(--panel);border:1px solid var(--accent2);color:var(--accent2);border-radius:var(--radius);padding:10px 12px;font-size:12px;line-height:1.5;margin:0 0 16px}
+.rw-banner{padding:12px 16px;border:1px solid var(--line);border-left:4px solid var(--line);border-radius:var(--radius);background:var(--panel);color:var(--text);font-size:13.5px;line-height:1.5;margin:0 0 14px;display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap}
+.rw-banner[hidden]{display:none}
+.rw-banner.rw-missed{border-color:rgba(248,113,113,.65);border-left-color:#ef4444;background:rgba(239,68,68,.12);color:var(--head)}
+.rw-banner.rw-warning{border-color:rgba(245,158,11,.65);border-left-color:#f59e0b;background:rgba(245,158,11,.12);color:var(--head)}
+.rw-banner.rw-unknown{border-color:var(--line);border-left-color:var(--muted);background:var(--panel);color:var(--text)}
+.rw-banner-msg{flex:1 1 260px;min-width:0}
+.rw-epochs-card{margin:14px 0 0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel)}
+.rw-epochs-card[hidden]{display:none}
+.rw-epochs-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:12px;color:var(--muted)}
+.rw-epochs-head strong{color:var(--head);font-size:12.5px;text-transform:var(--labels);letter-spacing:.04em}
+.rw-epochs-row{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
+.rw-ep-item{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border:1px solid var(--line);border-radius:calc(var(--radius) * .7);background:var(--panel2);min-width:150px;flex:1 1 165px}
+.rw-ep-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font:700 12.5px/1.3 var(--mono);color:var(--head)}
+.rw-ep-meta{font:11.5px/1.4 var(--mono);color:var(--muted)}
+.rw-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font:700 11px/1.3 var(--mono);letter-spacing:.03em;text-transform:uppercase;white-space:nowrap;border:1px solid var(--line)}
+.rw-pill.rw-st-committed{color:#4ade80;border-color:rgba(74,222,128,.55);background:rgba(74,222,128,.12)}
+.rw-pill.rw-st-window_open{color:#f59e0b;border-color:rgba(245,158,11,.55);background:rgba(245,158,11,.12)}
+.rw-pill.rw-st-missed{color:#f87171;border-color:rgba(248,113,113,.55);background:rgba(248,113,113,.12)}
+.rw-pill.rw-st-not_closed,.rw-pill.rw-st-unknown{color:var(--muted);border-color:var(--line);background:var(--bg)}
 .note{color:var(--faint);font-size:12px;line-height:1.65;margin-top:10px}
 .section{display:none}.section.active{display:block}
 .field-label{font-size:11px;color:var(--muted);text-transform:var(--labels);letter-spacing:.05em}
@@ -855,6 +874,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
 </nav>
 <main>
   <div id="dash-refresh-warning" class="webhook-warning" role="status" hidden>Dashboard refresh failed; showing last loaded data.</div>
+  <div id="rootwatch-banner" class="rw-banner" role="status" aria-live="polite" hidden></div>
   <div class="topbar">
     <div class="tb-group"><span class="tb-page" id="page-name" tabindex="-1">Data Stats</span></div>
     <div class="tb-group tb-right">
@@ -973,6 +993,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     </div>
     <div class="theme-meta" id="theme-meta"></div>
     <div class="theme-wrap" id="theme-mount"></div>
+    <div class="rw-epochs-card" id="rw-epochs-bt" hidden></div>
   </div>
 
   <div id="section-markets" class="section">
@@ -1253,6 +1274,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <div class="mk-readout" id="pa-readout" aria-live="polite">&mdash;</div>
       <div class="sub">Price at the end of each interval. A missing interval is asked for once from bittensor.ai, Taostats and GeckoTerminal, in that order, and only when a source is available. An interval that no source holds stays a gap in the line.</div>
     </div>
+    <div class="rw-epochs-card" id="rw-epochs-pr" hidden></div>
   </div>
 
   <div id="section-webhook" class="section">
@@ -8675,5 +8697,135 @@ async function whSave(btn){
     setTimeout(()=>{btn.innerHTML=label;},1400);
   }
 }
+
+/* ---- rootwatch ---- */
+function rwNum(n){
+  if(typeof n!=='number'||!isFinite(n)) return '';
+  return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,',');
+}
+function rwUtcLabel(iso){
+  if(!iso) return '';
+  const d=new Date(iso);
+  if(isNaN(d.getTime())) return '';
+  const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const hh=String(d.getUTCHours()).padStart(2,'0');
+  const mm=String(d.getUTCMinutes()).padStart(2,'0');
+  return months[d.getUTCMonth()]+' '+d.getUTCDate()+', '+hh+':'+mm+' UTC';
+}
+function rwHoursAgo(h){
+  if(typeof h!=='number'||!isFinite(h)) return '';
+  const rounded=Math.round(h);
+  if(rounded<1) return 'less than an hour ago';
+  if(rounded===1) return 'about 1 hour ago';
+  return 'about '+rounded+' hours ago';
+}
+function rwStateLabel(st){
+  if(st==='committed') return 'Committed';
+  if(st==='window_open') return 'Window open';
+  if(st==='missed') return 'MISSED';
+  if(st==='not_closed') return 'Open epoch';
+  return 'unknown, chain read failed';
+}
+function rwBannerInfo(data){
+  if(!data) return null;
+  const lc=data.latest_closed;
+  if(lc&&lc.state==='missed'){
+    const dueStr=rwUtcLabel(lc.due_time_utc);
+    const hrsStr=rwHoursAgo(lc.overdue_hours);
+    const msg='Epoch '+lc.epoch+' payout root MISSED. It was due by block '+rwNum(lc.due_block)+
+      (dueStr?' ('+dueStr+')':'')+(hrsStr?', '+hrsStr:'')+
+      '. Epoch '+lc.epoch+' payouts wait for the next root. Epoch '+(lc.epoch+1)+' pool weight may be affected.';
+    return {cls:'rw-missed',role:'alert',badge:'MISSED',pill:'rw-st-missed',msg:msg};
+  }
+  if(lc&&lc.state==='window_open'&&typeof lc.blocks_left==='number'&&lc.blocks_left<300){
+    const mins=Math.max(1,Math.round(lc.minutes_left||0));
+    const msg='Epoch '+lc.epoch+' root not filed yet. Due by block '+rwNum(lc.due_block)+
+      ' (in about '+mins+' minute'+(mins===1?'':'s')+').';
+    return {cls:'rw-warning',role:'status',badge:'DUE SOON',pill:'rw-st-window_open',msg:msg};
+  }
+  if(data.status==='unknown'||(lc&&lc.state==='unknown')){
+    return {cls:'rw-unknown',role:'status',badge:'unknown, chain read failed',pill:'rw-st-unknown',
+      msg:'SN25 payout root status is unknown because the chain read failed or returned incomplete logs.'};
+  }
+  return null;
+}
+function rwEpochMeta(ep){
+  if(ep.state==='committed'){
+    const blk=ep.commit_block?'Block '+rwNum(ep.commit_block):'Committed';
+    const ts=rwUtcLabel(ep.commit_time_utc);
+    return blk+(ts?' ('+ts+')':'')+(ep.committed_late?' [late]':'');
+  }
+  if(ep.state==='missed'){
+    const blk='Due block '+rwNum(ep.due_block);
+    const ts=rwUtcLabel(ep.due_time_utc);
+    return blk+(ts?' ('+ts+')':'');
+  }
+  if(ep.state==='window_open'){
+    const left=typeof ep.blocks_left==='number'?rwNum(ep.blocks_left)+' blocks left':'Window open';
+    return left+' (due '+rwNum(ep.due_block)+')';
+  }
+  if(ep.state==='not_closed'){
+    return 'Ends block '+rwNum(ep.end_block);
+  }
+  return 'Chain read failed';
+}
+function rwEpochsHtml(data){
+  const list=(data&&Array.isArray(data.epochs))?data.epochs:[];
+  if(!list.length) return '';
+  const checked=rwUtcLabel(data.checked_at);
+  const staleNote=data.stale?' (cached; latest read failed)':'';
+  const items=list.map(ep=>{
+    const st=ep.state||'unknown';
+    const pillCls='rw-st-'+(st==='committed'||st==='window_open'||st==='missed'||st==='not_closed'?st:'unknown');
+    return '<div class="rw-ep-item">'+
+      '<div class="rw-ep-top"><span>Epoch '+esc(String(ep.epoch))+'</span>'+
+      '<span class="rw-pill '+pillCls+'">'+esc(rwStateLabel(st))+'</span></div>'+
+      '<div class="rw-ep-meta">'+esc(rwEpochMeta(ep))+'</div></div>';
+  }).join('');
+  return '<div class="rw-epochs-head"><strong>SN25 payout root status</strong>'+
+    '<span>'+(data.head_block?'Head block '+esc(rwNum(data.head_block)):'')+
+    (checked?' &middot; Checked '+esc(checked):'')+esc(staleNote)+'</span></div>'+
+    '<div class="rw-epochs-row">'+items+'</div>';
+}
+function renderRootwatch(data){
+  const banner=document.getElementById('rootwatch-banner');
+  if(banner){
+    const info=rwBannerInfo(data);
+    if(!info){
+      banner.hidden=true;
+      banner.className='rw-banner';
+      setHTML(banner,'');
+    }else{
+      banner.hidden=false;
+      banner.className='rw-banner '+info.cls;
+      banner.setAttribute('role',info.role);
+      setHTML(banner,'<span class="rw-pill '+info.pill+'">'+esc(info.badge)+'</span>'+
+        '<span class="rw-banner-msg">'+esc(info.msg)+'</span>');
+    }
+  }
+  const html=rwEpochsHtml(data);
+  ['rw-epochs-bt','rw-epochs-pr'].forEach(id=>{
+    const el=document.getElementById(id);
+    if(!el) return;
+    if(!html){
+      el.hidden=true;
+      setHTML(el,'');
+    }else{
+      el.hidden=false;
+      setHTML(el,html);
+    }
+  });
+}
+async function loadRootwatch(){
+  try{
+    const res=await fetch('/api/rootwatch',{cache:'no-store'});
+    if(!res.ok) return;
+    const data=await res.json();
+    renderRootwatch(data);
+  }catch(_){}
+}
+loadRootwatch();
+setInterval(()=>{ if(!document.hidden) loadRootwatch(); },60000);
+/* ---- end rootwatch ---- */
 </script>
 </body></html>
