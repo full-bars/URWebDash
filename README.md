@@ -273,6 +273,8 @@ Operator note on root states:
 
 Discord alert state is persisted to `rootwatch_notified.json` in `URWEBDASH_HOME` so restarts never repeat an alert.
 
+The Payout Report table also joins the shared `/api/rootwatch` data by epoch in a `Root` column after `Status` (marking missed rows with a red left edge and leaving unlisted epochs blank). Payout Report CSV and JSON exports append `root_status` and `root_due_block` at the end of each epoch record, leaving both empty when the watcher has no data for that epoch.
+
 ### Served bytes
 
 Provider payouts in USDC ended on 2026-11-13, so `unpaid_bytes_provided` is always 0.
