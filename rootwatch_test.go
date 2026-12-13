@@ -542,3 +542,68 @@ func TestRootwatchEnvOverride(t *testing.T) {
 		t.Fatalf("RPCEndpoints = %v", cfg.RPCEndpoints)
 	}
 }
+
+func TestRootwatchEpoch9FixtureJSONAndEndToEndAlert(t *testing.T) {
+	headTime := uint64(time.Date(2026, 12, 13, 4, 3, 0, 0, time.UTC).Unix())
+	rpc := &fakeRPCState{
+		headBlock:       9710894,
+		headTimestamp:   headTime,
+		rootCount:       4,
+		lastFundedEpoch: 9,
+		pending:         rootwatchPending{Seq: 0},
+		logs: []fakeRPCLog{
+			makeEmissionCapturedLog(6, 1, 9549631),
+			makeDistributionCommittedLog(1, 3, 6, 9549650),
+			makeEmissionCapturedLog(7, 1, 9600031),
+			makeEmissionCapturedLog(8, 1, 9650431),
+			makeDistributionCommittedLog(1, 4, 8, 9650447),
+			makeDistributionFinalizedLog(1, 4, 3, 8, 9664847),
+			makeEmissionCapturedLog(9, 1, 9700831),
+		},
+	}
+	srv := httptest.NewServer(rpc.handler())
+	defer srv.Close()
+
+	storePath := t.TempDir() + "/rootwatch_notified.json"
+	var alerts []string
+	alerter := newRootwatchAlerter(storePath, func(msg string) {
+		alerts = append(alerts, msg)
+	})
+
+	cfg := defaultRootwatchConfig()
+	cfg.RPCEndpoints = []string{srv.URL}
+	w := newRootWatcher(cfg, srv.Client(), func() time.Time {
+		return time.Date(2026, 12, 13, 4, 3, 5, 0, time.UTC)
+	})
+	w.onUpdate = alerter.handleSnapshot
+	w.pollOnce(context.Background())
+
+	req := httptest.NewRequest(http.MethodGet, "/api/rootwatch", nil)
+	rec := httptest.NewRecorder()
+	w.handleAPI(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("HTTP %d", rec.Code)
+	}
+	var snap rootwatchSnapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if snap.Status != "missed" || snap.CurrentEpoch != 10 || len(snap.Epochs) != 5 {
+		t.Fatalf("unexpected fixture snapshot: status=%s current=%d epochs=%d", snap.Status, snap.CurrentEpoch, len(snap.Epochs))
+	}
+	if len(alerts) != 1 || !strings.Contains(alerts[0], "MISSED") {
+		t.Fatalf("expected 1 MISSED alert, got %v", alerts)
+	}
+
+	// Simulate late commit for epoch 9 appearing at block 9,711,000 -> RECOVERED alert.
+	rpc.mu.Lock()
+	rpc.headBlock = 9711010
+	rpc.headTimestamp = headTime + (9711010-9710894)*12
+	rpc.logs = append(rpc.logs, makeDistributionCommittedLog(1, 5, 9, 9711000))
+	rpc.mu.Unlock()
+
+	w.pollOnce(context.Background())
+	if len(alerts) != 2 || !strings.Contains(alerts[1], "RECOVERED") {
+		t.Fatalf("expected RECOVERED alert, got %v", alerts)
+	}
+}
