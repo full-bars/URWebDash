@@ -46,6 +46,8 @@ const document = {
 };
 const fetch = () => Promise.resolve({ ok: false });
 const setInterval = () => 0;
+let prRenderCount = 0;
+function renderPayoutReport(){ prRenderCount++; }
 ` + code + `
 const assert = (ok, msg) => { if (!ok) throw Error(msg); };
 
@@ -159,6 +161,8 @@ renderRootwatch({
 });
 assert(b.hidden, 'unknown future state with status ok should not show red banner');
 assert(rowBt.innerHTML.includes('future_state'), 'future state string should render safely: ' + rowBt.innerHTML);
+assert(rwData && rwData.head_block === 9710988, 'renderRootwatch must update shared rwData');
+assert(prRenderCount === 6, 'renderRootwatch must re-render payout report on each update, got ' + prRenderCount);
 console.log('rootwatch UI tests passed');
 `
 	runNode(t, node, script)
