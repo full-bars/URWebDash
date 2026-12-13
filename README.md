@@ -258,17 +258,18 @@ would only repeat the same request.
 
 ### SN25 payout root watcher
 
-URWebDash polls the Bittensor EVM (chain 964) settlement vault v2 (`0xe4865eb1bebdf5c6a10c9d37f3ccdd59aee8f20c`, provider pool `noId` 1) every 60 seconds and exposes the latest cached state at `GET /api/rootwatch`. It tracks the current open epoch and the last four closed epochs, querying `eth_getLogs` in chunks of at most 3,000 blocks and falling back across the `ROOTWATCH_RPC` list if an endpoint fails or returns empty logs.
+URWebDash polls the Bittensor EVM (chain 964) settlement vault v2 (`0xe4865eb1bebdf5c6a10c9d37f3ccdd59aee8f20c`, provider pool `noId` 1) every 60 seconds and exposes the latest cached state at `GET /api/rootwatch`. It tracks the current open epoch and the last four closed epochs. Epoch states are decided from vault `eth_call` state reads (`rootCount`, `roots`, `pending`, and `lastFundedEpoch`) with fallback across the `ROOTWATCH_RPC` list; `eth_getLogs` is fetched best-effort only to add capture, commit, and finalize block detail and never blocks a state decision.
 
 Operator note on root states:
 
 | State | Meaning | Dashboard and Discord behavior |
 |---|---|---|
-| `committed` | `DistributionCommitted` landed for the epoch (in window or late). | Top banner stays hidden when the latest closed epoch is committed. Epochs row shows the commit block and UTC time. |
+| `committed` | A root for the epoch was filed (seen in `DistributionCommitted`, `pending`, or `roots`). | Top banner stays hidden when the latest closed epoch is committed. Epochs row shows the commit block and UTC time when logs are available, or vault state confirmation otherwise. |
+| `covered` | A later finalized or pending root already covers this epoch (for example, an earlier missed epoch paid with a later root). | Shown in the epochs row as `paid with a later root` in a neutral colour, with no banner and no alarm. |
 | `window_open` | The epoch closed and the 1,200-block (~4 hour) commit window is still open with no commit yet. | Top banner turns amber when fewer than 300 blocks (~1 hour) remain. Discord posts one warning when fewer than 100 blocks remain. |
-| `missed` | `EmissionCaptured` was observed for the epoch and the 1,200-block window ended with no `DistributionCommitted`. | Top banner turns red with the due-by block, UTC time, and hours overdue. Discord posts one `MISSED` alert (and one `RECOVERED` alert if a late commit lands). |
+| `missed` | Vault state confirms the epoch was funded (`lastFundedEpoch` or `EmissionCaptured`) and the 1,200-block window ended with no root covering the epoch. | Top banner turns red with the due-by block, UTC time, and hours overdue. Discord posts one `MISSED` alert (and one `RECOVERED` alert if a later root covers the epoch). |
 | `not_closed` | The current earning epoch has not reached its closing block yet. | Shown in the epochs row with its scheduled end block. |
-| `unknown` | Chain reads failed or the RPC endpoint returned empty `eth_getLogs` (such as a lite node). | Shown in grey as `unknown, chain read failed`, never red, and never triggers a false `MISSED` alert. |
+| `unknown` | Vault state `eth_call` reads failed (or emission was deferred). | Shown in grey as `unknown, chain read failed`, never red, and never triggers a false `MISSED` alert. |
 
 Discord alert state is persisted to `rootwatch_notified.json` in `URWEBDASH_HOME` so restarts never repeat an alert.
 

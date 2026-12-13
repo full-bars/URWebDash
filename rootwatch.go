@@ -43,9 +43,10 @@ const (
 	rootwatchClosedEpochCount        = 4
 	rootwatchPollInterval            = 60 * time.Second
 	rootwatchRPCTimeout              = 12 * time.Second
+	rootwatchLogCallTimeout          = 5 * time.Second
 
-	// Primary serves eth_getLogs (in ranges of at most 3,000 blocks).
-	// Secondary serves eth_call and eth_blockNumber, but returns empty eth_getLogs.
+	// Primary serves eth_call, eth_blockNumber, and best-effort eth_getLogs (ranges <= 3,000 blocks).
+	// Secondary serves eth_call and eth_blockNumber, and returns empty eth_getLogs.
 	rootwatchDefaultPrimaryRPC   = "https://bittensor-finney.api.onfinality.io/public"
 	rootwatchDefaultSecondaryRPC = "https://lite.chain.opentensor.ai"
 )
@@ -57,6 +58,7 @@ var (
 	rootwatchTopicDistributionFinalized = keccak256Hex("DistributionFinalized(uint256,uint64,uint256,uint64,bytes32,uint256,uint64,bytes32)")
 
 	rootwatchSelectorRootCount  = keccakSelectorHex("rootCount(uint256)")
+	rootwatchSelectorRoots      = keccakSelectorHex("roots(uint256,uint256)")
 	rootwatchSelectorPending    = keccakSelectorHex("pending(uint256)")
 	rootwatchSelectorLastFunded = keccakSelectorHex("lastFundedEpoch(uint256)")
 )
@@ -190,7 +192,7 @@ type rootwatchPending struct {
 
 type rootwatchEpochStatus struct {
 	Epoch          uint64   `json:"epoch"`
-	State          string   `json:"state"` // committed, window_open, missed, not_closed, unknown
+	State          string   `json:"state"` // committed, covered, window_open, missed, not_closed, unknown
 	EndBlock       uint64   `json:"end_block"`
 	DueBlock       uint64   `json:"due_block"`
 	DueTimeUTC     string   `json:"due_time_utc,omitempty"`
@@ -215,6 +217,7 @@ type rootwatchSnapshot struct {
 	HeadBlock       uint64                 `json:"head_block"`
 	HeadTimeUTC     string                 `json:"head_time_utc,omitempty"`
 	RootCount       *uint64                `json:"root_count,omitempty"`
+	LastRootEpoch   *uint64                `json:"last_root_epoch"`
 	LastFundedEpoch *uint64                `json:"last_funded_epoch,omitempty"`
 	Pending         *rootwatchPending      `json:"pending,omitempty"`
 	CurrentEpoch    uint64                 `json:"current_epoch"`
@@ -222,6 +225,7 @@ type rootwatchSnapshot struct {
 	Epochs          []rootwatchEpochStatus `json:"epochs"`
 	Status          string                 `json:"status"` // ok, window_open, warning, missed, unknown
 	RPCUsed         string                 `json:"rpc_used,omitempty"`
+	Notes           string                 `json:"notes,omitempty"`
 	Error           string                 `json:"error,omitempty"`
 	Stale           bool                   `json:"stale,omitempty"`
 }
@@ -392,15 +396,29 @@ func (w *rootWatcher) fetchSnapshot(ctx context.Context, checkedAt time.Time) (r
 	}
 	snap.RPCUsed = headRPC
 
-	// Step 2: Best-effort eth_call reads (rootCount, lastFundedEpoch, pending).
+	// Step 2: Authoritative eth_call state reads (rootCount, roots[rootCount-1], lastFundedEpoch, pending).
 	if rc, ok := w.rpcUintCallFallback(ctx, rootwatchSelectorRootCount, w.cfg.PoolNoID); ok {
 		snap.RootCount = &rc
+		if rc > 0 {
+			if lre, ok := w.rpcRootEpochFallback(ctx, w.cfg.PoolNoID, rc-1); ok {
+				snap.LastRootEpoch = &lre
+			}
+		}
 	}
 	if lf, ok := w.rpcUintCallFallback(ctx, rootwatchSelectorLastFunded, w.cfg.PoolNoID); ok {
 		snap.LastFundedEpoch = &lf
 	}
 	if pend, ok := w.rpcPendingFallback(ctx, w.cfg.PoolNoID); ok {
 		snap.Pending = &pend
+	}
+
+	stateKnown := snap.RootCount != nil && snap.Pending != nil && (*snap.RootCount == 0 || snap.LastRootEpoch != nil)
+	var filedThrough uint64
+	if snap.LastRootEpoch != nil && *snap.LastRootEpoch > filedThrough {
+		filedThrough = *snap.LastRootEpoch
+	}
+	if snap.Pending != nil && snap.Pending.Seq > 0 && snap.Pending.Epoch > filedThrough {
+		filedThrough = snap.Pending.Epoch
 	}
 
 	latestClosed := w.cfg.latestClosedEpoch(headBlock)
@@ -420,11 +438,15 @@ func (w *rootWatcher) fetchSnapshot(ctx context.Context, checkedAt time.Time) (r
 		closedEpochs = append(closedEpochs, ep)
 	}
 
-	// Step 3: Fetch vault logs over the relevant ranges in chunks of at most 3000 blocks.
+	// Step 3: Best-effort vault logs for block detail (capture, commit, finalize).
+	// Log failures never override a state decided from vault eth_call reads.
 	ranges := w.buildLogRanges(closedEpochs, headBlock)
-	events, logsRPC, logsValid, logsErr := w.fetchLogsWithFallback(ctx, ranges, closedEpochs, snap.LastFundedEpoch)
+	events, logsRPC, logsOK := w.fetchLogsBestEffort(ctx, ranges, closedEpochs, snap.LastFundedEpoch)
 	if logsRPC != "" {
 		snap.RPCUsed = logsRPC
+	}
+	if !logsOK {
+		snap.Notes = "logs unavailable"
 	}
 
 	// Step 4: Build epoch states (current epoch + last 4 closed epochs, newest first).
@@ -443,7 +465,7 @@ func (w *rootWatcher) fetchSnapshot(ctx context.Context, checkedAt time.Time) (r
 	epochs = append(epochs, curStatus)
 
 	for _, ep := range closedEpochs {
-		st := w.evalClosedEpoch(ep, headBlock, headTime, events, logsValid, snap.Pending)
+		st := w.evalClosedEpoch(ep, headBlock, headTime, events, stateKnown, filedThrough, snap.LastFundedEpoch, snap.Pending)
 		epochs = append(epochs, st)
 	}
 
@@ -454,10 +476,9 @@ func (w *rootWatcher) fetchSnapshot(ctx context.Context, checkedAt time.Time) (r
 	}
 
 	snap.Status = computeOverallStatus(snap.LatestClosed)
-	if !logsValid && logsErr != nil {
-		snap.Error = logsErr.Error()
-	} else if !logsValid {
-		snap.Error = "chain log read returned no EmissionCaptured events; refusing to mark missed"
+	if !stateKnown {
+		snap.Error = "vault state read failed"
+		return snap, false, errors.New(snap.Error)
 	}
 	return snap, true, nil
 }
@@ -519,26 +540,27 @@ func chunkBlockRange(from, to, maxSpan uint64) []blockRange {
 	return chunks
 }
 
-func (w *rootWatcher) fetchLogsWithFallback(
+func (w *rootWatcher) fetchLogsBestEffort(
 	ctx context.Context,
 	ranges []blockRange,
 	closedEpochs []uint64,
 	lastFunded *uint64,
-) (parsedVaultEvents, string, bool, error) {
-	var lastErr error
+) (parsedVaultEvents, string, bool) {
+	bestEv := newParsedVaultEvents()
 	for _, ep := range w.cfg.RPCEndpoints {
 		ev, err := w.fetchLogsFromEndpoint(ctx, ep, ranges)
+		if ev.totalLogs > bestEv.totalLogs {
+			bestEv = ev
+		}
 		if err != nil {
-			lastErr = err
 			continue
 		}
 		if logsLookEmpty(ev, closedEpochs, lastFunded) {
-			lastErr = fmt.Errorf("endpoint returned empty logs for closed epochs")
 			continue
 		}
-		return ev, ep, true, nil
+		return ev, ep, true
 	}
-	return newParsedVaultEvents(), "", false, lastErr
+	return bestEv, "", false
 }
 
 // logsLookEmpty detects lite endpoints that return [] for eth_getLogs.
@@ -566,7 +588,9 @@ func logsLookEmpty(ev parsedVaultEvents, closedEpochs []uint64, lastFunded *uint
 func (w *rootWatcher) fetchLogsFromEndpoint(ctx context.Context, endpoint string, ranges []blockRange) (parsedVaultEvents, error) {
 	ev := newParsedVaultEvents()
 	for _, r := range ranges {
-		logs, err := w.rpcGetLogs(ctx, endpoint, r.from, r.to)
+		callCtx, cancel := context.WithTimeout(ctx, rootwatchLogCallTimeout)
+		logs, err := w.rpcGetLogs(callCtx, endpoint, r.from, r.to)
+		cancel()
 		if err != nil {
 			return ev, err
 		}
@@ -628,7 +652,9 @@ func (w *rootWatcher) evalClosedEpoch(
 	headBlock uint64,
 	headTime time.Time,
 	ev parsedVaultEvents,
-	logsValid bool,
+	stateKnown bool,
+	filedThrough uint64,
+	lastFunded *uint64,
 	pend *rootwatchPending,
 ) rootwatchEpochStatus {
 	endBlock := w.cfg.epochEndBlock(ep)
@@ -653,35 +679,46 @@ func (w *rootWatcher) evalClosedEpoch(
 		st.Deferred = true
 	}
 
-	// Check committed from logs, or fallback to pending(1) if active for this epoch.
-	var commitBlock uint64
-	var hasCommit bool
+	// 1. Commit event in logs, or active pending(noId) for this epoch.
 	if cb, ok := ev.committed[ep]; ok {
-		commitBlock = cb
-		hasCommit = true
-	} else if pend != nil && pend.Seq > 0 && pend.Epoch == ep && pend.CommittedBlock > 0 {
-		commitBlock = pend.CommittedBlock
-		hasCommit = true
-	}
-
-	if hasCommit {
-		cb := commitBlock
+		commitBlock := cb
 		st.State = "committed"
-		st.CommitBlock = &cb
+		st.CommitBlock = &commitBlock
 		st.CommittedLate = commitBlock > dueBlock
 		if t := w.cfg.estimateBlockTime(commitBlock, headBlock, headTime); !t.IsZero() {
 			st.CommitTimeUTC = t.Format(time.RFC3339)
 		}
 		return st
 	}
-
-	if !logsValid {
-		st.State = "unknown"
-		st.Reason = "chain log read failed or returned empty logs"
+	if pend != nil && pend.Seq > 0 && pend.Epoch == ep {
+		st.State = "committed"
+		if pend.CommittedBlock > 0 {
+			commitBlock := pend.CommittedBlock
+			st.CommitBlock = &commitBlock
+			st.CommittedLate = commitBlock > dueBlock
+			if t := w.cfg.estimateBlockTime(commitBlock, headBlock, headTime); !t.IsZero() {
+				st.CommitTimeUTC = t.Format(time.RFC3339)
+			}
+		} else {
+			st.Reason = "root filed (read from vault state)"
+		}
 		return st
 	}
 
-	if headBlock <= dueBlock {
+	// 2. Vault state shows a finalized or pending root covering this epoch.
+	if stateKnown && filedThrough >= ep {
+		if filedThrough == ep {
+			st.State = "committed"
+			st.Reason = "root filed (read from vault state)"
+			return st
+		}
+		st.State = "covered"
+		st.Reason = "paid with a later root"
+		return st
+	}
+
+	// 3. Commit window is still open.
+	if headBlock <= dueBlock && stateKnown {
 		st.State = "window_open"
 		left := dueBlock - headBlock
 		mins := int64(math.Round(float64(left*w.cfg.BlockSeconds) / 60.0))
@@ -690,25 +727,26 @@ func (w *rootWatcher) evalClosedEpoch(
 		return st
 	}
 
-	// Past dueBlock with no commit. Only declare missed when EmissionCaptured
-	// was positively observed for this epoch (never a false missed on empty logs).
-	if st.CapturedBlock == nil {
-		st.State = "unknown"
-		st.Reason = fmt.Sprintf("EmissionCaptured not observed for epoch %d", ep)
+	// 4. Past due with known vault state, not yet filed, funded, and not deferred.
+	funded := (lastFunded != nil && *lastFunded >= ep) || st.CapturedBlock != nil
+	if headBlock > dueBlock && stateKnown && filedThrough < ep && funded && !st.Deferred {
+		st.State = "missed"
+		overdue := headBlock - dueBlock
+		hours := math.Round((float64(overdue*w.cfg.BlockSeconds)/3600.0)*10.0) / 10.0
+		st.OverdueBlocks = &overdue
+		st.OverdueHours = &hours
 		return st
 	}
 
-	if st.Deferred {
-		st.State = "unknown"
+	// 5. Fallback: never mark red when state could not be read or funding/deferral is unclear.
+	st.State = "unknown"
+	if !stateKnown {
+		st.Reason = "chain read failed"
+	} else if st.Deferred {
 		st.Reason = fmt.Sprintf("emission deferred for epoch %d", ep)
-		return st
+	} else {
+		st.Reason = "chain read failed"
 	}
-
-	st.State = "missed"
-	overdue := headBlock - dueBlock
-	hours := math.Round((float64(overdue*w.cfg.BlockSeconds)/3600.0)*10.0) / 10.0
-	st.OverdueBlocks = &overdue
-	st.OverdueHours = &hours
 	return st
 }
 
@@ -724,7 +762,7 @@ func computeOverallStatus(latest *rootwatchEpochStatus) string {
 			return "warning"
 		}
 		return "window_open"
-	case "committed":
+	case "committed", "covered":
 		return "ok"
 	default:
 		return "unknown"
@@ -812,6 +850,30 @@ func (w *rootWatcher) rpcUintCallFallback(ctx context.Context, selector string, 
 			continue
 		}
 		v, err := parseDataWordUint64(resHex, 0)
+		if err == nil {
+			return v, true
+		}
+	}
+	return 0, false
+}
+
+func (w *rootWatcher) rpcRootEpochFallback(ctx context.Context, noID, index uint64) (uint64, bool) {
+	data := rootwatchSelectorRoots + encodeUint256Word(noID) + encodeUint256Word(index)
+	callObj := map[string]string{
+		"to":   w.cfg.VaultAddress,
+		"data": data,
+	}
+	for _, ep := range w.cfg.RPCEndpoints {
+		var resHex string
+		if err := w.rpcCall(ctx, ep, "eth_call", []any{callObj, "latest"}, &resHex); err != nil {
+			continue
+		}
+		// 5 words: root(0), total(1), leafCount(2), epoch(3), ledgerHash(4)
+		s := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(resHex), "0x"), "0X")
+		if len(s) < 5*64 {
+			continue
+		}
+		v, err := parseDataWordUint64(resHex, 3)
 		if err == nil {
 			return v, true
 		}
@@ -1015,14 +1077,17 @@ func (a *rootwatchAlerter) handleSnapshot(snap rootwatchSnapshot) {
 				a.store[key] = rec
 				dirty = true
 			}
-		case "committed":
+		case "committed", "covered":
 			if rec.Missed && !rec.Recovered {
-				var blk uint64
-				if ep.CommitBlock != nil {
-					blk = *ep.CommitBlock
+				if ep.State == "covered" {
+					a.deliver(fmt.Sprintf("SN25 root RECOVERED: Epoch %d payout covered by a later root.", ep.Epoch))
+				} else if ep.CommitBlock != nil {
+					a.deliver(fmt.Sprintf("SN25 root RECOVERED: Epoch %d payout root committed at block %d.",
+						ep.Epoch, *ep.CommitBlock))
+				} else {
+					a.deliver(fmt.Sprintf("SN25 root RECOVERED: Epoch %d payout root filed (read from vault state).",
+						ep.Epoch))
 				}
-				a.deliver(fmt.Sprintf("SN25 root RECOVERED: Epoch %d payout root committed at block %d.",
-					ep.Epoch, blk))
 				rec.Recovered = true
 				rec.LastState = "recovered"
 				a.store[key] = rec

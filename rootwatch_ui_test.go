@@ -127,6 +127,38 @@ assert(!b.hidden, 'unknown banner should show grey notice');
 assert(b.className.includes('rw-unknown') && !b.className.includes('rw-missed'), 'unknown banner must be grey, never red: ' + b.className);
 assert(b.innerHTML.includes('unknown, chain read failed'), 'unknown badge text missing: ' + b.innerHTML);
 assert(rowBt.innerHTML.includes('unknown, chain read failed'), 'epochs row unknown badge missing: ' + rowBt.innerHTML);
+
+// 5. Covered epoch -> neutral pill "paid with a later root", no banner
+renderRootwatch({
+  status: 'ok',
+  checked_at: '2026-12-13T04:03:05Z',
+  head_block: 9710988,
+  latest_closed: {
+    epoch: 8, state: 'covered', end_block: 9650428, due_block: 9651628,
+    reason: 'paid with a later root'
+  },
+  epochs: [
+    { epoch: 9, state: 'not_closed', end_block: 9700828, due_block: 9702028 },
+    { epoch: 8, state: 'covered', end_block: 9650428, due_block: 9651628, reason: 'paid with a later root' },
+    { epoch: 7, state: 'covered', end_block: 9600028, due_block: 9601228, reason: 'paid with a later root' }
+  ]
+});
+assert(b.hidden, 'banner must be hidden when latest closed epoch is covered');
+assert(rowBt.innerHTML.includes('rw-st-covered'), 'covered epoch must use neutral rw-st-covered class: ' + rowBt.innerHTML);
+assert(rowBt.innerHTML.includes('paid with a later root'), 'covered epoch label missing: ' + rowBt.innerHTML);
+
+// 6. Arbitrary future/unknown state string -> does not break rendering
+renderRootwatch({
+  status: 'ok',
+  checked_at: '2026-12-13T04:03:05Z',
+  head_block: 9710988,
+  latest_closed: { epoch: 8, state: 'future_state', end_block: 9650428, due_block: 9651628 },
+  epochs: [
+    { epoch: 8, state: 'future_state', end_block: 9650428, due_block: 9651628 }
+  ]
+});
+assert(b.hidden, 'unknown future state with status ok should not show red banner');
+assert(rowBt.innerHTML.includes('future_state'), 'future state string should render safely: ' + rowBt.innerHTML);
 console.log('rootwatch UI tests passed');
 `
 	runNode(t, node, script)

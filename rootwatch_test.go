@@ -27,11 +27,13 @@ type fakeRPCState struct {
 	headBlock       uint64
 	headTimestamp   uint64
 	rootCount       uint64
+	lastRootEpoch   uint64
 	lastFundedEpoch uint64
 	pending         rootwatchPending
 	logs            []fakeRPCLog
 	emptyLogs       bool
 	failAll         bool
+	failCalls       bool
 	failLogs        bool
 	maxRangeSeen    uint64
 	getLogsCalls    int
@@ -84,6 +86,10 @@ func (f *fakeRPCState) handler() http.HandlerFunc {
 				"timestamp": fmt.Sprintf("0x%x", f.headTimestamp),
 			})
 		case "eth_call":
+			if f.failCalls {
+				writeErr(-32000, "eth_call failed")
+				return
+			}
 			var callObj struct {
 				To   string `json:"to"`
 				Data string `json:"data"`
@@ -96,6 +102,16 @@ func (f *fakeRPCState) handler() http.HandlerFunc {
 			switch {
 			case strings.HasPrefix(data, rootwatchSelectorRootCount):
 				writeResult("0x" + encodeUint256Hex(f.rootCount))
+			case strings.HasPrefix(data, rootwatchSelectorRoots):
+				// 5 words: root(0), total(1), leafCount(2), epoch(3), ledgerHash(4)
+				var sb strings.Builder
+				sb.WriteString("0x")
+				sb.WriteString(encodeUint256Hex(0)) // root
+				sb.WriteString(encodeUint256Hex(0)) // total
+				sb.WriteString(encodeUint256Hex(0)) // leafCount
+				sb.WriteString(encodeUint256Hex(f.lastRootEpoch))
+				sb.WriteString(encodeUint256Hex(0)) // ledgerHash
+				writeResult(sb.String())
 			case strings.HasPrefix(data, rootwatchSelectorLastFunded):
 				writeResult("0x" + encodeUint256Hex(f.lastFundedEpoch))
 			case strings.HasPrefix(data, rootwatchSelectorPending):
@@ -229,6 +245,9 @@ func TestRootwatchSelectorsAndTopics(t *testing.T) {
 	if rootwatchSelectorRootCount != "0x619ebd13" {
 		t.Fatalf("rootCount selector = %s, want 0x619ebd13", rootwatchSelectorRootCount)
 	}
+	if rootwatchSelectorRoots != "0x0fc3cec0" {
+		t.Fatalf("roots selector = %s, want 0x0fc3cec0", rootwatchSelectorRoots)
+	}
 	for name, h := range map[string]string{
 		"EmissionCaptured":      rootwatchTopicEmissionCaptured,
 		"EmissionDeferred":      rootwatchTopicEmissionDeferred,
@@ -289,11 +308,96 @@ func TestRootwatchStateMachineFixtures(t *testing.T) {
 		checkExtra        func(t *testing.T, snap rootwatchSnapshot)
 	}{
 		{
-			name: "epoch 9 missed and epoch 8 committed and epoch 7 missed",
+			name: "live epoch 9 missed with failing logs decided from vault state",
+			rpc: &fakeRPCState{
+				headBlock:       9710988,
+				headTimestamp:   headTimeEpoch9 + (9710988-9710894)*12,
+				rootCount:       4,
+				lastRootEpoch:   8,
+				lastFundedEpoch: 9,
+				pending:         rootwatchPending{Seq: 0},
+				failLogs:        true,
+			},
+			wantOverallStatus: "missed",
+			wantLatestEpoch:   9,
+			wantLatestState:   "missed",
+			wantEpochStates: map[uint64]string{
+				10: "not_closed",
+				9:  "missed",
+				8:  "committed",
+				7:  "covered",
+				6:  "covered",
+			},
+			checkExtra: func(t *testing.T, snap rootwatchSnapshot) {
+				if snap.HeadBlock != 9710988 {
+					t.Errorf("head_block = %d, want 9710988", snap.HeadBlock)
+				}
+				if snap.RootCount == nil || *snap.RootCount != 4 {
+					t.Errorf("root_count = %v, want 4", snap.RootCount)
+				}
+				if snap.LastRootEpoch == nil || *snap.LastRootEpoch != 8 {
+					t.Errorf("last_root_epoch = %v, want 8", snap.LastRootEpoch)
+				}
+				if snap.Error != "" {
+					t.Errorf("error = %q, want empty when vault state succeeded", snap.Error)
+				}
+				if snap.Notes != "logs unavailable" {
+					t.Errorf("notes = %q, want %q", snap.Notes, "logs unavailable")
+				}
+				ep9 := findEpochStatus(t, snap, 9)
+				if ep9.DueBlock != 9702028 {
+					t.Errorf("ep9 due_block = %d, want 9702028", ep9.DueBlock)
+				}
+				if ep9.OverdueBlocks == nil || *ep9.OverdueBlocks != 8960 {
+					t.Errorf("ep9 overdue_blocks = %v, want 8960", ep9.OverdueBlocks)
+				}
+				ep8 := findEpochStatus(t, snap, 8)
+				if ep8.Reason != "root filed (read from vault state)" {
+					t.Errorf("ep8 reason = %q, want %q", ep8.Reason, "root filed (read from vault state)")
+				}
+				ep7 := findEpochStatus(t, snap, 7)
+				if ep7.Reason != "paid with a later root" {
+					t.Errorf("ep7 reason = %q, want %q", ep7.Reason, "paid with a later root")
+				}
+			},
+		},
+		{
+			name: "live epoch 9 missed with empty lite logs decided from vault state",
+			rpc: &fakeRPCState{
+				headBlock:       9710988,
+				headTimestamp:   headTimeEpoch9 + (9710988-9710894)*12,
+				rootCount:       4,
+				lastRootEpoch:   8,
+				lastFundedEpoch: 9,
+				pending:         rootwatchPending{Seq: 0},
+				emptyLogs:       true,
+			},
+			wantOverallStatus: "missed",
+			wantLatestEpoch:   9,
+			wantLatestState:   "missed",
+			wantEpochStates: map[uint64]string{
+				10: "not_closed",
+				9:  "missed",
+				8:  "committed",
+				7:  "covered",
+				6:  "covered",
+			},
+			checkExtra: func(t *testing.T, snap rootwatchSnapshot) {
+				if snap.Error != "" {
+					t.Errorf("error = %q, want empty", snap.Error)
+				}
+				if snap.Notes != "logs unavailable" {
+					t.Errorf("notes = %q, want %q", snap.Notes, "logs unavailable")
+				}
+			},
+		},
+		{
+			name: "epoch 9 missed and epoch 8 committed and epoch 7 covered with logs",
 			rpc: &fakeRPCState{
 				headBlock:       9710894,
 				headTimestamp:   headTimeEpoch9,
 				rootCount:       4,
+				lastRootEpoch:   8,
 				lastFundedEpoch: 9,
 				pending:         rootwatchPending{Seq: 0},
 				logs:            baseLogs,
@@ -305,7 +409,7 @@ func TestRootwatchStateMachineFixtures(t *testing.T) {
 				10: "not_closed",
 				9:  "missed",
 				8:  "committed",
-				7:  "missed",
+				7:  "covered",
 				6:  "committed",
 			},
 			checkExtra: func(t *testing.T, snap rootwatchSnapshot) {
@@ -314,6 +418,9 @@ func TestRootwatchStateMachineFixtures(t *testing.T) {
 				}
 				if snap.RootCount == nil || *snap.RootCount != 4 {
 					t.Errorf("root_count = %v, want 4", snap.RootCount)
+				}
+				if snap.LastRootEpoch == nil || *snap.LastRootEpoch != 8 {
+					t.Errorf("last_root_epoch = %v, want 8", snap.LastRootEpoch)
 				}
 				ep9 := findEpochStatus(t, snap, 9)
 				if ep9.DueBlock != 9702028 {
@@ -335,6 +442,10 @@ func TestRootwatchStateMachineFixtures(t *testing.T) {
 				if ep8.CommittedLate {
 					t.Errorf("ep8 committed_late = true, want false")
 				}
+				ep7 := findEpochStatus(t, snap, 7)
+				if ep7.Reason != "paid with a later root" {
+					t.Errorf("ep7 reason = %q, want %q", ep7.Reason, "paid with a later root")
+				}
 			},
 		},
 		{
@@ -343,6 +454,7 @@ func TestRootwatchStateMachineFixtures(t *testing.T) {
 				headBlock:       9670000,
 				headTimestamp:   headTimeEpoch9 - (9710894-9670000)*12,
 				rootCount:       4,
+				lastRootEpoch:   8,
 				lastFundedEpoch: 8,
 				pending:         rootwatchPending{Seq: 0},
 				logs:            baseLogs,
@@ -353,7 +465,7 @@ func TestRootwatchStateMachineFixtures(t *testing.T) {
 			wantEpochStates: map[uint64]string{
 				9: "not_closed",
 				8: "committed",
-				7: "missed",
+				7: "covered",
 				6: "committed",
 			},
 		},
@@ -363,9 +475,10 @@ func TestRootwatchStateMachineFixtures(t *testing.T) {
 				headBlock:       9702028 - 250, // 9,701,778
 				headTimestamp:   headTimeEpoch9 - (9710894-(9702028-250))*12,
 				rootCount:       4,
+				lastRootEpoch:   8,
 				lastFundedEpoch: 9,
 				pending:         rootwatchPending{Seq: 0},
-				logs:            baseLogs,
+				failLogs:        true,
 			},
 			wantOverallStatus: "warning",
 			wantLatestEpoch:   9,
@@ -374,6 +487,7 @@ func TestRootwatchStateMachineFixtures(t *testing.T) {
 				10: "not_closed",
 				9:  "window_open",
 				8:  "committed",
+				7:  "covered",
 			},
 			checkExtra: func(t *testing.T, snap rootwatchSnapshot) {
 				ep9 := findEpochStatus(t, snap, 9)
@@ -386,14 +500,12 @@ func TestRootwatchStateMachineFixtures(t *testing.T) {
 			},
 		},
 		{
-			name: "unknown on empty lite logs never false missed",
+			name: "all eth_calls failing gives unknown and never red",
 			rpc: &fakeRPCState{
-				headBlock:       9710894,
-				headTimestamp:   headTimeEpoch9,
-				rootCount:       4,
-				lastFundedEpoch: 9,
-				pending:         rootwatchPending{Seq: 0},
-				emptyLogs:       true,
+				headBlock:     9710988,
+				headTimestamp: headTimeEpoch9 + (9710988-9710894)*12,
+				failCalls:     true,
+				failLogs:      true,
 			},
 			wantOverallStatus: "unknown",
 			wantLatestEpoch:   9,
@@ -404,6 +516,18 @@ func TestRootwatchStateMachineFixtures(t *testing.T) {
 				8:  "unknown",
 				7:  "unknown",
 				6:  "unknown",
+			},
+			checkExtra: func(t *testing.T, snap rootwatchSnapshot) {
+				if snap.LastRootEpoch != nil {
+					t.Errorf("last_root_epoch = %v, want nil", snap.LastRootEpoch)
+				}
+				raw, err := json.Marshal(snap)
+				if err != nil {
+					t.Fatalf("marshal: %v", err)
+				}
+				if !strings.Contains(string(raw), `"last_root_epoch":null`) {
+					t.Errorf("expected last_root_epoch:null in JSON, got %s", string(raw))
+				}
 			},
 		},
 	}
@@ -456,6 +580,7 @@ func TestRootwatchEndpointFallbackAndCache(t *testing.T) {
 		headBlock:       9710894,
 		headTimestamp:   headTime,
 		rootCount:       4,
+		lastRootEpoch:   8,
 		lastFundedEpoch: 9,
 		emptyLogs:       true,
 	}
@@ -463,6 +588,7 @@ func TestRootwatchEndpointFallbackAndCache(t *testing.T) {
 		headBlock:       9710894,
 		headTimestamp:   headTime,
 		rootCount:       4,
+		lastRootEpoch:   8,
 		lastFundedEpoch: 9,
 		logs: []fakeRPCLog{
 			makeEmissionCapturedLog(8, 1, 9650431),
@@ -516,7 +642,7 @@ func TestRootwatchEndpointFallbackAndCache(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
 		t.Fatalf("decode /api/rootwatch json: %v", err)
 	}
-	for _, field := range []string{"chain_id", "vault_address", "pool_no_id", "checked_at", "head_block", "current_epoch", "latest_closed", "epochs", "status"} {
+	for _, field := range []string{"chain_id", "vault_address", "pool_no_id", "checked_at", "head_block", "last_root_epoch", "current_epoch", "latest_closed", "epochs", "status"} {
 		if _, ok := decoded[field]; !ok {
 			t.Errorf("/api/rootwatch JSON missing field %q", field)
 		}
@@ -546,20 +672,13 @@ func TestRootwatchEnvOverride(t *testing.T) {
 func TestRootwatchEpoch9FixtureJSONAndEndToEndAlert(t *testing.T) {
 	headTime := uint64(time.Date(2026, 12, 13, 4, 3, 0, 0, time.UTC).Unix())
 	rpc := &fakeRPCState{
-		headBlock:       9710894,
+		headBlock:       9710988,
 		headTimestamp:   headTime,
 		rootCount:       4,
+		lastRootEpoch:   8,
 		lastFundedEpoch: 9,
 		pending:         rootwatchPending{Seq: 0},
-		logs: []fakeRPCLog{
-			makeEmissionCapturedLog(6, 1, 9549631),
-			makeDistributionCommittedLog(1, 3, 6, 9549650),
-			makeEmissionCapturedLog(7, 1, 9600031),
-			makeEmissionCapturedLog(8, 1, 9650431),
-			makeDistributionCommittedLog(1, 4, 8, 9650447),
-			makeDistributionFinalizedLog(1, 4, 3, 8, 9664847),
-			makeEmissionCapturedLog(9, 1, 9700831),
-		},
+		failLogs:        true,
 	}
 	srv := httptest.NewServer(rpc.handler())
 	defer srv.Close()
@@ -591,19 +710,37 @@ func TestRootwatchEpoch9FixtureJSONAndEndToEndAlert(t *testing.T) {
 	if snap.Status != "missed" || snap.CurrentEpoch != 10 || len(snap.Epochs) != 5 {
 		t.Fatalf("unexpected fixture snapshot: status=%s current=%d epochs=%d", snap.Status, snap.CurrentEpoch, len(snap.Epochs))
 	}
+	if snap.LastRootEpoch == nil || *snap.LastRootEpoch != 8 {
+		t.Fatalf("last_root_epoch = %v, want 8", snap.LastRootEpoch)
+	}
 	if len(alerts) != 1 || !strings.Contains(alerts[0], "MISSED") {
 		t.Fatalf("expected 1 MISSED alert, got %v", alerts)
 	}
 
-	// Simulate late commit for epoch 9 appearing at block 9,711,000 -> RECOVERED alert.
+	// Repeat poll while still missed -> no duplicate MISSED alert.
+	w.pollOnce(context.Background())
+	if len(alerts) != 1 {
+		t.Fatalf("MISSED alert duplicated: %v", alerts)
+	}
+
+	// Simulate a later root epoch >= 9 appearing in vault state (even with logs still failing) -> RECOVERED alert.
 	rpc.mu.Lock()
 	rpc.headBlock = 9711010
-	rpc.headTimestamp = headTime + (9711010-9710894)*12
-	rpc.logs = append(rpc.logs, makeDistributionCommittedLog(1, 5, 9, 9711000))
+	rpc.headTimestamp = headTime + (9711010-9710988)*12
+	rpc.rootCount = 5
+	rpc.lastRootEpoch = 10
 	rpc.mu.Unlock()
 
-	w.pollOnce(context.Background())
+	snapAfter := w.pollOnce(context.Background())
+	if snapAfter.Status != "ok" {
+		t.Fatalf("status after recovery = %q, want ok", snapAfter.Status)
+	}
 	if len(alerts) != 2 || !strings.Contains(alerts[1], "RECOVERED") {
 		t.Fatalf("expected RECOVERED alert, got %v", alerts)
+	}
+	// Repeat poll -> RECOVERED must not duplicate.
+	w.pollOnce(context.Background())
+	if len(alerts) != 2 {
+		t.Fatalf("RECOVERED alert duplicated: %v", alerts)
 	}
 }

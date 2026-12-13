@@ -136,4 +136,35 @@ func TestRootwatchAlertsAndRestartDedupe(t *testing.T) {
 	if len(sent) != 3 {
 		t.Fatalf("RECOVERED alert repeated after restart: %v", sent)
 	}
+
+	// 8. Covered recovery (e.g. epoch 10 missed, then epoch 11 root covers it) -> 1 RECOVERED alert.
+	missed10 := rootwatchSnapshot{
+		Status: "missed",
+		LatestClosed: &rootwatchEpochStatus{
+			Epoch: 10, State: "missed", EndBlock: 9751228, DueBlock: 9752428,
+			DueTimeUTC: "2026-12-18T22:29:48Z",
+		},
+		Epochs: []rootwatchEpochStatus{
+			{Epoch: 11, State: "not_closed", EndBlock: 9801628, DueBlock: 9802828},
+			{Epoch: 10, State: "missed", EndBlock: 9751228, DueBlock: 9752428, DueTimeUTC: "2026-12-18T22:29:48Z"},
+		},
+	}
+	alerterAfterRestart2.handleSnapshot(missed10)
+	if len(sent) != 4 || !strings.Contains(sent[3], "MISSED") || !strings.Contains(sent[3], "Epoch 10") {
+		t.Fatalf("expected MISSED alert for epoch 10, got %v", sent)
+	}
+	covered10 := rootwatchSnapshot{
+		Status: "ok",
+		LatestClosed: &rootwatchEpochStatus{
+			Epoch: 10, State: "covered", EndBlock: 9751228, DueBlock: 9752428, Reason: "paid with a later root",
+		},
+		Epochs: []rootwatchEpochStatus{
+			{Epoch: 11, State: "not_closed", EndBlock: 9801628, DueBlock: 9802828},
+			{Epoch: 10, State: "covered", EndBlock: 9751228, DueBlock: 9752428, Reason: "paid with a later root"},
+		},
+	}
+	alerterAfterRestart2.handleSnapshot(covered10)
+	if len(sent) != 5 || !strings.Contains(sent[4], "RECOVERED") || !strings.Contains(sent[4], "Epoch 10") {
+		t.Fatalf("expected RECOVERED alert for covered epoch 10, got %v", sent)
+	}
 }

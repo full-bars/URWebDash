@@ -550,7 +550,7 @@ tbody tr:hover td{filter:brightness(1.08)}
 .rw-pill.rw-st-committed{color:#4ade80;border-color:rgba(74,222,128,.55);background:rgba(74,222,128,.12)}
 .rw-pill.rw-st-window_open{color:#f59e0b;border-color:rgba(245,158,11,.55);background:rgba(245,158,11,.12)}
 .rw-pill.rw-st-missed{color:#f87171;border-color:rgba(248,113,113,.55);background:rgba(248,113,113,.12)}
-.rw-pill.rw-st-not_closed,.rw-pill.rw-st-unknown{color:var(--muted);border-color:var(--line);background:var(--bg)}
+.rw-pill.rw-st-not_closed,.rw-pill.rw-st-unknown,.rw-pill.rw-st-covered{color:var(--muted);border-color:var(--line);background:var(--bg)}
 .note{color:var(--faint);font-size:12px;line-height:1.65;margin-top:10px}
 .section{display:none}.section.active{display:block}
 .field-label{font-size:11px;color:var(--muted);text-transform:var(--labels);letter-spacing:.05em}
@@ -8721,10 +8721,12 @@ function rwHoursAgo(h){
 }
 function rwStateLabel(st){
   if(st==='committed') return 'Committed';
+  if(st==='covered') return 'paid with a later root';
   if(st==='window_open') return 'Window open';
   if(st==='missed') return 'MISSED';
   if(st==='not_closed') return 'Open epoch';
-  return 'unknown, chain read failed';
+  if(st==='unknown') return 'unknown, chain read failed';
+  return String(st||'unknown');
 }
 function rwBannerInfo(data){
   if(!data) return null;
@@ -8745,15 +8747,22 @@ function rwBannerInfo(data){
   }
   if(data.status==='unknown'||(lc&&lc.state==='unknown')){
     return {cls:'rw-unknown',role:'status',badge:'unknown, chain read failed',pill:'rw-st-unknown',
-      msg:'SN25 payout root status is unknown because the chain read failed or returned incomplete logs.'};
+      msg:'SN25 payout root status is unknown because the chain state read failed.'};
   }
   return null;
 }
 function rwEpochMeta(ep){
+  if(!ep) return '';
   if(ep.state==='committed'){
-    const blk=ep.commit_block?'Block '+rwNum(ep.commit_block):'Committed';
-    const ts=rwUtcLabel(ep.commit_time_utc);
-    return blk+(ts?' ('+ts+')':'')+(ep.committed_late?' [late]':'');
+    if(ep.commit_block){
+      const blk='Block '+rwNum(ep.commit_block);
+      const ts=rwUtcLabel(ep.commit_time_utc);
+      return blk+(ts?' ('+ts+')':'')+(ep.committed_late?' [late]':'');
+    }
+    return ep.reason||'Committed';
+  }
+  if(ep.state==='covered'){
+    return ep.reason||'paid with a later root';
   }
   if(ep.state==='missed'){
     const blk='Due block '+rwNum(ep.due_block);
@@ -8767,7 +8776,10 @@ function rwEpochMeta(ep){
   if(ep.state==='not_closed'){
     return 'Ends block '+rwNum(ep.end_block);
   }
-  return 'Chain read failed';
+  if(ep.state==='unknown'){
+    return ep.reason||'Chain read failed';
+  }
+  return ep.reason||'';
 }
 function rwEpochsHtml(data){
   const list=(data&&Array.isArray(data.epochs))?data.epochs:[];
@@ -8776,7 +8788,7 @@ function rwEpochsHtml(data){
   const staleNote=data.stale?' (cached; latest read failed)':'';
   const items=list.map(ep=>{
     const st=ep.state||'unknown';
-    const pillCls='rw-st-'+(st==='committed'||st==='window_open'||st==='missed'||st==='not_closed'?st:'unknown');
+    const pillCls='rw-st-'+(st==='committed'||st==='covered'||st==='window_open'||st==='missed'||st==='not_closed'?st:'unknown');
     return '<div class="rw-ep-item">'+
       '<div class="rw-ep-top"><span>Epoch '+esc(String(ep.epoch))+'</span>'+
       '<span class="rw-pill '+pillCls+'">'+esc(rwStateLabel(st))+'</span></div>'+

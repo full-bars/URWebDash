@@ -6,9 +6,9 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ### Added
 
-- SN25 payout root watcher (`GET /api/rootwatch`): polls the Bittensor EVM settlement vault v2 every 60 seconds in 3,000-block log chunks across `ROOTWATCH_RPC` endpoints, tracks the current epoch and last four closed epochs, and guards against empty `eth_getLogs` from lite endpoints by reporting `unknown` instead of a false `missed`.
-- Top-of-page rootwatch alert banner (red on missed root, amber when fewer than 300 blocks remain in an open window, grey on chain read failure, hidden when committed) and per-epoch root status rows in Bittensor Stats and Payout Report.
-- Discord rootwatch alerts (warning under 100 blocks left, `MISSED` after the commit window closes, `RECOVERED` on late commit) persisted in `rootwatch_notified.json` so restarts do not repeat alerts.
+- SN25 payout root watcher (`GET /api/rootwatch`): polls the Bittensor EVM settlement vault v2 every 60 seconds across `ROOTWATCH_RPC` endpoints, decides epoch states (`committed`, `covered`, `window_open`, `missed`, `not_closed`, `unknown`) from vault `eth_call` state reads (`rootCount`, `roots`, `pending`, `lastFundedEpoch`), and uses best-effort `eth_getLogs` only for block detail.
+- Top-of-page rootwatch alert banner (red on missed root, amber when fewer than 300 blocks remain in an open window, grey on chain read failure, hidden when committed or covered) and per-epoch root status rows in Bittensor Stats and Payout Report.
+- Discord rootwatch alerts (warning under 100 blocks left, `MISSED` after the commit window closes, `RECOVERED` when a covering root appears) persisted in `rootwatch_notified.json` so restarts do not repeat alerts.
 
 ## v0.0.33 - 2026-12-01
 
