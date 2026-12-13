@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -889,4 +890,150 @@ func parseDataWordUint64(dataHex string, wordIdx int) (uint64, error) {
 		return 0, fmt.Errorf("data too short for word %d", wordIdx)
 	}
 	return parseHexUint64(s[start:end])
+}
+
+// --- Discord alerts with restart-safe dedupe ---
+
+type rootwatchAlertRecord struct {
+	Warned    bool   `json:"warned,omitempty"`
+	Missed    bool   `json:"missed,omitempty"`
+	Recovered bool   `json:"recovered,omitempty"`
+	LastState string `json:"last_state,omitempty"`
+}
+
+type rootwatchAlerter struct {
+	mu        sync.Mutex
+	storePath string
+	send      func(string)
+	loaded    bool
+	store     map[string]rootwatchAlertRecord
+}
+
+func newRootwatchAlerter(storePath string, send func(string)) *rootwatchAlerter {
+	return &rootwatchAlerter{
+		storePath: storePath,
+		send:      send,
+	}
+}
+
+func (a *rootwatchAlerter) resolvePath() string {
+	if a.storePath != "" {
+		return a.storePath
+	}
+	return filepath.Join(stateDir(), "rootwatch_notified.json")
+}
+
+func (a *rootwatchAlerter) loadLocked() {
+	if a.loaded {
+		return
+	}
+	a.loaded = true
+	a.store = map[string]rootwatchAlertRecord{}
+	b, err := os.ReadFile(a.resolvePath())
+	if err != nil {
+		return
+	}
+	var m map[string]rootwatchAlertRecord
+	if err := json.Unmarshal(b, &m); err == nil && m != nil {
+		a.store = m
+	}
+}
+
+func (a *rootwatchAlerter) saveLocked() error {
+	path := a.resolvePath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	b, err := json.Marshal(a.store)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func (a *rootwatchAlerter) deliver(msg string) {
+	if a.send != nil {
+		a.send(msg)
+		return
+	}
+	notifySend(msg)
+}
+
+func formatDueShortUTC(iso string) string {
+	if iso == "" {
+		return "unknown UTC"
+	}
+	t, err := time.Parse(time.RFC3339, iso)
+	if err != nil {
+		return iso
+	}
+	return t.UTC().Format("Jan 2, 15:04 UTC")
+}
+
+// handleSnapshot posts once per state transition:
+//   - warning when fewer than 100 blocks remain with no commit
+//   - MISSED when the window ends with no commit (for the latest closed epoch)
+//   - RECOVERED when a previously missed epoch receives a late commit
+func (a *rootwatchAlerter) handleSnapshot(snap rootwatchSnapshot) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.loadLocked()
+
+	var latestEpoch uint64
+	if snap.LatestClosed != nil {
+		latestEpoch = snap.LatestClosed.Epoch
+	}
+
+	dirty := false
+	for _, ep := range snap.Epochs {
+		if ep.State == "unknown" || ep.State == "not_closed" {
+			continue
+		}
+		key := strconv.FormatUint(ep.Epoch, 10)
+		rec := a.store[key]
+
+		switch ep.State {
+		case "window_open":
+			if ep.Epoch == latestEpoch && ep.BlocksLeft != nil && *ep.BlocksLeft < rootwatchWarnAlertBlocks && !rec.Warned && !rec.Missed {
+				a.deliver(fmt.Sprintf("SN25 root warning: Epoch %d payout root not filed yet. %d blocks left (due by block %d).",
+					ep.Epoch, *ep.BlocksLeft, ep.DueBlock))
+				rec.Warned = true
+				rec.LastState = "warning"
+				a.store[key] = rec
+				dirty = true
+			}
+		case "missed":
+			if ep.Epoch == latestEpoch && !rec.Missed {
+				a.deliver(fmt.Sprintf("SN25 root MISSED: Epoch %d payout root was due by block %d (%s). Payouts wait for the next root.",
+					ep.Epoch, ep.DueBlock, formatDueShortUTC(ep.DueTimeUTC)))
+				rec.Missed = true
+				rec.LastState = "missed"
+				a.store[key] = rec
+				dirty = true
+			}
+		case "committed":
+			if rec.Missed && !rec.Recovered {
+				var blk uint64
+				if ep.CommitBlock != nil {
+					blk = *ep.CommitBlock
+				}
+				a.deliver(fmt.Sprintf("SN25 root RECOVERED: Epoch %d payout root committed at block %d.",
+					ep.Epoch, blk))
+				rec.Recovered = true
+				rec.LastState = "recovered"
+				a.store[key] = rec
+				dirty = true
+			}
+		}
+	}
+
+	if dirty {
+		if err := a.saveLocked(); err != nil {
+			fmt.Printf("[rootwatch] alert store save error: %v\n", err)
+		}
+	}
 }

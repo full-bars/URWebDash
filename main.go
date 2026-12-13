@@ -1233,6 +1233,7 @@ func serveHTTP(port string) {
 	mux.HandleFunc("/api/sources-status", handleSourcesStatus(db, os.Getenv, time.Now))
 	mux.HandleFunc("/api/refresh-epochs", handleRefreshEpochs(db, token))
 	rootwatch := newRootWatcher(loadRootwatchConfigFromEnv(), nil, time.Now)
+	rootwatch.onUpdate = newRootwatchAlerter("", nil).handleSnapshot
 	rootwatch.start(context.Background())
 	mux.HandleFunc("/api/rootwatch", rootwatch.handleAPI)
 	mux.HandleFunc("/", handleIndex(db, token))
