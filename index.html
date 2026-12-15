@@ -686,7 +686,7 @@ details.legacy-hist[open]>summary{color:var(--text)}
 .rel-tip b{color:var(--head)}
 .rel-axis{display:flex;justify-content:space-between;margin:6px 46px 0 56px;font-size:11px;color:var(--muted);gap:6px}
 .rel-empty{padding:30px 0;text-align:center;color:var(--muted);font-size:13px}
-@media (max-width:600px){.rel-plot{height:210px;margin:0 38px 0 44px}.rel-yl{left:-42px;width:38px}.rel-yr{right:-36px;width:34px}.rel-axis{margin:6px 38px 0 44px}.rel-axis span:nth-child(even){display:none}}
+@media (max-width:600px){.rel-plot{height:210px;margin:0 38px 0 44px}.rel-yl{left:-42px;width:38px}.rel-yr{right:-36px;width:34px}.rel-axis{margin:6px 38px 0 44px}.rel-axis span{display:none}.rel-axis span:first-child,.rel-axis span:nth-child(4),.rel-axis span:last-child{display:inline}}
 #theme-mount .wallet-extra{display:block;margin-top:3px;line-height:1.45}
 /* a point that just landed in the history table */
 tr.ep-row-new{animation:epRowIn 1.9s ease-out}
@@ -8506,7 +8506,7 @@ function relToggle(k,on){ REL.show[k]=!!on; relPaint(); }
 function relSetDays(d){ REL.days=d; relLoad(); }
 function relStatus(P){
   let h='';
-  if(!P.fetchedMillis) h+='<div class="rel-warn">The poller has not saved a reliability window yet. It asks the server every 15 minutes.</div>';
+  if(!P.fetchedMillis) h+='<div class="rel-warn">The poller has not saved a reliability window yet. It asks the server every 15 minutes.'+(P.lastError?' The last attempt failed: '+esc(P.lastError):'')+'</div>';
   else if(P.stale) h+='<div class="rel-warn">This data is old. The last window was saved '+esc(svAgo(P.fetchedMillis))+' ('+esc(svTime(P.fetchedMillis))+' '+esc(svTz())+').'+(P.lastError?' The last attempt failed: '+esc(P.lastError):'')+'</div>';
   else if(P.lastError&&P.attemptMillis>P.fetchedMillis) h+='<div class="rel-warn">The last attempt failed: '+esc(P.lastError)+'. Showing the window saved '+esc(svAgo(P.fetchedMillis))+'.</div>';
   if(REL.failed) h+='<div class="rel-warn">The page could not refresh this data: '+esc(REL.failed)+'</div>';
@@ -8532,18 +8532,18 @@ function relPaint(){
   html+='</div>';
   /* graph 2: our own history */
   const H=P.history, G=H&&H.groups||[];
-  const rb=d=>'<button class="btn btn-sm'+(REL.days===d?' active':'')+'" onclick="relSetDays('+d+')">'+d+'D</button>';
+  const rb=d=>'<button class="btn btn-sm'+((H&&H.days||REL.days)===d?' active':'')+'" onclick="relSetDays('+d+')">'+d+'D</button>';
   html+='<div class="chart-container rel-card"><div class="rel-head"><div class="rel-title">Reliability history<span class="rel-mean">'+(H?H.saved+' saved buckets':'')+'</span></div><div class="rel-tools"><div class="rel-ranges">'+[15,30,60,90].map(rb).join('')+'</div>'+relChecks()+'</div></div>';
   let t2=null, l2=null;
   if(H&&H.saved>0){
     const gm=H.group*H.bucketSeconds/60;
     const gl=gm>=60?(gm/60)+' h':gm+' min';
-    html+='<div class="rel-note">'+esc(REL.days)+' days saved by this dashboard. Each point is the mean of '+esc(gl)+', and the shaded band shows the lowest and highest value in it, so short spikes stay visible. A break in a line means nothing was saved for that time. It is not zero.</div>';
+    html+='<div class="rel-note">'+'Last '+esc(H.days)+' days, from what this dashboard has saved. Each point is the mean of '+esc(gl)+', and the shaded band shows the lowest and highest value in it, so short spikes stay visible. A break in a line means nothing was saved for that time. It is not zero.</div>';
     t2=G.map(g=>g.t);
     l2=[{key:'w',color:REL_COLORS.w,axis:'l',vals:G.map(g=>g.w),lo:G.map(g=>g.wMin),hi:G.map(g=>g.wMax),tension:0},
         {key:'c',color:REL_COLORS.c,axis:'r',vals:G.map(g=>g.c),lo:G.map(g=>g.cMin),hi:G.map(g=>g.cMax),tension:0},
         {key:'t',color:REL_COLORS.t,axis:'r',vals:G.map(g=>g.tc),lo:G.map(g=>g.tcMin),hi:G.map(g=>g.tcMax),tension:0}];
-    html+=relChart('rel-g2',t2,l2,{axis:ms=>new Date(ms).toLocaleDateString('en-US',{month:'short',day:'numeric'}),aria:'Saved reliability history for '+REL.days+' days'});
+    html+=relChart('rel-g2',t2,l2,{axis:ms=>new Date(ms).toLocaleDateString('en-US',{month:'short',day:'numeric'}),aria:'Saved reliability history for '+H.days+' days'});
   } else html+='<div class="rel-empty">No history saved yet. Buckets are saved while the poller runs.</div>';
   html+='</div>';
   root.innerHTML=html;
