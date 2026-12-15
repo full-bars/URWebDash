@@ -8538,7 +8538,7 @@ function relPaint(){
     const gm=H.group*H.bucketSeconds/60;
     const gl=gm>=60?(gm/60)+' h':gm+' min';
     html+='<div class="rel-note">'+esc(REL.days)+' days saved by this dashboard. Each point is the mean of '+esc(gl)+', and the shaded band shows the lowest and highest value in it, so short spikes stay visible. A break in a line means nothing was saved for that time. It is not zero.</div>';
-    t2=G.map(g=>g.T);
+    t2=G.map(g=>g.t);
     l2=[{key:'w',color:REL_COLORS.w,axis:'l',vals:G.map(g=>g.w),lo:G.map(g=>g.wMin),hi:G.map(g=>g.wMax),tension:0},
         {key:'c',color:REL_COLORS.c,axis:'r',vals:G.map(g=>g.c),lo:G.map(g=>g.cMin),hi:G.map(g=>g.cMax),tension:0},
         {key:'t',color:REL_COLORS.t,axis:'r',vals:G.map(g=>g.tc),lo:G.map(g=>g.tcMin),hi:G.map(g=>g.tcMax),tension:0}];
