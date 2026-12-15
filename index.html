@@ -531,7 +531,29 @@ tbody tr:hover td{filter:brightness(1.08)}
 .text-right{text-align:right}
 .text-mono{font-family:var(--mono);font-size:12px}
 #pr-table td{white-space:nowrap}
+#pr-table tr.miss td:first-child{border-left:3px solid #ef4444}
+.pr-root-sub{display:block;font-size:11px;color:var(--muted);margin-top:2px;font-weight:400;letter-spacing:0;text-transform:none}
 .webhook-warning{background:var(--panel);border:1px solid var(--accent2);color:var(--accent2);border-radius:var(--radius);padding:10px 12px;font-size:12px;line-height:1.5;margin:0 0 16px}
+.rw-banner{padding:12px 16px;border:1px solid var(--line);border-left:4px solid var(--line);border-radius:var(--radius);background:var(--panel);color:var(--text);font-size:13.5px;line-height:1.5;margin:0 0 14px;display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap}
+.rw-banner[hidden]{display:none}
+.rw-banner.rw-missed{border-color:rgba(248,113,113,.65);border-left-color:#ef4444;background:rgba(239,68,68,.12);color:var(--head)}
+.rw-banner.rw-warning{border-color:rgba(245,158,11,.65);border-left-color:#f59e0b;background:rgba(245,158,11,.12);color:var(--head)}
+.rw-banner.rw-unknown{border-color:var(--line);border-left-color:var(--muted);background:var(--panel);color:var(--text)}
+.rw-banner-msg{flex:1 1 260px;min-width:0}
+.rw-epochs-card{margin:14px 0 0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel)}
+.rw-epochs-card[hidden]{display:none}
+.rw-epochs-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:12px;color:var(--muted)}
+.rw-epochs-head strong{color:var(--head);font-size:12.5px;text-transform:var(--labels);letter-spacing:.04em}
+.rw-epochs-row{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
+.rw-ep-item{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border:1px solid var(--line);border-radius:calc(var(--radius) * .7);background:var(--panel2);min-width:150px;flex:1 1 165px}
+.rw-ep-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font:700 12.5px/1.3 var(--mono);color:var(--head)}
+.rw-ep-meta{font:11.5px/1.4 var(--mono);color:var(--muted)}
+.rw-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font:700 11px/1.3 var(--mono);letter-spacing:.03em;text-transform:uppercase;white-space:nowrap;border:1px solid var(--line)}
+.rw-pill.rw-st-committed{color:#4ade80;border-color:rgba(74,222,128,.55);background:rgba(74,222,128,.12)}
+.rw-pill.rw-st-window_open{color:#f59e0b;border-color:rgba(245,158,11,.55);background:rgba(245,158,11,.12)}
+.rw-pill.rw-st-window_open.rw-open-calm{color:var(--muted);border-color:var(--line);background:var(--bg)}
+.rw-pill.rw-st-missed{color:#f87171;border-color:rgba(248,113,113,.55);background:rgba(248,113,113,.12)}
+.rw-pill.rw-st-not_closed,.rw-pill.rw-st-unknown,.rw-pill.rw-st-covered{color:var(--muted);border-color:var(--line);background:var(--bg)}
 .note{color:var(--faint);font-size:12px;line-height:1.65;margin-top:10px}
 .section{display:none}.section.active{display:block}main:has(>.mirror-page.active){height:100vh;display:flex;flex-direction:column;overflow:hidden;padding-bottom:12px}.mirror-page.active{flex:1;min-height:0;display:flex;flex-direction:column}.mirror-bar{padding:8px;font-size:13px;color:var(--muted)}.mirror-bar a{color:var(--accent)}.mirror-page iframe{flex:1;min-height:0;width:100%;border:0;background:white}
 .field-label{font-size:11px;color:var(--muted);text-transform:var(--labels);letter-spacing:.05em}
@@ -883,6 +905,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
 </nav>
 <main>
   <div id="dash-refresh-warning" class="webhook-warning" role="status" hidden>Dashboard refresh failed; showing last loaded data.</div>
+  <div id="rootwatch-banner" class="rw-banner" role="status" aria-live="polite" hidden></div>
   <div class="topbar">
     <div class="tb-group"><span class="tb-page" id="page-name" tabindex="-1">Data Stats</span></div>
     <div class="tb-group tb-right">
@@ -1004,6 +1027,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     </div>
     <div class="theme-meta" id="theme-meta"></div>
     <div class="theme-wrap" id="theme-mount"></div>
+    <div class="rw-epochs-card" id="rw-epochs-bt" hidden></div>
   </div>
 
   <div id="section-markets" class="section">
@@ -1263,7 +1287,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <thead><tr><th>Epoch</th><th>Dates</th><th class="text-right">Points</th><th class="text-right">Share</th>
       <th class="text-right">Served</th><th class="text-right">Alpha</th>
       <th class="text-right">Price when reported</th><th class="text-right">Value when reported</th>
-      <th>Settlement</th><th>Status</th></tr></thead>
+      <th>Settlement</th><th>Status</th><th>Root</th></tr></thead>
       <tbody id="pr-table"></tbody></table></div>
     <div class="sub">Price is the alpha price at the end of the newest completed interval when the amount first appeared, not the exact on-chain payout price. Older epochs have no stored price, and neither has an epoch first seen when the newest stored interval ended more than two hours earlier.</div>
     <div class="chart-container pa-card">
@@ -1284,6 +1308,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <div class="mk-readout" id="pa-readout" aria-live="polite">&mdash;</div>
       <div class="sub">Price at the end of each interval. A missing interval is asked for once from bittensor.ai, Taostats and GeckoTerminal, in that order, and only when a source is available. An interval that no source holds stays a gap in the line.</div>
     </div>
+    <div class="rw-epochs-card" id="rw-epochs-pr" hidden></div>
   </div>
 
   <div id="section-webhook" class="section">
@@ -4697,8 +4722,29 @@ function svFill(){
    The closed epoch is also drawn from D.served.pending (through EP_PENDING)
    when the payload has no row for it. A null value means the coordinator has
    not reported it, and it is never shown or exported as zero. */
-function prRows(D_){
+var rwData=null;
+function rwEpochMap(rw){
+  const m={};
+  const list=rw&&Array.isArray(rw.epochs)?rw.epochs:[];
+  for(let i=0;i<list.length;i++){
+    const ep=list[i];
+    if(ep&&typeof ep.epoch==='number'&&isFinite(ep.epoch)) m[ep.epoch]=ep;
+  }
+  return m;
+}
+function prRows(D_,rw_){
   const num=v=>(typeof v==='number'&&isFinite(v))?v:null;
+  const posNum=v=>(typeof v==='number'&&isFinite(v)&&v>0)?v:null;
+  const rwMap=rwEpochMap(rw_!==undefined?rw_:rwData);
+  const withRoot=r=>{
+    const ep=rwMap[r.epoch]||null;
+    r.rootStatus=ep&&typeof ep.state==='string'&&ep.state?ep.state:null;
+    r.rootDueBlock=ep?posNum(ep.due_block):null;
+    r.rootCommitBlock=ep?posNum(ep.commit_block):null;
+    r.rootOverdueHours=ep?num(ep.overdue_hours):null;
+    r.rootBlocksLeft=ep?num(ep.blocks_left):null;
+    return r;
+  };
   const pend=D_&&D_.served&&D_.served.pending;
   const rows=((D_&&D_.epochs)||[]).map(e=>({
     epoch:e.epoch, startMillis:e.startMillis||null, endMillis:e.endMillis||null,
@@ -4708,12 +4754,12 @@ function prRows(D_){
     priceFetchedMs:num(e.reportedPriceFetchedMs),
     settlement:e.settlement||null,
     status:EP_FINALIZED(D_,e)?'finalized':(pend&&pend.epoch===e.epoch?'finalizing':'open')
-  })).map(r=>Object.assign(r,{value:(r.alpha!=null&&r.price!=null)?r.alpha*r.price:null}));
+  })).map(r=>withRoot(Object.assign(r,{value:(r.alpha!=null&&r.price!=null)?r.alpha*r.price:null})));
   const p=EP_PENDING(D_);
-  if(p&&!rows.some(r=>r.epoch===p.epoch)) rows.push({epoch:p.epoch, startMillis:p.startMillis||null, endMillis:p.endMillis||null,
+  if(p&&!rows.some(r=>r.epoch===p.epoch)) rows.push(withRoot({epoch:p.epoch, startMillis:p.startMillis||null, endMillis:p.endMillis||null,
     points:null, sharePct:null, servedBytes:num(p.servedBytes), alpha:null,
     price:null, priceIntervalMs:null, priceFetchedMs:null, value:null,
-    settlement:null, status:'finalizing'});
+    settlement:null, status:'finalizing'}));
   return rows.sort((a,b)=>b.epoch-a.epoch);
 }
 function prSummary(D_,rows){
@@ -4723,13 +4769,16 @@ function prSummary(D_,rows){
     alphaTotal:withAlpha.length?withAlpha.reduce((s,r)=>s+r.alpha,0):null, points:pts};
 }
 const PR_FIELDS=['epoch','start','end','points','share_pct','served_bytes','alpha',
-  'price_when_reported','price_interval_at','price_fetched_at','value_when_reported','settlement','status'];
+  'price_when_reported','price_interval_at','price_fetched_at','value_when_reported','settlement','status',
+  'root_status','root_due_block'];
 function prIso(ms){ return ms?new Date(ms).toISOString():null; }
 function prRecord(r){
   return {epoch:r.epoch, start:prIso(r.startMillis), end:prIso(r.endMillis), points:r.points,
     share_pct:r.sharePct, served_bytes:r.servedBytes, alpha:r.alpha,
     price_when_reported:r.price, price_interval_at:prIso(r.priceIntervalMs), price_fetched_at:prIso(r.priceFetchedMs),
-    value_when_reported:r.value, settlement:r.settlement, status:r.status};
+    value_when_reported:r.value, settlement:r.settlement, status:r.status,
+    root_status:r.rootStatus!=null?r.rootStatus:null,
+    root_due_block:r.rootDueBlock!=null?r.rootDueBlock:null};
 }
 /* Standard CSV quoting. Text that a spreadsheet would read as a formula gets a
    leading quote mark, because the settlement name comes from the coordinator. */
@@ -4763,9 +4812,43 @@ function prDates(r){
   const d=ms=>new Date(ms).toLocaleDateString(undefined,{month:'short',day:'numeric'});
   return esc(d(r.startMillis)+' – '+d(r.endMillis));
 }
+function prBlk(n){
+  return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,',');
+}
+function prRootCell(r){
+  const st=r.rootStatus;
+  if(!st) return '';
+  if(st==='committed'){
+    const sub=r.rootCommitBlock!=null?'<span class="pr-root-sub">block '+esc(prBlk(r.rootCommitBlock))+'</span>':'';
+    return '<span class="rw-pill rw-st-committed">Filed</span>'+sub;
+  }
+  if(st==='covered'){
+    return '<span class="rw-pill rw-st-covered">Paid with a later root</span>';
+  }
+  if(st==='missed'){
+    const parts=[];
+    if(r.rootDueBlock!=null) parts.push('due by block '+prBlk(r.rootDueBlock));
+    if(r.rootOverdueHours!=null) parts.push(Math.round(r.rootOverdueHours)+' h late');
+    const sub=parts.length?'<span class="pr-root-sub">'+esc(parts.join(', '))+'</span>':'';
+    return '<span class="rw-pill rw-st-missed">Missed</span>'+sub;
+  }
+  if(st==='window_open'){
+    const soon=r.rootBlocksLeft!=null&&r.rootBlocksLeft<300;
+    const cls=soon?'rw-pill rw-st-window_open':'rw-pill rw-st-window_open rw-open-calm';
+    const aria=soon?' aria-label="Open, due soon"':'';
+    return '<span class="'+cls+'"'+aria+'>Open</span>';
+  }
+  if(st==='unknown'){
+    return '<span class="rw-pill rw-st-unknown">Unknown</span>';
+  }
+  if(st==='not_closed'){
+    return '<span class="rw-pill rw-st-not_closed">Open epoch</span>';
+  }
+  return '<span class="rw-pill rw-st-unknown">'+esc(st)+'</span>';
+}
 function prRowHtml(r){
   const dash='<span class="text-gray">—</span>';
-  return '<tr><td>'+esc(r.epoch)+'</td>'+
+  return '<tr'+(r.rootStatus==='missed'?' class="miss"':'')+'><td>'+esc(r.epoch)+'</td>'+
     '<td class="text-gray">'+prDates(r)+'</td>'+
     '<td class="text-right">'+(r.points==null?dash:prNum(r.points,2))+'</td>'+
     '<td class="text-right">'+(r.sharePct==null?dash:prNum(r.sharePct,2)+'%')+'</td>'+
@@ -4775,7 +4858,8 @@ function prRowHtml(r){
       (r.price==null?dash:'$'+prNum(r.price,4))+'</td>'+
     '<td class="text-right">'+(r.value==null?dash:'$'+prNum(r.value,2))+'</td>'+
     '<td class="text-gray">'+(r.settlement==null?dash:esc(r.settlement))+'</td>'+
-    '<td class="'+(r.status==='finalized'?'text-gray':'text-yellow')+'">'+r.status+'</td></tr>';
+    '<td class="'+(r.status==='finalized'?'text-gray':'text-yellow')+'">'+r.status+'</td>'+
+    '<td>'+prRootCell(r)+'</td></tr>';
 }
 function renderPayoutReport(){
   const tb=document.getElementById('pr-table'); if(!tb) return;
@@ -4789,7 +4873,7 @@ function renderPayoutReport(){
   set('pr-points',prNum(s.points,2));
   set('pr-info',rows.length?rows.length+' epochs, newest first':'No epochs reported yet.');
   setHTML(tb, rows.length?rows.map(prRowHtml).join(''):
-    '<tr><td colspan="10" class="text-gray">No epochs reported yet.</td></tr>');
+    '<tr><td colspan="11" class="text-gray">No epochs reported yet.</td></tr>');
 }
 /* ---- end payout report ---- */
 
@@ -8900,5 +8984,156 @@ async function whSave(btn){
     setTimeout(()=>{btn.innerHTML=label;},1400);
   }
 }
+
+/* ---- rootwatch ---- */
+var rwData;
+var rwGoodData;
+function rwNum(n){
+  if(typeof n!=='number'||!isFinite(n)) return '';
+  return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,',');
+}
+function rwUtcLabel(iso){
+  if(!iso) return '';
+  const d=new Date(iso);
+  if(isNaN(d.getTime())) return '';
+  const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const hh=String(d.getUTCHours()).padStart(2,'0');
+  const mm=String(d.getUTCMinutes()).padStart(2,'0');
+  return months[d.getUTCMonth()]+' '+d.getUTCDate()+', '+hh+':'+mm+' UTC';
+}
+function rwHoursAgo(h){
+  if(typeof h!=='number'||!isFinite(h)) return '';
+  const rounded=Math.round(h);
+  if(rounded<1) return 'less than an hour ago';
+  if(rounded===1) return 'about 1 hour ago';
+  return 'about '+rounded+' hours ago';
+}
+function rwStateLabel(st){
+  if(st==='committed') return 'Committed';
+  if(st==='covered') return 'paid with a later root';
+  if(st==='window_open') return 'Window open';
+  if(st==='missed') return 'MISSED';
+  if(st==='not_closed') return 'Open epoch';
+  if(st==='unknown') return 'Unknown';
+  return String(st||'unknown');
+}
+function rwBannerInfo(data){
+  if(!data) return null;
+  const lc=data.latest_closed;
+  if(data.stale) return {cls:'rw-unknown',role:'status',badge:'STALE',pill:'rw-st-unknown',msg:'Cached payout root status; latest refresh failed.'};
+  if(lc&&lc.state==='missed'){
+    const dueStr=rwUtcLabel(lc.due_time_utc);
+    const hrsStr=rwHoursAgo(lc.overdue_hours);
+    const msg='Epoch '+lc.epoch+' payout root MISSED. It was due by block '+rwNum(lc.due_block)+
+      (dueStr?' ('+dueStr+')':'')+(hrsStr?', '+hrsStr:'')+
+      '. Epoch '+lc.epoch+' payouts wait for the next root. Epoch '+(lc.epoch+1)+' pool weight may be affected.';
+    return {cls:'rw-missed',role:'alert',badge:'MISSED',pill:'rw-st-missed',msg:msg};
+  }
+  if(lc&&lc.state==='window_open'&&typeof lc.blocks_left==='number'&&lc.blocks_left<300){
+    const mins=Math.max(1,Math.round(lc.minutes_left||0));
+    const msg='Epoch '+lc.epoch+' root not filed yet. Due by block '+rwNum(lc.due_block)+
+      ' (in about '+mins+' minute'+(mins===1?'':'s')+').';
+    return {cls:'rw-warning',role:'status',badge:'DUE SOON',pill:'rw-st-window_open',msg:msg};
+  }
+  if(data.status==='unknown'||(lc&&lc.state==='unknown')){
+    return {cls:'rw-unknown',role:'status',badge:'Unknown',pill:'rw-st-unknown',
+      msg:(lc&&lc.reason)||data.error||'SN25 payout root status is unknown.'};
+  }
+  return null;
+}
+function rwEpochMeta(ep){
+  if(!ep) return '';
+  if(ep.state==='committed'){
+    if(ep.commit_block){
+      const blk='Block '+rwNum(ep.commit_block);
+      const ts=rwUtcLabel(ep.commit_time_utc);
+      return blk+(ts?' ('+ts+')':'')+(ep.committed_late?' [late]':'');
+    }
+    return ep.reason||'Committed';
+  }
+  if(ep.state==='covered'){
+    return ep.reason||'paid with a later root';
+  }
+  if(ep.state==='missed'){
+    const blk='Due block '+rwNum(ep.due_block);
+    const ts=rwUtcLabel(ep.due_time_utc);
+    return blk+(ts?' ('+ts+')':'');
+  }
+  if(ep.state==='window_open'){
+    const left=typeof ep.blocks_left==='number'?rwNum(ep.blocks_left)+' blocks left':'Window open';
+    return left+' (due '+rwNum(ep.due_block)+')';
+  }
+  if(ep.state==='not_closed'){
+    return 'Ends block '+rwNum(ep.end_block);
+  }
+  if(ep.state==='unknown'){
+    return ep.reason||'Unknown';
+  }
+  return ep.reason||'';
+}
+function rwEpochsHtml(data){
+  const list=(data&&Array.isArray(data.epochs))?data.epochs:[];
+  if(!list.length) return '';
+  const checked=rwUtcLabel(data.checked_at);
+  const staleNote=data.stale?' (cached; latest read failed)':'';
+  const items=list.map(ep=>{
+    const st=ep.state||'unknown';
+    const pillCls='rw-st-'+(st==='committed'||st==='covered'||st==='window_open'||st==='missed'||st==='not_closed'?st:'unknown');
+    return '<div class="rw-ep-item">'+
+      '<div class="rw-ep-top"><span>Epoch '+esc(String(ep.epoch))+'</span>'+
+      '<span class="rw-pill '+pillCls+'">'+esc(rwStateLabel(st))+'</span></div>'+
+      '<div class="rw-ep-meta">'+esc(rwEpochMeta(ep))+'</div></div>';
+  }).join('');
+  return '<div class="rw-epochs-head"><strong>SN25 payout root status</strong>'+
+    '<span>'+(data.head_block?'Head block '+esc(rwNum(data.head_block)):'')+
+    (checked?' &middot; Checked '+esc(checked):'')+esc(staleNote)+'</span></div>'+
+    '<div class="rw-epochs-row">'+items+'</div>';
+}
+function renderRootwatch(data){
+  rwData=data||null;
+  const banner=document.getElementById('rootwatch-banner');
+  if(banner){
+    const info=rwBannerInfo(data);
+    if(!info){
+      banner.hidden=true;
+      banner.className='rw-banner';
+      setHTML(banner,'');
+    }else{
+      banner.hidden=false;
+      banner.className='rw-banner '+info.cls;
+      banner.setAttribute('role',info.role);
+      setHTML(banner,'<span class="rw-pill '+info.pill+'">'+esc(info.badge)+'</span>'+
+        '<span class="rw-banner-msg">'+esc(info.msg)+'</span>');
+    }
+  }
+  const html=rwEpochsHtml(data);
+  ['rw-epochs-bt','rw-epochs-pr'].forEach(id=>{
+    const el=document.getElementById(id);
+    if(!el) return;
+    if(!html){
+      el.hidden=true;
+      setHTML(el,'');
+    }else{
+      el.hidden=false;
+      setHTML(el,html);
+    }
+  });
+  if(typeof renderPayoutReport==='function') renderPayoutReport();
+}
+async function loadRootwatch(){
+  try{
+    const res=await fetch('/api/rootwatch',{cache:'no-store'});
+    if(!res.ok) throw new Error('refresh failed');
+    const data=await res.json();
+    if(data.stale || !data.error) rwGoodData=data;
+    renderRootwatch(data);
+  }catch(_){
+    renderRootwatch(rwGoodData ? Object.assign({},rwGoodData,{stale:true}) :
+      {status:'unknown',error:'Payout root status is unavailable.'});
+  }
+}
+loadRootwatch();
+setInterval(()=>{ if(!document.hidden) loadRootwatch(); },60000);
+/* ---- end rootwatch ---- */
 </script>
 </body></html>

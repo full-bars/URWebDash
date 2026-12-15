@@ -8,6 +8,10 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ### Added
 
+- SN25 payout root watcher (`GET /api/rootwatch`): polls the Bittensor EVM settlement vault v2 every 60 seconds across `ROOTWATCH_RPC` endpoints, decides epoch states (`committed`, `covered`, `window_open`, `missed`, `not_closed`, `unknown`) from vault `eth_call` state reads (`rootCount`, `roots`, `pending`, `lastFundedEpoch`), and uses best-effort `eth_getLogs` only for block detail.
+- Top-of-page rootwatch alert banner (red on missed root, amber when fewer than 300 blocks remain in an open window, grey on chain read failure, hidden when committed or covered) and per-epoch root status rows in Bittensor Stats and Payout Report.
+- Payout Report `Root` column showing per-epoch root status pills (with a red left edge on missed rows and empty cells for unlisted epochs) plus `root_status` and `root_due_block` appended to Payout Report CSV and JSON exports.
+- Discord rootwatch alerts (warning under 100 blocks left, `MISSED` after the commit window closes, `RECOVERED` when a covering root appears) persisted in `rootwatch_notified.json` so restarts do not repeat alerts.
 - Mainnet Notices and Outages pages. Each shows the original page (ur.xyz/mainnet and ur.io/outages) in a sandboxed frame, served by the dashboard and cached for 30 minutes. An old copy is marked when a refresh fails.
 - Network reliability graph on the Data Stats page, matching the URnetwork manager: reliability weight on the left axis, weighted and total clients on the right axis, the same colors, show and hide boxes and the mean in the header.
 - Reliability history graph below it. The poller saves every real 15 minute bucket to SQLite, keyed by user and bucket number, and keeps 90 days. A later fetch of the same bucket replaces the earlier one. Excused buckets are not saved as values. Ranges of 15, 30, 60 and 90 days fold buckets into groups with the lowest and highest value kept, so short spikes stay visible. Missing buckets show as gaps, never zero.

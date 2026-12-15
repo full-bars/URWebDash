@@ -1,6 +1,13 @@
 # v0.0.34
 
-This release adds your network reliability graphs, and two pages that show the URnetwork notices and outages inside the dashboard.
+This release adds a warning for missed payout roots, your network reliability graphs, and two pages that show the URnetwork notices and outages.
+
+### Missed payout roots
+
+- The dashboard now watches for the SN25 payout root of each epoch. A banner turns amber when little time is left and red when a root is missed. Grey means the dashboard could not read the chain.
+- The Payout Report has a new Root column, also in the CSV and JSON downloads.
+- If you set a Discord webhook, you get a warning, a missed alert and a recovered alert.
+- To use your own chain endpoints, set `ROOTWATCH_RPC`.
 
 ### Reliability
 
