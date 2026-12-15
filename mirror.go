@@ -89,6 +89,10 @@ func rewriteHTML(b []byte, host, prefix string, base *url.URL) ([]byte, error) {
 				script.AppendChild(&html.Node{Type: html.TextNode, Data: `(()=>{for(const name of ["localStorage","sessionStorage"]){const data=new Map();Object.defineProperty(window,name,{value:{getItem:k=>data.has(String(k))?data.get(String(k)):null,setItem:(k,v)=>data.set(String(k),String(v)),removeItem:k=>data.delete(String(k)),clear:()=>data.clear(),key:i=>[...data.keys()][i]??null,get length(){return data.size}}})}})();`})
 				script.AppendChild(&html.Node{Type: html.TextNode, Data: fmt.Sprintf(`document.addEventListener("click",e=>{const a=e.target.closest("a[href]");if(!a)return;const raw=a.getAttribute("href");if(!raw||raw.startsWith("#")||/^(javascript:|mailto:|tel:)/i.test(raw))return;let u;try{u=new URL(raw,location.href)}catch{return}const prefix=%q,host=%q;if(u.origin===location.origin){if(u.pathname.startsWith(prefix+"/"))u.pathname=u.pathname.slice(prefix.length);u.protocol="https:";u.host=host}if(host==="ur.io"&&u.hostname===host&&u.pathname.startsWith("/outages/")){e.preventDefault();e.stopImmediatePropagation();location.href=prefix+u.pathname+u.search+u.hash;return}e.preventDefault();e.stopImmediatePropagation();window.open(u.href,"_blank","noopener")},true);`, prefix, host)})
 				n.InsertBefore(script, n.FirstChild)
+				// The framed copy has the only scrollbar on screen, so keep it thin and dark.
+				style := &html.Node{Type: html.ElementNode, Data: "style"}
+				style.AppendChild(&html.Node{Type: html.TextNode, Data: `html{scrollbar-width:thin;scrollbar-color:#4a4a4a #101010}`})
+				n.AppendChild(style)
 			}
 			isAnchor := n.Data == "a"
 			href := ""
