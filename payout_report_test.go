@@ -21,6 +21,7 @@ func TestIndexHTML_PayoutReportWiring(t *testing.T) {
 		"renderPayoutReport();\n(function restoreSection(){",
 		`onclick="prDownload('csv')"`,
 		`onclick="prDownload('json')"`,
+		`<th>Status</th><th>Root</th>`,
 	} {
 		if strings.Count(indexHTML, want) != 1 {
 			t.Errorf("index.html: want exactly one %q", want)
@@ -120,7 +121,7 @@ const liveOpen = {epochs: [
 const lo = prRows(liveOpen);
 assert(lo[0].status === 'open' && lo[1].status === 'finalized', 'open row status: ' + JSON.stringify(lo));
 assert(prSummary(liveOpen, lo).epochs === 1, 'an open row counted as finalized');
-assert(prCsv(lo).split('\r\n')[1].split(',').pop() === 'open', 'csv open status: ' + prCsv(lo));
+assert(prCsv(lo).split('\r\n')[1].split(',')[PR_FIELDS.indexOf('status')] === 'open', 'csv open status: ' + prCsv(lo));
 assert(JSON.parse(prJson(lo)).epochs[0].status === 'open', 'json open status');
 
 /* the closed, unfinalized epoch keeps one finalizing row even when the
@@ -144,13 +145,13 @@ assert(prSummary({points: {}}, []).alphaTotal === null, 'no alpha must not sum t
 
 /* CSV: header, standard quoting, formula guard, empty for not reported */
 const csv = prCsv(rows).split('\r\n');
-assert(csv[0] === 'epoch,start,end,points,share_pct,served_bytes,alpha,price_when_reported,price_interval_at,price_fetched_at,value_when_reported,settlement,status', 'header: ' + csv[0]);
+assert(csv[0] === 'epoch,start,end,points,share_pct,served_bytes,alpha,price_when_reported,price_interval_at,price_fetched_at,value_when_reported,settlement,status,root_status,root_due_block', 'header: ' + csv[0]);
 assert(csv.length === 5 && csv[4] === '', 'want 3 rows and a final CRLF: ' + JSON.stringify(csv));
 const iso = ms => new Date(ms).toISOString();
 const p = D.served.pending, e11 = D.epochs.find(e => e.epoch === 11), e10 = D.epochs.find(e => e.epoch === 10);
-assert(csv[1] === '12,' + iso(p.startMillis) + ',' + iso(p.endMillis) + ',,,' + p.bytes + ',,,,,,,finalizing', 'pending line: ' + csv[1]);
-assert(csv[2] === '11,' + iso(e11.startMillis) + ',' + iso(e11.endMillis) + ',3.5,1.25,' + e11.servedBytes + ',1.5,0.5,' + iso(1700000000000) + ',' + iso(1700003700000) + ',0.75,"SETTLED, ""X""",finalized', 'quoted line: ' + csv[2]);
-assert(csv[3] === '10,' + iso(e10.startMillis) + ',' + iso(e10.endMillis) + ',3.5,1.25,' + e10.servedBytes + ",,,,,,'=SETTLED_Y,finalized", 'formula line: ' + csv[3]);
+assert(csv[1] === '12,' + iso(p.startMillis) + ',' + iso(p.endMillis) + ',,,' + p.bytes + ',,,,,,,finalizing,,', 'pending line: ' + csv[1]);
+assert(csv[2] === '11,' + iso(e11.startMillis) + ',' + iso(e11.endMillis) + ',3.5,1.25,' + e11.servedBytes + ',1.5,0.5,' + iso(1700000000000) + ',' + iso(1700003700000) + ',0.75,"SETTLED, ""X""",finalized,,', 'quoted line: ' + csv[2]);
+assert(csv[3] === '10,' + iso(e10.startMillis) + ',' + iso(e10.endMillis) + ',3.5,1.25,' + e10.servedBytes + ",,,,,,'=SETTLED_Y,finalized,,", 'formula line: ' + csv[3]);
 assert(prCsvField('a\nb') === '"a\nb"' && prCsvField(-2) === '-2' && prCsvField(0) === '0', 'field quoting');
 
 /* JSON: same rows, fixed keys, null for not reported */
@@ -212,5 +213,76 @@ assert(prWrites === 1 && prHtml.includes('SETTLED_13'), 'reopening the section d
 D = {epochs: [], served: {pending: null}, points: {}};
 renderPayoutReport();
 assert(els['pr-table'].innerHTML.includes('No epochs reported yet.') && els['pr-alpha-total'].textContent === '—' && els['pr-points'].textContent === '—', 'empty state');
+assert(els['pr-table'].innerHTML.includes('colspan="11"'), 'empty state colspan must match 11 columns: ' + els['pr-table'].innerHTML);
+
+/* rootwatch join: Root column pills, red miss row, exports, and unlisted empty cells */
+const origFields = ['epoch','start','end','points','share_pct','served_bytes','alpha',
+  'price_when_reported','price_interval_at','price_fetched_at','value_when_reported','settlement','status'];
+assert(PR_FIELDS.slice(0, origFields.length).join() === origFields.join(), 'existing field order changed: ' + PR_FIELDS.join());
+assert(PR_FIELDS.slice(origFields.length).join() === 'root_status,root_due_block', 'new fields must be appended at end: ' + PR_FIELDS.join());
+
+D = {
+  served: {pending: {epoch: 9, bytes: 1000, startMillis: 1700000000000, endMillis: 1700604800000, asOfMillis: 1700604800000}},
+  epochs: [
+    {epoch: 8, points: 1204, shareBps: 62, alpha: 12.8, settlement: 'v2', servedBytes: 2000, finalized: 1},
+    {epoch: 7, points: 1150, shareBps: 60, alpha: 1.05, settlement: 'v2', servedBytes: 1800, finalized: 1},
+    {epoch: 6, points: 900, shareBps: 50, alpha: 1.0, settlement: 'v2', servedBytes: 1500, finalized: 1},
+    {epoch: 5, points: 800, shareBps: 45, alpha: 0.9, settlement: 'v2', servedBytes: 1400, finalized: 1},
+    {epoch: 4, points: 700, shareBps: 40, alpha: 0.8, settlement: 'v2', servedBytes: 1300, finalized: 1},
+    {epoch: 3, points: 600, shareBps: 35, alpha: 0.7, settlement: 'v2', servedBytes: 1200, finalized: 1},
+    {epoch: 2, points: 500, shareBps: 30, alpha: 0.6, settlement: 'v2', servedBytes: 1100, finalized: 1}
+  ],
+  points: {total: 5854, epochsFinalized: 7}
+};
+rwData = {
+  epochs: [
+    {epoch: 9, state: 'missed', due_block: 9702028, overdue_hours: 29.6},
+    {epoch: 8, state: 'committed', due_block: 9651628, commit_block: 9650447},
+    {epoch: 7, state: 'covered', due_block: 9601228},
+    {epoch: 6, state: 'window_open', due_block: 9550828, blocks_left: 250},
+    {epoch: 5, state: 'window_open', due_block: 9500428, blocks_left: 800},
+    {epoch: 4, state: 'unknown', due_block: 9450028},
+    {epoch: 3, state: 'committed', due_block: 9399628}
+  ]
+};
+const rwRows = prRows(D);
+const rwRec9 = prRecord(rwRows[0]);
+const rwRec2 = prRecord(rwRows[rwRows.length - 1]);
+assert(rwRec9.root_status === 'missed' && rwRec9.root_due_block === 9702028, 'prRecord missed: ' + JSON.stringify(rwRec9));
+assert(rwRec2.root_status === null && rwRec2.root_due_block === null, 'prRecord unlisted must be null: ' + JSON.stringify(rwRec2));
+
+const rwCsv = prCsv(rwRows).split('\r\n');
+assert(rwCsv[1].endsWith(',finalizing,missed,9702028'), 'csv missed row: ' + rwCsv[1]);
+assert(rwCsv[2].endsWith(',finalized,committed,9651628'), 'csv committed row: ' + rwCsv[2]);
+assert(rwCsv[3].endsWith(',finalized,covered,9601228'), 'csv covered row: ' + rwCsv[3]);
+assert(rwCsv[6].endsWith(',finalized,unknown,9450028'), 'csv unknown row: ' + rwCsv[6]);
+assert(rwCsv[8].endsWith(',finalized,,'), 'csv unlisted row must leave root fields empty: ' + rwCsv[8]);
+
+const rwJson = JSON.parse(prJson(rwRows));
+assert(rwJson.epochs[0].root_status === 'missed' && rwJson.epochs[0].root_due_block === 9702028, 'json missed: ' + JSON.stringify(rwJson.epochs[0]));
+assert(rwJson.epochs[1].root_status === 'committed' && rwJson.epochs[1].root_due_block === 9651628, 'json committed: ' + JSON.stringify(rwJson.epochs[1]));
+assert(rwJson.epochs[7].root_status === null && rwJson.epochs[7].root_due_block === null, 'json unlisted: ' + JSON.stringify(rwJson.epochs[7]));
+
+renderPayoutReport();
+html = els['pr-table'].innerHTML;
+const trs = html.match(/<tr[^>]*>.*?<\/tr>/g) || [];
+assert(trs.length === 8, 'want 8 rows, got ' + trs.length);
+/* epoch 9 missed: red row class, Missed pill, due by block & overdue hours */
+assert(trs[0].startsWith('<tr class="miss">'), 'missed row must have class="miss": ' + trs[0]);
+assert(trs[0].includes('rw-pill rw-st-missed">Missed</span>') && trs[0].includes('due by block 9,702,028, 30 h late'), 'missed cell: ' + trs[0]);
+/* epoch 8 committed with commit_block */
+assert(trs[1].startsWith('<tr>') && trs[1].includes('rw-pill rw-st-committed">Filed</span>') && trs[1].includes('block 9,650,447'), 'committed cell: ' + trs[1]);
+/* epoch 7 covered */
+assert(trs[2].startsWith('<tr>') && trs[2].includes('rw-pill rw-st-covered">Paid with a later root</span>'), 'covered cell: ' + trs[2]);
+/* epoch 6 window_open < 300 blocks left -> amber */
+assert(trs[3].startsWith('<tr>') && trs[3].includes('rw-pill rw-st-window_open"') && !trs[3].includes('rw-open-calm') && trs[3].includes('>Open</span>'), 'amber open cell: ' + trs[3]);
+/* epoch 5 window_open >= 300 blocks left -> neutral */
+assert(trs[4].startsWith('<tr>') && trs[4].includes('rw-pill rw-st-window_open rw-open-calm') && trs[4].includes('>Open</span>'), 'calm open cell: ' + trs[4]);
+/* epoch 4 unknown -> grey, never miss class */
+assert(trs[5].startsWith('<tr>') && !trs[5].includes('miss') && trs[5].includes('rw-pill rw-st-unknown">Unknown</span>'), 'unknown cell: ' + trs[5]);
+/* epoch 3 committed without commit_block -> Filed with no block subtext */
+assert(trs[6].includes('rw-pill rw-st-committed">Filed</span>') && !trs[6].includes('pr-root-sub'), 'committed without commit_block: ' + trs[6]);
+/* epoch 2 unlisted -> empty Root cell, no pill */
+assert(trs[7].startsWith('<tr>') && trs[7].endsWith('>finalized</td><td></td></tr>'), 'unlisted epoch must have empty Root cell: ' + trs[7]);
 `)
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	_ "embed"
 	"encoding/base64"
@@ -1231,6 +1232,10 @@ func serveHTTP(port string) {
 	/* stored endpoint/provider health and measured latency (zero live probes) */
 	mux.HandleFunc("/api/sources-status", handleSourcesStatus(db, os.Getenv, time.Now))
 	mux.HandleFunc("/api/refresh-epochs", handleRefreshEpochs(db, token))
+	rootwatch := newRootWatcher(loadRootwatchConfigFromEnv(), nil, time.Now)
+	rootwatch.onUpdate = newRootwatchAlerter("", nil).handleSnapshot
+	rootwatch.start(context.Background())
+	mux.HandleFunc("/api/rootwatch", rootwatch.handleAPI)
 	mux.HandleFunc("/", handleIndex(db, token))
 
 	/* Epochs move on a seven-day clock, so they are refreshed once an hour

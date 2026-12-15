@@ -227,6 +227,7 @@ Environment variables:
 | `TAOSTATS_REFRESH` | *(unset)* | Set to `1` to ask Taostats again after a refusal. The per-minute and daily limits still hold |
 | `PRICE_RPC` | `on` | Set to `off` to skip the live chain quote; Markets then shows the GeckoTerminal pool quote |
 | `BT_RPC_URL` | `https://entrypoint-finney.opentensor.ai:443` | Bittensor RPC endpoint for on-chain wallet and alpha reads |
+| `ROOTWATCH_RPC` | `https://bittensor-finney.api.onfinality.io/public,https://lite.chain.opentensor.ai` | Comma-separated Bittensor EVM (chain 964) JSON-RPC endpoints for the SN25 payout root watcher. The primary endpoint must serve `eth_getLogs` (queried in chunks of at most 3,000 blocks) |
 
 The dashboard asks GitHub's public releases API for the latest version about every 6 hours. The request carries nothing about the install beyond what any web request carries: GitHub sees the IP address. Set `UPDATE_CHECK=off` to stop it.
 
@@ -254,6 +255,25 @@ back to `commit - 1200` when the length is missing).
 
 Epoch data refreshes hourly: an epoch is seven days long, so a faster interval
 would only repeat the same request.
+
+### SN25 payout root watcher
+
+URWebDash polls the Bittensor EVM (chain 964) settlement vault v2 (`0xe4865eb1bebdf5c6a10c9d37f3ccdd59aee8f20c`, provider pool `noId` 1) every 60 seconds and exposes the latest cached state at `GET /api/rootwatch`. It tracks the current open epoch and the last four closed epochs. Epoch states are decided from vault `eth_call` state reads (`rootCount`, `roots`, `pending`, and `lastFundedEpoch`) with fallback across the `ROOTWATCH_RPC` list; `eth_getLogs` is fetched best-effort only to add capture, commit, and finalize block detail and never blocks a state decision.
+
+Operator note on root states:
+
+| State | Meaning | Dashboard and Discord behavior |
+|---|---|---|
+| `committed` | A root for the epoch was filed (seen in `DistributionCommitted`, `pending`, or `roots`). | Top banner stays hidden when the latest closed epoch is committed. Epochs row shows the commit block and UTC time when logs are available, or vault state confirmation otherwise. |
+| `covered` | A later finalized or pending root already covers this epoch (for example, an earlier missed epoch paid with a later root). | Shown in the epochs row as `paid with a later root` in a neutral colour, with no banner and no alarm. |
+| `window_open` | The epoch closed and the 1,200-block (~4 hour) commit window is still open with no commit yet. | Top banner turns amber when fewer than 300 blocks (~1 hour) remain. Discord posts one warning when fewer than 100 blocks remain. |
+| `missed` | Vault state confirms the epoch was funded (`lastFundedEpoch` or `EmissionCaptured`) and the 1,200-block window ended with no root covering the epoch. | Top banner turns red with the due-by block, UTC time, and hours overdue. Discord posts one `MISSED` alert (and one `RECOVERED` alert if a later root covers the epoch). |
+| `not_closed` | The current earning epoch has not reached its closing block yet. | Shown in the epochs row with its scheduled end block. |
+| `unknown` | Vault state `eth_call` reads failed (or emission was deferred). | Shown in grey as `unknown, chain read failed`, never red, and never triggers a false `MISSED` alert. |
+
+Discord alert state is persisted to `rootwatch_notified.json` in `URWEBDASH_HOME` so restarts never repeat an alert.
+
+The Payout Report table also joins the shared `/api/rootwatch` data by epoch in a `Root` column after `Status` (marking missed rows with a red left edge and leaving unlisted epochs blank). Payout Report CSV and JSON exports append `root_status` and `root_due_block` at the end of each epoch record, leaving both empty when the watcher has no data for that epoch.
 
 ### Served bytes
 
@@ -320,6 +340,7 @@ command that deletes only today's rows that sit on neither the configured grid n
 | `GET /api/tao-live` | The live TAO/USD quote |
 | `GET /api/trade-flow` | Stored trade-mix snapshots for the rolling pool windows |
 | `GET /api/sources-status` | Stored status and latency for each configured RPC endpoint and REST provider |
+| `GET /api/rootwatch` | Cached SN25 payout root status for the current epoch and last four closed epochs |
 | `GET /api/webhook-style` | Active webhook notification layout |
 | `POST /api/webhook-style` | Persist a new webhook notification layout |
 
