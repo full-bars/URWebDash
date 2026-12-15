@@ -1,3 +1,22 @@
+# v0.0.34
+
+This release adds your network reliability graphs, and two pages that show the URnetwork notices and outages inside the dashboard.
+
+### Reliability
+
+- The Data Stats page shows the reliability graph of the URnetwork manager: reliability weight, weighted clients and total clients.
+- A second graph shows the history that your dashboard saved, up to 90 days. The history starts with the data of the latest window and grows from there. Missing data shows as a gap.
+
+### Mainnet Notices and Outages
+
+- Two new pages show ur.xyz/mainnet and ur.io/outages as they look on the web.
+- The pages run in a sandbox and cannot read your dashboard.
+- When a site is not reachable, the dashboard shows the last copy and says that it is old.
+
+### Upgrade notes
+
+- The first use of each new page needs a connection to the original site. The dashboard server makes that request.
+
 # v0.0.33
 
 This release makes the epoch position honest when the chain cannot be read, brings the 24 hour change back, and fills the five minute history a restart leaves behind.
