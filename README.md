@@ -348,3 +348,7 @@ go build -o urwebdash .
 ## License
 
 See repository. Contributions welcome, open an issue first for bigger changes.
+
+### Outages
+
+The Outages page mirrors the URnetwork outage index. The server refreshes it on demand at most every 30 minutes, keeps the last successful copy in the dashboard state directory and marks it old if a refresh fails.

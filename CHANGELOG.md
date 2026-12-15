@@ -1,5 +1,7 @@
 # Changelog
 
+- Add an Outages page with a cached URnetwork outage index and offline fallback.
+
 All notable changes. Format loosely follows Keep a Changelog.
 
 ## Unreleased
