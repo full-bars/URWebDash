@@ -685,8 +685,9 @@ func TestRootwatchEpoch9FixtureJSONAndEndToEndAlert(t *testing.T) {
 
 	storePath := t.TempDir() + "/rootwatch_notified.json"
 	var alerts []string
-	alerter := newRootwatchAlerter(storePath, func(msg string) {
+	alerter := newRootwatchAlerter(storePath, func(msg string) bool {
 		alerts = append(alerts, msg)
+		return true
 	})
 
 	cfg := defaultRootwatchConfig()

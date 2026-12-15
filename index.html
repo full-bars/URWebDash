@@ -8788,12 +8788,13 @@ function rwStateLabel(st){
   if(st==='window_open') return 'Window open';
   if(st==='missed') return 'MISSED';
   if(st==='not_closed') return 'Open epoch';
-  if(st==='unknown') return 'unknown, chain read failed';
+  if(st==='unknown') return 'Unknown';
   return String(st||'unknown');
 }
 function rwBannerInfo(data){
   if(!data) return null;
   const lc=data.latest_closed;
+  if(data.stale) return {cls:'rw-unknown',role:'status',badge:'STALE',pill:'rw-st-unknown',msg:'Cached payout root status; latest refresh failed.'};
   if(lc&&lc.state==='missed'){
     const dueStr=rwUtcLabel(lc.due_time_utc);
     const hrsStr=rwHoursAgo(lc.overdue_hours);
@@ -8809,8 +8810,8 @@ function rwBannerInfo(data){
     return {cls:'rw-warning',role:'status',badge:'DUE SOON',pill:'rw-st-window_open',msg:msg};
   }
   if(data.status==='unknown'||(lc&&lc.state==='unknown')){
-    return {cls:'rw-unknown',role:'status',badge:'unknown, chain read failed',pill:'rw-st-unknown',
-      msg:'SN25 payout root status is unknown because the chain state read failed.'};
+    return {cls:'rw-unknown',role:'status',badge:'Unknown',pill:'rw-st-unknown',
+      msg:(lc&&lc.reason)||data.error||'SN25 payout root status is unknown.'};
   }
   return null;
 }
@@ -8840,7 +8841,7 @@ function rwEpochMeta(ep){
     return 'Ends block '+rwNum(ep.end_block);
   }
   if(ep.state==='unknown'){
-    return ep.reason||'Chain read failed';
+    return ep.reason||'Unknown';
   }
   return ep.reason||'';
 }
@@ -8896,10 +8897,10 @@ function renderRootwatch(data){
 async function loadRootwatch(){
   try{
     const res=await fetch('/api/rootwatch',{cache:'no-store'});
-    if(!res.ok) return;
+    if(!res.ok) throw new Error('refresh failed');
     const data=await res.json();
     renderRootwatch(data);
-  }catch(_){}
+  }catch(_){ renderRootwatch(Object.assign({},rwData||{}, {stale:true})); }
 }
 loadRootwatch();
 setInterval(()=>{ if(!document.hidden) loadRootwatch(); },60000);

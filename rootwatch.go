@@ -11,6 +11,7 @@ import (
 	"math"
 	"math/big"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -370,7 +371,6 @@ func (w *rootWatcher) fetchSnapshot(ctx context.Context, checkedAt time.Time) (r
 	var headBlock uint64
 	var headTime time.Time
 	var headRPC string
-	var lastErr error
 	for _, ep := range w.cfg.RPCEndpoints {
 		bn, ts, err := w.rpcHeadBlock(ctx, ep)
 		if err == nil && bn > 0 {
@@ -379,14 +379,9 @@ func (w *rootWatcher) fetchSnapshot(ctx context.Context, checkedAt time.Time) (r
 			headRPC = ep
 			break
 		}
-		lastErr = err
 	}
 	if headBlock == 0 {
-		if lastErr != nil {
-			snap.Error = fmt.Sprintf("head block read failed: %v", lastErr)
-		} else {
-			snap.Error = "head block read failed"
-		}
+		snap.Error = "head block read failed"
 		return snap, false, errors.New(snap.Error)
 	}
 
@@ -394,7 +389,7 @@ func (w *rootWatcher) fetchSnapshot(ctx context.Context, checkedAt time.Time) (r
 	if !headTime.IsZero() {
 		snap.HeadTimeUTC = headTime.UTC().Format(time.RFC3339)
 	}
-	snap.RPCUsed = headRPC
+	snap.RPCUsed = rootwatchEndpointIdentity(headRPC)
 
 	// Step 2: Authoritative eth_call state reads (rootCount, roots[rootCount-1], lastFundedEpoch, pending).
 	if rc, ok := w.rpcUintCallFallback(ctx, rootwatchSelectorRootCount, w.cfg.PoolNoID); ok {
@@ -443,7 +438,7 @@ func (w *rootWatcher) fetchSnapshot(ctx context.Context, checkedAt time.Time) (r
 	ranges := w.buildLogRanges(closedEpochs, headBlock)
 	events, logsRPC, logsOK := w.fetchLogsBestEffort(ctx, ranges, closedEpochs, snap.LastFundedEpoch)
 	if logsRPC != "" {
-		snap.RPCUsed = logsRPC
+		snap.RPCUsed = rootwatchEndpointIdentity(logsRPC)
 	}
 	if !logsOK {
 		snap.Notes = "logs unavailable"
@@ -771,6 +766,15 @@ func computeOverallStatus(latest *rootwatchEpochStatus) string {
 
 // --- JSON-RPC helpers ---
 
+// rootwatchEndpointIdentity never exposes endpoint credentials or token-bearing paths.
+func rootwatchEndpointIdentity(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	return u.Hostname()
+}
+
 func (w *rootWatcher) rpcCall(ctx context.Context, endpoint, method string, params any, out any) error {
 	payload, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
@@ -783,12 +787,12 @@ func (w *rootWatcher) rpcCall(ctx context.Context, endpoint, method string, para
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return err
+		return errors.New("invalid RPC endpoint")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := w.client.Do(req)
 	if err != nil {
-		return err
+		return errors.New("RPC request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -809,7 +813,7 @@ func (w *rootWatcher) rpcCall(ctx context.Context, endpoint, method string, para
 		return err
 	}
 	if env.Error != nil {
-		return fmt.Errorf("rpc error %d: %s", env.Error.Code, env.Error.Message)
+		return fmt.Errorf("rpc error %d", env.Error.Code)
 	}
 	if len(env.Result) == 0 || string(env.Result) == "null" {
 		return errors.New("rpc empty result")
@@ -966,12 +970,13 @@ type rootwatchAlertRecord struct {
 type rootwatchAlerter struct {
 	mu        sync.Mutex
 	storePath string
-	send      func(string)
+	send      func(string) bool
 	loaded    bool
+	dirty     bool
 	store     map[string]rootwatchAlertRecord
 }
 
-func newRootwatchAlerter(storePath string, send func(string)) *rootwatchAlerter {
+func newRootwatchAlerter(storePath string, send func(string) bool) *rootwatchAlerter {
 	return &rootwatchAlerter{
 		storePath: storePath,
 		send:      send,
@@ -985,20 +990,29 @@ func (a *rootwatchAlerter) resolvePath() string {
 	return filepath.Join(stateDir(), "rootwatch_notified.json")
 }
 
-func (a *rootwatchAlerter) loadLocked() {
+func (a *rootwatchAlerter) loadLocked() error {
 	if a.loaded {
-		return
+		return nil
 	}
-	a.loaded = true
-	a.store = map[string]rootwatchAlertRecord{}
 	b, err := os.ReadFile(a.resolvePath())
+	if errors.Is(err, os.ErrNotExist) {
+		a.store = map[string]rootwatchAlertRecord{}
+		a.loaded = true
+		return nil
+	}
 	if err != nil {
-		return
+		return err
 	}
 	var m map[string]rootwatchAlertRecord
-	if err := json.Unmarshal(b, &m); err == nil && m != nil {
-		a.store = m
+	if err := json.Unmarshal(b, &m); err != nil {
+		return err
 	}
+	if m == nil {
+		return errors.New("invalid empty alert store")
+	}
+	a.store = m
+	a.loaded = true
+	return nil
 }
 
 func (a *rootwatchAlerter) saveLocked() error {
@@ -1017,12 +1031,20 @@ func (a *rootwatchAlerter) saveLocked() error {
 	return os.Rename(tmp, path)
 }
 
-func (a *rootwatchAlerter) deliver(msg string) {
+func (a *rootwatchAlerter) deliver(msg string) bool {
 	if a.send != nil {
-		a.send(msg)
-		return
+		return a.send(msg)
 	}
-	notifySend(msg)
+	url := discordWebhookURL()
+	if url == "" {
+		return false
+	}
+	status, err := sendDiscordWebhook(url, msg)
+	if err != nil {
+		fmt.Printf("[webhook] %s\n", webhookFailureText(status, err))
+		return false
+	}
+	return status >= 200 && status < 300
 }
 
 func formatDueShortUTC(iso string) string {
@@ -1043,14 +1065,16 @@ func formatDueShortUTC(iso string) string {
 func (a *rootwatchAlerter) handleSnapshot(snap rootwatchSnapshot) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.loadLocked()
+	if err := a.loadLocked(); err != nil {
+		fmt.Printf("[rootwatch] alert store load error: %v\n", err)
+		return
+	}
 
 	var latestEpoch uint64
 	if snap.LatestClosed != nil {
 		latestEpoch = snap.LatestClosed.Epoch
 	}
 
-	dirty := false
 	for _, ep := range snap.Epochs {
 		if ep.State == "unknown" || ep.State == "not_closed" {
 			continue
@@ -1061,44 +1085,49 @@ func (a *rootwatchAlerter) handleSnapshot(snap rootwatchSnapshot) {
 		switch ep.State {
 		case "window_open":
 			if ep.Epoch == latestEpoch && ep.BlocksLeft != nil && *ep.BlocksLeft < rootwatchWarnAlertBlocks && !rec.Warned && !rec.Missed {
-				a.deliver(fmt.Sprintf("SN25 root warning: Epoch %d payout root not filed yet. %d blocks left (due by block %d).",
-					ep.Epoch, *ep.BlocksLeft, ep.DueBlock))
-				rec.Warned = true
-				rec.LastState = "warning"
-				a.store[key] = rec
-				dirty = true
+				if a.deliver(fmt.Sprintf("SN25 root warning: Epoch %d payout root not filed yet. %d blocks left (due by block %d).",
+					ep.Epoch, *ep.BlocksLeft, ep.DueBlock)) {
+					rec.Warned = true
+					rec.LastState = "warning"
+					a.store[key] = rec
+					a.dirty = true
+				}
 			}
 		case "missed":
 			if ep.Epoch == latestEpoch && !rec.Missed {
-				a.deliver(fmt.Sprintf("SN25 root MISSED: Epoch %d payout root was due by block %d (%s). Payouts wait for the next root.",
-					ep.Epoch, ep.DueBlock, formatDueShortUTC(ep.DueTimeUTC)))
-				rec.Missed = true
-				rec.LastState = "missed"
-				a.store[key] = rec
-				dirty = true
+				if a.deliver(fmt.Sprintf("SN25 root MISSED: Epoch %d payout root was due by block %d (%s). Payouts wait for the next root.",
+					ep.Epoch, ep.DueBlock, formatDueShortUTC(ep.DueTimeUTC))) {
+					rec.Missed = true
+					rec.LastState = "missed"
+					a.store[key] = rec
+					a.dirty = true
+				}
 			}
 		case "committed", "covered":
 			if rec.Missed && !rec.Recovered {
+				var msg string
 				if ep.State == "covered" {
-					a.deliver(fmt.Sprintf("SN25 root RECOVERED: Epoch %d payout covered by a later root.", ep.Epoch))
+					msg = fmt.Sprintf("SN25 root RECOVERED: Epoch %d payout covered by a later root.", ep.Epoch)
 				} else if ep.CommitBlock != nil {
-					a.deliver(fmt.Sprintf("SN25 root RECOVERED: Epoch %d payout root committed at block %d.",
-						ep.Epoch, *ep.CommitBlock))
+					msg = fmt.Sprintf("SN25 root RECOVERED: Epoch %d payout root committed at block %d.", ep.Epoch, *ep.CommitBlock)
 				} else {
-					a.deliver(fmt.Sprintf("SN25 root RECOVERED: Epoch %d payout root filed (read from vault state).",
-						ep.Epoch))
+					msg = fmt.Sprintf("SN25 root RECOVERED: Epoch %d payout root filed (read from vault state).", ep.Epoch)
 				}
-				rec.Recovered = true
-				rec.LastState = "recovered"
-				a.store[key] = rec
-				dirty = true
+				if a.deliver(msg) {
+					rec.Recovered = true
+					rec.LastState = "recovered"
+					a.store[key] = rec
+					a.dirty = true
+				}
 			}
 		}
 	}
 
-	if dirty {
+	if a.dirty {
 		if err := a.saveLocked(); err != nil {
 			fmt.Printf("[rootwatch] alert store save error: %v\n", err)
+		} else {
+			a.dirty = false
 		}
 	}
 }

@@ -44,7 +44,7 @@ const document = {
   hidden: false,
   getElementById(id){ return els[id] || (els[id] = makeEl(id)); }
 };
-const fetch = () => Promise.resolve({ ok: false });
+globalThis.fetch = () => new Promise(() => {});
 const setInterval = () => 0;
 let prRenderCount = 0;
 function renderPayoutReport(){ prRenderCount++; }
@@ -127,8 +127,8 @@ renderRootwatch({
 });
 assert(!b.hidden, 'unknown banner should show grey notice');
 assert(b.className.includes('rw-unknown') && !b.className.includes('rw-missed'), 'unknown banner must be grey, never red: ' + b.className);
-assert(b.innerHTML.includes('unknown, chain read failed'), 'unknown badge text missing: ' + b.innerHTML);
-assert(rowBt.innerHTML.includes('unknown, chain read failed'), 'epochs row unknown badge missing: ' + rowBt.innerHTML);
+assert(b.innerHTML.includes('chain log read returned no EmissionCaptured events'), 'reported reason missing: ' + b.innerHTML);
+assert(rowBt.innerHTML.includes('Unknown'), 'neutral unknown badge missing: ' + rowBt.innerHTML);
 
 // 5. Covered epoch -> neutral pill "paid with a later root", no banner
 renderRootwatch({
@@ -163,7 +163,27 @@ assert(b.hidden, 'unknown future state with status ok should not show red banner
 assert(rowBt.innerHTML.includes('future_state'), 'future state string should render safely: ' + rowBt.innerHTML);
 assert(rwData && rwData.head_block === 9710988, 'renderRootwatch must update shared rwData');
 assert(prRenderCount === 6, 'renderRootwatch must re-render payout report on each update, got ' + prRenderCount);
-console.log('rootwatch UI tests passed');
+for(const state of ['missed','window_open']) {
+ const info=rwBannerInfo({stale:true,latest_closed:{state,blocks_left:10}});
+ assert(info.cls==='rw-unknown' && info.badge==='STALE','stale alert must be labeled');
+}
+const deferred=rwBannerInfo({status:'unknown',latest_closed:{state:'unknown',reason:'emission deferred'}});
+assert(deferred.msg==='emission deferred' && !deferred.msg.includes('read failed'),'deferred reason must be neutral');
+(async()=>{
+ const original=globalThis.fetch;
+ const snapshot={status:'missed', latest_closed:{epoch:9,state:'missed'},epochs:[]};
+ renderRootwatch(snapshot);
+ globalThis.fetch=()=>Promise.reject(new Error('network'));
+ await loadRootwatch();
+ assert(rwData.stale && rwData.latest_closed.epoch===9 && b.innerHTML.includes('STALE'),'network failure must retain and mark snapshot');
+ globalThis.fetch=()=>Promise.resolve({ok:false});
+ await loadRootwatch();
+ assert(rwData.stale && b.innerHTML.includes('STALE'),'HTTP failure must remain stale');
+ globalThis.fetch=()=>Promise.resolve({ok:true,json:async()=>snapshot});
+ await loadRootwatch();
+ assert(!rwData.stale && b.className.includes('rw-missed'),'success must clear stale');
+ globalThis.fetch=original;
+})().catch(e=>{console.error(e);process.exitCode=1});
 `
 	runNode(t, node, script)
 }

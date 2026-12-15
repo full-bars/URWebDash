@@ -13,8 +13,9 @@ func f64ptr(v float64) *float64 { return &v }
 func TestRootwatchAlertsAndRestartDedupe(t *testing.T) {
 	storePath := filepath.Join(t.TempDir(), "rootwatch_notified.json")
 	var sent []string
-	sendFn := func(msg string) {
+	sendFn := func(msg string) bool {
 		sent = append(sent, msg)
+		return true
 	}
 
 	alerter := newRootwatchAlerter(storePath, sendFn)
