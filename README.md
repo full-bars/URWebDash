@@ -9,9 +9,11 @@ Self-hosted wallet and payout stats dashboard for [URnetwork](https://ur.io) pro
 - Served bytes from the server's per-epoch figures, which arrive about hourly and two to three hours behind live traffic: total served, this week, the open epoch, last 24 hours, a weekly chart and a transfer rate chart, with byte counts auto-scaled between GB and TB. The old paid and unpaid counters stopped moving when USDC payouts ended and stay as an archive
 - Traffic patterns from sampled served-byte intervals: a local-hour clock, day-and-hour heatmap, matched week comparison, and records. Gaps and intervals longer than three hours are excluded, and bytes are spread evenly across each measured interval. Comparisons use up to 15 days of history (subject to the sample cap).
 - Traffic-scaled Bittensor hero animation with bright streaks and reduced-motion support
+- Mainnet Notices and Outages pages: the original ur.xyz/mainnet and ur.io/outages pages in a sandboxed frame. The dashboard fetches them on demand, keeps a copy in the state directory for 30 minutes and marks an old copy when a refresh fails. Links open the original site, except outage reports, which stay in the frame
 - Release notice with install-specific update commands and checksum-verified binary updates
 - Per-day served totals for the last 7 days, and every time on the page follows the browser's timezone (Discord alerts use it too)
 - Full payment history: amounts, points per payment, Solana tx links
+- Network reliability on the Data Stats page: the latest 15 day window as the URnetwork manager draws it, and below it a history graph of the buckets the poller saved (up to 90 days, ranges of 15, 30, 60 and 90 days). Long ranges fold buckets into groups and keep the lowest and highest value of each group, so a short dip or spike stays visible. A time with no saved bucket is a gap, never zero. The poller (`urwebdash run`) saves the data every 15 minutes, so a poller-only install keeps the history too. The page reads `GET /api/reliability?days=15|30|60|90` and never calls the URnetwork API itself
 - Payout Report page: points, share, served bytes and reported alpha per epoch, with the finalizing epoch marked, the alpha price and value when the amount was first reported (newest completed interval, not the on-chain payout price), and CSV or JSON download
 - Persistent price archive: every completed alpha price interval the dashboard fetches is kept in SQLite (`GET /api/price-archive`), with a long-term price chart and CSV download on the Payout Report page
 - Markets page: SN25 alpha quote strip, a chart of the price at each interval end from the price archive with 1h to all-time ranges, aligned pool volume, keyboard interval readout and CSV export of the selected range
@@ -338,6 +340,7 @@ command that deletes only today's rows that sit on neither the configured grid n
 | `GET /api/price-live` | The live chain quote and its held state |
 | `GET /api/tao-archive` | Stored TAO/USD intervals, coverage per source and the missing intervals |
 | `GET /api/tao-live` | The live TAO/USD quote |
+| `GET /api/reliability` | Latest saved reliability window and the saved history for `days=15`, `30`, `60` or `90`, with the time of the last save |
 | `GET /api/trade-flow` | Stored trade-mix snapshots for the rolling pool windows |
 | `GET /api/sources-status` | Stored status and latency for each configured RPC endpoint and REST provider |
 | `GET /api/rootwatch` | Cached SN25 payout root status for the current epoch and last four closed epochs |

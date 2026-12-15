@@ -493,6 +493,10 @@ func openDB() (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureReliabilitySchema(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(2)
 	db.SetConnMaxLifetime(5 * time.Minute)
@@ -976,6 +980,10 @@ func runPolling() {
 		}
 	}()
 
+	// The network reliability window is saved on its own timer. It lives in the
+	// poller so a poller-only install keeps the history too; `serve` only reads.
+	go runReliabilityPoller(db, token)
+
 	// Immediate first poll so the dashboard has data right away.
 	update()
 
@@ -1192,6 +1200,7 @@ func serveHTTP(port string) {
 	}
 
 	mux := http.NewServeMux()
+	mirror := newMirrorServer()
 	mux.HandleFunc("/api/update", updates.handle)
 	mux.HandleFunc("/api/wallet-stats", handleWalletStats(db))
 	mux.HandleFunc("/api/wallet-summary", handleWalletSummary(db))
@@ -1207,6 +1216,7 @@ func serveHTTP(port string) {
 	mux.HandleFunc("/api/epochs", handleEpochs(db, token))
 	mux.HandleFunc("/api/timezone", handleTimezone)
 	mux.HandleFunc("/api/served", handleServed(db))
+	mux.HandleFunc("/api/reliability", handleReliability(db, token, time.Now))
 	mux.HandleFunc("/api/alert-sample", handleAlertSample(db))
 	alertSampleSource = func() (alertSample, error) { return buildAlertSample(db) }
 	mux.HandleFunc("/api/price", handlePrice)
@@ -1268,10 +1278,27 @@ func serveHTTP(port string) {
 	} else {
 		fmt.Printf("\n>>> Dashboard: http://%s:%s  (press Ctrl+C to stop)\n\n", host, port)
 	}
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	handler := dashboardBoundary(mux, mirror)
+	if err := http.ListenAndServe(addr, handler); err != nil {
 		fmt.Fprintf(os.Stderr, "serve error: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// dashboardBoundary keeps opaque sandbox documents away from dashboard APIs,
+// including GET handlers that can schedule background work.
+func dashboardBoundary(dashboard, mirror http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/mirror/") {
+			mirror.ServeHTTP(w, r)
+			return
+		}
+		if r.Header.Get("Origin") == "null" {
+			http.Error(w, "opaque origin rejected", http.StatusForbidden)
+			return
+		}
+		dashboard.ServeHTTP(w, r)
+	})
 }
 
 func handleWalletStats(db *sql.DB) http.HandlerFunc {

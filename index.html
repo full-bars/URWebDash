@@ -555,7 +555,7 @@ tbody tr:hover td{filter:brightness(1.08)}
 .rw-pill.rw-st-missed{color:#f87171;border-color:rgba(248,113,113,.55);background:rgba(248,113,113,.12)}
 .rw-pill.rw-st-not_closed,.rw-pill.rw-st-unknown,.rw-pill.rw-st-covered{color:var(--muted);border-color:var(--line);background:var(--bg)}
 .note{color:var(--faint);font-size:12px;line-height:1.65;margin-top:10px}
-.section{display:none}.section.active{display:block}
+.section{display:none}.section.active{display:block}main:has(>.mirror-page.active){height:100vh;display:flex;flex-direction:column;overflow:hidden;padding-bottom:12px}.mirror-page.active{flex:1;min-height:0;display:flex;flex-direction:column}.mirror-bar{padding:8px;font-size:13px;color:var(--muted)}.mirror-bar a{color:var(--accent)}.mirror-page iframe{flex:1;min-height:0;width:100%;border:0;background:white}
 .field-label{font-size:11px;color:var(--muted);text-transform:var(--labels);letter-spacing:.05em}
 input[type=url],input[type=number],select{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:calc(var(--radius) * .7);padding:9px 12px;font-size:13px;font-family:inherit}
 input[type=url]{width:100%;margin:8px 0 12px;font-family:var(--mono)}
@@ -685,6 +685,30 @@ details.legacy-hist[open]>summary{color:var(--text)}
 .srvd .srvd-bar{height:6px;border-radius:3px;background:var(--text);opacity:.55;min-width:1px}
 .srvd .srvd-grid{display:grid;grid-template-columns:2fr 1fr;gap:18px}
 @media(max-width:820px){.srvd .srvd-grid{grid-template-columns:1fr}}
+.rel-card{margin:14px 0}
+.rel-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-bottom:10px}
+.rel-title{font-size:15px;color:var(--head);font-weight:600}
+.rel-mean{font-size:12.5px;color:var(--muted);margin-left:10px;font-weight:400}.rel-mean b{color:#d6e6f4;font-weight:600}
+.rel-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
+.rel-tools label{display:flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;min-height:24px}
+.rel-ranges{display:flex;gap:4px}
+.rel-note{font-size:12px;color:var(--muted);line-height:1.5;margin:6px 0}
+.rel-warn{margin:8px 0;padding:8px 12px;border:1px solid var(--line);border-left:3px solid var(--accent2);border-radius:calc(var(--radius) * .5);background:color-mix(in srgb,var(--accent2) 8%,var(--panel2));font-size:12.5px;line-height:1.45;color:var(--head);overflow-wrap:anywhere}
+.rel-plot{position:relative;height:260px;margin:0 46px 0 56px;touch-action:pan-y}
+.rel-plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.rel-plot .rel-grid{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+.rel-plot .rel-line{fill:none;stroke-width:1.6;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.rel-plot .rel-band{stroke:none;opacity:.18}
+.rel-plot .rel-cursor{stroke:var(--faint);stroke-width:1;vector-effect:non-scaling-stroke}
+.rel-yl,.rel-yr{position:absolute;top:0;bottom:0;font-size:11px;color:var(--muted);pointer-events:none}
+.rel-yl{left:-54px;width:50px;text-align:right}.rel-yr{right:-44px;width:42px}
+.rel-yl span,.rel-yr span{position:absolute;right:0;left:0;transform:translateY(50%)}
+.rel-dot{position:absolute;width:8px;height:8px;border-radius:50%;margin:-4px 0 0 -4px;border:2px solid var(--panel);pointer-events:none}
+.rel-tip{position:absolute;z-index:3;pointer-events:none;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:11.5px;line-height:1.5;color:var(--text);white-space:nowrap;display:none}
+.rel-tip b{color:var(--head)}
+.rel-axis{display:flex;justify-content:space-between;margin:6px 46px 0 56px;font-size:11px;color:var(--muted);gap:6px}
+.rel-empty{padding:30px 0;text-align:center;color:var(--muted);font-size:13px}
+@media (max-width:600px){.rel-plot{height:210px;margin:0 38px 0 44px}.rel-yl{left:-42px;width:38px}.rel-yr{right:-36px;width:34px}.rel-axis{margin:6px 38px 0 44px}.rel-axis span{display:none}.rel-axis span:first-child,.rel-axis span:nth-child(4),.rel-axis span:last-child{display:inline}}
 #theme-mount .wallet-extra{display:block;margin-top:3px;line-height:1.45}
 /* a point that just landed in the history table */
 tr.ep-row-new{animation:epRowIn 1.9s ease-out}
@@ -857,7 +881,9 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
   .tb-right{margin-left:0;flex-wrap:wrap}
   .dc-row{grid-template-columns:minmax(0,1fr)}
   .update-dialog pre{white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:visible}
+  body:has(.mirror-page.active){display:flex;flex-direction:column;height:100dvh;min-height:0;overflow:hidden}body:has(.mirror-page.active) main{height:auto;min-height:0;padding:8px}
 }
+ .remote-doc{max-width:1000px;padding:22px;line-height:1.6;overflow-wrap:anywhere}.remote-doc h1,.remote-doc h2,.remote-doc h3{color:var(--head);margin:1.3em 0 .45em}.remote-doc h1{font-size:1.5em}.remote-doc h2{font-size:1.2em;border-top:1px solid var(--line);padding-top:1em}.remote-doc a{color:var(--accent)}.remote-doc blockquote{border-left:3px solid var(--accent);padding-left:14px;margin-left:0;color:var(--muted)}.remote-doc pre{overflow:auto;padding:12px;background:var(--panel2)}.remote-doc table{border-collapse:collapse;display:block;overflow-x:auto}.remote-doc td,.remote-doc th{border:1px solid var(--line);padding:6px}.remote-meta{color:var(--muted);margin-bottom:1em}.remote-doc code{font-family:var(--mono)}
 </style>
 <style></style>
 </head>
@@ -870,6 +896,8 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     <a href="#" data-section="bittensor" onclick="return go('bittensor')">&#9935; Bittensor Stats<span class="new">new</span></a>
     <a href="#" data-section="payouts" onclick="return go('payouts')">&#129534; Payout Report</a>
     <a href="#" data-section="markets" onclick="return go('markets')">&#128200; Markets</a>
+    <a href="#" data-section="mainnet" onclick="return go('mainnet')">&#128226; Mainnet Notices</a>
+    <a href="#" data-section="outages" onclick="return go('outages')">&#9888; Outages</a>
     <a href="#" data-section="sources" onclick="return go('sources')">&#128225; Sources</a>
     <a href="#" data-section="webhook" onclick="return go('webhook')">&#128276; Webhook</a>
   </div>
@@ -893,6 +921,8 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     </div>
   </div>
 
+  <div id="section-mainnet" class="section mirror-page"><div class="mirror-bar"><a href="https://ur.xyz/mainnet" target="_blank" rel="noopener noreferrer">Open original</a> · <span id="mainnet-time">Loading…</span></div><iframe id="mainnet-frame" title="Mainnet notices" sandbox="allow-scripts allow-popups"></iframe></div>
+  <div id="section-outages" class="section mirror-page"><div class="mirror-bar"><a href="https://ur.io/outages" target="_blank" rel="noopener noreferrer">Open original</a> · <span id="outages-time">Loading…</span></div><iframe id="outages-frame" title="Outages" sandbox="allow-scripts allow-popups"></iframe></div>
   <div id="section-wallet" class="section active">
     <div class="header">
       <div><h2>&#128202; Data Statistics</h2>
@@ -902,6 +932,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     </div>
     <div class="cards" id="served-top" data-srvd-slot="top"></div>
     <div id="served-ds" data-srvd-slot="lean"></div>
+    <div id="rel-root"></div>
     <details class="legacy-hist">
     <summary>Archive: <span id="data-points">&mdash;</span> stored poll windows from the paid and unpaid counters. The weekly chart above carries the same history forward.</summary>
     <div class="note" id="toolbar-rows-info" style="margin:8px 0">&mdash;</div>
@@ -2526,13 +2557,26 @@ let PAY = __PAY__;
    five-minute cycle keeps a tab that stays open from going stale. */
 const TOKENS = {"legacy": {"name": "Legacy", "bg": "#111827", "panel": "#1f2937", "panel2": "#162032", "line": "#374151", "text": "#e5e7eb", "head": "#f9fafb", "muted": "#9ca3af", "faint": "#6b7280", "accent": "#10b981", "accent2": "#f59e0b", "accent3": "#3b82f6", "badge": "#065f46", "radius": "10px", "font": "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif", "mono": "'SF Mono','Fira Code',monospace", "labels": "uppercase", "navw": "220px", "chart": {"type": "area", "c1": "#10b981", "c2": "#f59e0b", "c3": "#3b82f6", "grid": "#1f2937", "tick": "#6b7280", "tension": 0.25, "points": 0}, "note": "The shipped dashboard, unchanged. Keeps the original line charts.", "accents": ["#10b981", "#87FB67", "#ED8FFF", "#638BFC", "#FF6C58", "#aa59f7", "#22D3EE", "#F5B03A", "#c0e635"]}, "hero": {"name": "Hero", "bg": "#0b1220", "panel": "#0d1526", "panel2": "#101a2e", "line": "#26395d", "text": "#e2e8f0", "head": "#eaf1fb", "muted": "#7c8aa5", "faint": "#5b6b88", "accent": "#3b82f6", "accent2": "#8b5cf6", "accent3": "#5fd6a4", "badge": "#12233f", "radius": "14px", "font": "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "uppercase", "navw": "224px", "chart": {"type": "area", "c1": "#3b82f6", "c2": "#8b5cf6", "c3": "#5fd6a4", "grid": "#152039", "tick": "#5b6b88", "tension": 0.35, "points": 0}, "note": "Epoch as the headline, gradient progress, quiet chips.", "accents": ["#638BFC", "#87FB67", "#ED8FFF", "#FF6C58", "#A855F7", "#22D3EE", "#F5B03A", "#c0e635"]}, "console": {"name": "Console", "bg": "#08090b", "panel": "#0d1013", "panel2": "#11161b", "line": "#2d3641", "text": "#c9d1d9", "head": "#f0f6fc", "muted": "#8b98a5", "faint": "#5c6873", "accent": "#3ecf8e", "accent2": "#e3b341", "accent3": "#2f81f7", "badge": "#0f2a22", "radius": "0px", "font": "ui-monospace,SFMono-Regular,Menlo,monospace", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "uppercase", "navw": "210px", "chart": {"type": "bar", "c1": "#3ecf8e", "c2": "#e3b341", "c3": "#2f81f7", "grid": "#161b21", "tick": "#5c6873", "tension": 0, "points": 0}, "note": "Operator console: monospace, hard edges, bars instead of curves.", "accents": ["#87FB67", "#ED8FFF", "#638BFC", "#FF6C58", "#A855F7", "#22D3EE", "#F5B03A", "#c0e635"]}, "urnetwork": {"name": "URnetwork", "bg": "#050505", "panel": "#171717", "panel2": "#1c1c1c", "line": "#383838", "text": "#F8F8F8", "head": "#FFFFFF", "muted": "#989898", "faint": "#606060", "accent": "#ED8FFF", "accent2": "#87FB67", "accent3": "#638BFC", "badge": "#1B119A", "radius": "12px", "font": "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "uppercase", "navw": "228px", "chart": {"type": "line", "c1": "#638BFC", "c2": "#ED8FFF", "c3": "#87FB67", "grid": "#1e1e1e", "tick": "#5A5A5A", "tension": 0.3, "points": 2}, "note": "The house brand: black ground, blue primary, pink and green signals.", "accents": ["#ED8FFF", "#87FB67", "#638BFC", "#FF6C58", "#A855F7", "#22D3EE", "#F5B03A", "#c0e635"]}, "ledger": {"name": "Ledger", "bg": "#261b18", "panel": "#2f221e", "panel2": "#33251f", "line": "#594038", "text": "#f0e5d9", "head": "#fff5e9", "muted": "#cdb3a3", "faint": "#a76e50", "accent": "#df9e73", "accent2": "#f0c5a6", "accent3": "#aa7051", "badge": "#3d2b23", "radius": "6px", "font": "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "uppercase", "navw": "214px", "chart": {"type": "line", "c1": "#df9e73", "c2": "#f0c5a6", "c3": "#a76e50", "grid": "#3a2b25", "tick": "#a76e50", "tension": 0.15, "points": 1}, "note": "Table-first ledger in warm copper. Numbers lead, prose follows.", "accents": ["#F5B03A", "#87FB67", "#ED8FFF", "#638BFC", "#FF6C58", "#ac5df7", "#22D3EE", "#c0e635"]}, "editorial": {"name": "Editorial", "bg": "#17130f", "panel": "#2a231b", "panel2": "#241d16", "line": "#42392e", "text": "#e6dccb", "head": "#f3ead8", "muted": "#bfb29c", "faint": "#6d6252", "accent": "#d9694a", "accent2": "#e98a6c", "accent3": "#a69a86", "badge": "#33261d", "radius": "3px", "font": "Georgia,'Iowan Old Style','Palatino Linotype',serif", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "none", "navw": "226px", "chart": {"type": "bar", "c1": "#d9694a", "c2": "#e98a6c", "c3": "#a69a86", "grid": "#33291f", "tick": "#6d6252", "tension": 0, "points": 0}, "note": "Sentence-led editorial in warm ink and brick, serif throughout.", "accents": ["#FF6C58", "#87FB67", "#ED8FFF", "#638BFC", "#A855F7", "#22D3EE", "#F5B03A", "#c0e635"]}, "tidal": {"name": "Tidal", "bg": "#102522", "panel": "#16302c", "panel2": "#193833", "line": "#31524a", "text": "#e2eee7", "head": "#f2fbf7", "muted": "#a7c2b5", "faint": "#537268", "accent": "#91d6bb", "accent2": "#a8eacb", "accent3": "#8fd0bb", "badge": "#1c3b35", "radius": "8px", "font": "Georgia,serif", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "none", "navw": "222px", "chart": {"type": "area", "c1": "#91d6bb", "c2": "#a8eacb", "c3": "#8fd0bb", "grid": "#1f3c37", "tick": "#49645b", "tension": 0.4, "points": 0}, "note": "Airy weekly journal in deep green, serif, wide margins.", "accents": ["#87FB67", "#ED8FFF", "#638BFC", "#FF6C58", "#b065f8", "#22D3EE", "#F5B03A", "#c0e635"]}, "route": {"name": "Route", "bg": "#211725", "panel": "#2a1d2f", "panel2": "#2e1f33", "line": "#604669", "text": "#f0e7ef", "head": "#fdf4fb", "muted": "#c8afc6", "faint": "#7d5a84", "accent": "#dd9ccd", "accent2": "#e8b6dc", "accent3": "#c8afc6", "badge": "#38263e", "radius": "10px", "font": "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "uppercase", "navw": "216px", "chart": {"type": "bar", "c1": "#dd9ccd", "c2": "#e8b6dc", "c3": "#a06c96", "grid": "#33243a", "tick": "#76557d", "tension": 0, "points": 0}, "note": "Phase-first route with plum reward tiles.", "accents": ["#aa59f7", "#87FB67", "#ED8FFF", "#638BFC", "#FF6C58", "#22D3EE", "#F5B03A", "#c0e635"]}, "orbit": {"name": "Orbit", "bg": "#081a19", "panel": "#0b2120", "panel2": "#0e2725", "line": "#214340", "text": "#d6ebe7", "head": "#f1fffc", "muted": "#6fb5aa", "faint": "#3d6d65", "accent": "#34e0c0", "accent2": "#f0b26b", "accent3": "#a9f5e6", "badge": "#0f3330", "radius": "20px", "font": "ui-rounded,'SF Pro Rounded','Segoe UI',sans-serif", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "uppercase", "navw": "224px", "chart": {"type": "area", "c1": "#34e0c0", "c2": "#6fb5aa", "c3": "#a9f5e6", "grid": "#123330", "tick": "#3c6a63", "tension": 0.45, "points": 3}, "note": "One hero ring drawn to block scale, soft rounded panels, teal and pink.", "accents": ["#22D3EE", "#87FB67", "#ED8FFF", "#638BFC", "#FF6C58", "#A855F7", "#F5B03A", "#c0e635"]}, "timeline": {"name": "Timeline", "bg": "#3a2745", "panel": "#452f52", "panel2": "#28161d", "line": "#6b4b52", "text": "#efdde0", "head": "#fff0f2", "muted": "#b99aa0", "faint": "#a68489", "accent": "#ff9db0", "accent2": "#8fd3c4", "accent3": "#b99aa0", "badge": "#3a1e26", "radius": "4px", "font": "'Avenir Next',Avenir,'Trebuchet MS',sans-serif", "mono": "ui-monospace,SFMono-Regular,Menlo,monospace", "labels": "uppercase", "navw": "218px", "chart": {"type": "bar", "c1": "#ff9db0", "c2": "#8fd3c4", "c3": "#b99aa0", "grid": "#331d24", "tick": "#a68489", "tension": 0, "points": 0}, "note": "Timeline-first in wine and rose; the block track leads.", "accents": ["#ED8FFF", "#87FB67", "#6b91fc", "#FF6C58", "#f978cc", "#22D3EE", "#F5B03A", "#c0e635"]}};
 
+function remoteOpen(name){
+  const frame=document.getElementById(name+'-frame'); if(frame.dataset.opened||frame.dataset.loading)return;
+  frame.dataset.loading='1'; document.getElementById(name+'-time').textContent='Loading…';
+  frame.src=name==='mainnet'?'/mirror/urxyz/mainnet':'/mirror/urio/outages';
+  frame._mirrorTimer=setTimeout(()=>{ if(frame.dataset.loading){delete frame.dataset.loading; document.getElementById(name+'-time').textContent='Source unavailable';} },20000);
+}
+window.addEventListener('message',e=>{
+  if(e.origin!=='null'||!e.data||e.data.type!=='mirror-status'||typeof e.data.fetched!=='string'||typeof e.data.stale!=='boolean')return;
+  const name=['mainnet','outages'].find(n=>document.getElementById(n+'-frame').contentWindow===e.source); if(!name)return;
+  const date=new Date(e.data.fetched); if(!Number.isFinite(date.getTime()))return;
+  const frame=document.getElementById(name+'-frame'); clearTimeout(frame._mirrorTimer); delete frame.dataset.loading; frame.dataset.opened='1';
+  document.getElementById(name+'-time').textContent='Last fetched: '+date.toLocaleString()+(e.data.stale?' · Old copy (fetch failed)':'');
+});
 /* ---------- nav ---------- */
 function go(name){
   document.querySelectorAll('.section').forEach(s=>s.classList.remove('active'));
   const el=document.getElementById('section-'+name); if(el) el.classList.add('active');
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active', a.dataset.section===name));
   window.scrollTo(0,0);
-  const label={wallet:'Data Stats',payout:'Legacy Payouts',bittensor:'Bittensor Stats',payouts:'Payout Report',markets:'Markets',sources:'Sources',webhook:'Webhook'}[name]||'';
+  const label={wallet:'Data Stats',payout:'Legacy Payouts',bittensor:'Bittensor Stats',payouts:'Payout Report',markets:'Markets',sources:'Sources',outages:'Outages',mainnet:'Mainnet Notices',webhook:'Webhook'}[name]||'';
   const pn=document.getElementById('page-name'); if(pn) pn.textContent=label;
   /* the data table pages over the whole store, so it loads when the section is
      first opened rather than on every page load */
@@ -2551,6 +2595,7 @@ function go(name){
   if(name==='payouts' && typeof paLoad==='function') paLoad();
   if(name==='markets' && typeof mkOpen==='function') mkOpen();
   if(name==='markets' && typeof taoOpen==='function') taoOpen();
+  if(name==='outages'||name==='mainnet') remoteOpen(name);
   if(name==='sources' && typeof srcStatusOpen==='function') srcStatusOpen();
   /* refresh and back should land where you were, not on the first section */
   try{ history.replaceState(null,'','#'+name); }catch(_){}
@@ -8451,6 +8496,186 @@ document.addEventListener('visibilitychange',()=>{ if(!document.hidden) refreshD
    was in the background catches up the moment it is shown again */
 setInterval(()=>{ if(!document.hidden&&payoutDue()) refreshPayoutData(); }, 300000);
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&payoutDue()) refreshPayoutData(); });
+
+/* ---- network reliability ----
+   Two line charts read from /api/reliability, which serves what the poller saved.
+   The first is the latest window as the server reports it. The second is our own
+   saved history, folded into groups with the min and max kept, with gaps left open. */
+const REL_COLORS={w:'#d6e6f4',c:'#87fb67',t:'#eff7bb'};
+const REL_NAMES={w:'Reliability Weight',c:'Weighted Clients',t:'Total Clients'};
+const REL={days:30,show:{w:true,c:true,t:true},data:null,failed:null,busy:false,seq:0};
+
+/* the same spline Chart.js draws for a tension setting */
+function relPath(pts,tension){
+  let d='', run=[];
+  const flush=()=>{
+    if(!run.length) return;
+    d+='M'+run[0][0].toFixed(2)+' '+run[0][1].toFixed(2);
+    if(run.length===1) d+='h.01';
+    for(let i=1;i<run.length;i++){
+      const p=run[i-1], c=run[i];
+      if(!tension){ d+='L'+c[0].toFixed(2)+' '+c[1].toFixed(2); continue; }
+      const pp=run[i-2]||p, n=run[i+1]||c;
+      const c1=(()=>{ const d01=Math.hypot(p[0]-pp[0],p[1]-pp[1]), d12=Math.hypot(c[0]-p[0],c[1]-p[1]), s=d01+d12||1, f=tension*d12/s; return [p[0]+f*(c[0]-pp[0]), p[1]+f*(c[1]-pp[1])]; })();
+      const c2=(()=>{ const d01=Math.hypot(c[0]-p[0],c[1]-p[1]), d12=Math.hypot(n[0]-c[0],n[1]-c[1]), s=d01+d12||1, f=tension*d01/s; return [c[0]-f*(n[0]-p[0]), c[1]-f*(n[1]-p[1])]; })();
+      d+='C'+c1[0].toFixed(2)+' '+c1[1].toFixed(2)+' '+c2[0].toFixed(2)+' '+c2[1].toFixed(2)+' '+c[0].toFixed(2)+' '+c[1].toFixed(2);
+    }
+    run=[];
+  };
+  pts.forEach(p=>{ if(p==null) flush(); else run.push(p); });
+  flush();
+  return d;
+}
+/* a round scale: about five steps, nothing forced to zero (as the original chart) */
+function relScale(lo,hi){
+  if(!isFinite(lo)||!isFinite(hi)) return {lo:0,hi:1,ticks:[0,1]};
+  if(hi===lo){ lo-=1; hi+=1; }
+  const raw=(hi-lo)/5, mag=Math.pow(10,Math.floor(Math.log10(raw))), f=raw/mag;
+  const step=(f<=1?1:f<=2?2:f<=5?5:10)*mag;
+  const a=Math.floor(lo/step)*step, b=Math.ceil(hi/step)*step, ticks=[];
+  for(let i=0;i<100;i++){ const v=a+i*step; if(!isFinite(v)||v>b+step/2)break; const tick=+v.toFixed(10); if(!ticks.length||tick!==ticks[ticks.length-1])ticks.push(tick); }
+  return {lo:a,hi:b,ticks:ticks};
+}
+function relTick(v,step){ return Math.abs(v)>=1000?(v/1000).toFixed(1)+'k':(step<1?v.toFixed(2):String(Math.round(v*100)/100)); }
+function relDate(ms){ return new Date(ms).toLocaleDateString('en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}); }
+function relNum(v,dec){ return v==null?'no data':v.toFixed(dec); }
+
+/* lines: [{key,color,axis,vals:[n|null],lo:[n|null]|null,hi:[n|null]|null,tension}]
+   times: ms per index. The plot is drawn stretched, the labels are HTML. */
+function relChart(id,times,lines,fmt){
+  const W=1000,H=300;
+  const vis=lines.filter(l=>REL.show[l.key]);
+  if(!vis.length) return '<div class="rel-empty">Select at least one data series to display</div>';
+  const ext=ax=>{
+    let lo=Infinity,hi=-Infinity;
+    vis.filter(l=>l.axis===ax).forEach(l=>{ [l.vals,l.lo,l.hi].forEach(a=>a&&a.forEach(v=>{ if(v!=null){ if(v<lo)lo=v; if(v>hi)hi=v; } })); });
+    return isFinite(lo)?relScale(lo,hi):null;
+  };
+  const sc={l:ext('l'),r:ext('r')};
+  const n=times.length, x=i=>n<2?W/2:i/(n-1)*W;
+  const y=(ax,v)=>H-(v-sc[ax].lo)/(sc[ax].hi-sc[ax].lo)*H;
+  let svg='';
+  const gridAx=sc.l?'l':'r';
+  if(sc[gridAx]) sc[gridAx].ticks.forEach(t=>{ const yy=y(gridAx,t).toFixed(1); svg+='<line class="rel-grid" x1="0" x2="'+W+'" y1="'+yy+'" y2="'+yy+'"/>'; });
+  /* weighted clients are drawn last so they sit on top of total clients, as upstream shows them */
+  vis.slice().sort((a,b)=>(a.key==='c')-(b.key==='c')).forEach(l=>{
+    const s=sc[l.axis]; if(!s) return;
+    if(l.lo&&l.hi){
+      let seg=[];
+      const close=()=>{ if(seg.length){ svg+='<path class="rel-band" fill="'+l.color+'" d="M'+seg.map(p=>p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L')+'L'+seg.slice().reverse().map(p=>p[0].toFixed(1)+' '+p[2].toFixed(1)).join('L')+'Z"/>'; seg=[]; } };
+      for(let i=0;i<n;i++){ if(l.hi[i]==null||l.lo[i]==null) close(); else seg.push([x(i),y(l.axis,l.hi[i]),y(l.axis,l.lo[i])]); }
+      close();
+    }
+    const pts=l.vals.map((v,i)=>v==null?null:[x(i),y(l.axis,v)]);
+    svg+='<path class="rel-line" stroke="'+l.color+'" d="'+relPath(pts,l.tension)+'"/>';
+  });
+  svg+='<line class="rel-cursor" id="'+id+'-cur" x1="0" x2="0" y1="0" y2="'+H+'" style="display:none"/>';
+  const lab=(ax,cls,color)=>{
+    const s=sc[ax]; if(!s) return '<div class="'+cls+'"></div>';
+    const step=s.ticks.length>1?s.ticks[1]-s.ticks[0]:1;
+    return '<div class="'+cls+'" style="color:'+color+'">'+s.ticks.map(t=>'<span style="bottom:'+((t-s.lo)/(s.hi-s.lo)*100).toFixed(2)+'%;top:auto;transform:translateY(50%)">'+relTick(t,step)+'</span>').join('')+'</div>';
+  };
+  const lw=vis.some(l=>l.axis==='l');
+  const ticks=[]; const m=Math.min(8,n);
+  for(let k=0;k<m;k++) ticks.push(times[Math.round(k*(n-1)/Math.max(1,m-1))]);
+  return '<div class="rel-plot" id="'+id+'" data-n="'+n+'" role="img" aria-label="'+esc(fmt.aria)+'">'+
+    '<svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" aria-hidden="true">'+svg+'</svg>'+
+    lab('l','rel-yl',lw?REL_COLORS.w:'var(--muted)')+lab('r','rel-yr','var(--muted)')+
+    '<div class="rel-tip" id="'+id+'-tip"></div></div>'+
+    '<div class="rel-axis">'+ticks.map(t=>'<span>'+esc(fmt.axis(t))+'</span>').join('')+'</div>';
+}
+/* hover and touch: the nearest index, a cursor, one dot per visible line, one tip */
+function relHover(id,times,lines,tipText){
+  const el=document.getElementById(id); if(!el) return;
+  const cur=document.getElementById(id+'-cur'), tip=document.getElementById(id+'-tip');
+  const vis=lines.filter(l=>REL.show[l.key]);
+  const clear=()=>{ if(cur) cur.style.display='none'; tip.style.display='none'; el.querySelectorAll('.rel-dot').forEach(d=>d.remove()); };
+  const move=ev=>{
+    const r=el.getBoundingClientRect(); if(!r.width) return;
+    const n=times.length, f=Math.min(1,Math.max(0,(ev.clientX-r.left)/r.width));
+    const i=n<2?0:Math.round(f*(n-1));
+    cur.setAttribute('x1',(n<2?500:i/(n-1)*1000)); cur.setAttribute('x2',(n<2?500:i/(n-1)*1000)); cur.style.display='';
+    el.querySelectorAll('.rel-dot').forEach(d=>d.remove());
+    tip.innerHTML=tipText(i); tip.style.display='block';
+    const left=f*r.width, tw=tip.offsetWidth;
+    tip.style.left=Math.max(0,Math.min(r.width-tw,left+12))+'px'; tip.style.top='6px';
+  };
+  el.addEventListener('pointermove',move); el.addEventListener('pointerdown',move);
+  el.addEventListener('pointerleave',clear); el.addEventListener('pointercancel',clear);
+}
+function relChecks(){
+  return ['w','c','t'].map(k=>'<label style="color:'+REL_COLORS[k]+'"><input type="checkbox" '+(REL.show[k]?'checked ':'')+'onchange="relToggle(\''+k+'\',this.checked)">'+REL_NAMES[k]+'</label>').join('');
+}
+function relToggle(k,on){ REL.show[k]=!!on; relPaint(); }
+function relSetDays(d){ REL.days=d; relLoad(); }
+function relStatus(P){
+  let h='';
+  if(!P.fetchedMillis) h+='<div class="rel-warn">The poller has not saved a reliability window yet. It asks the server every 15 minutes.'+(P.lastError?' The last attempt failed: '+esc(P.lastError):'')+'</div>';
+  else if(P.stale) h+='<div class="rel-warn">This data is old. The last window was saved '+esc(svAgo(P.fetchedMillis))+' ('+esc(svTime(P.fetchedMillis))+' '+esc(svTz())+').'+(P.lastError?' The last attempt failed: '+esc(P.lastError):'')+'</div>';
+  else if(P.lastError&&P.attemptMillis>P.fetchedMillis) h+='<div class="rel-warn">The last attempt failed: '+esc(P.lastError)+'. Showing the window saved '+esc(svAgo(P.fetchedMillis))+'.</div>';
+  if(REL.failed) h+='<div class="rel-warn">The page could not refresh this data: '+esc(REL.failed)+'</div>';
+  return h;
+}
+function relPaint(){
+  const root=document.getElementById('rel-root'); if(!root) return;
+  const focused=root.contains(document.activeElement)?document.activeElement:null;
+  const focusIndex=focused?[...root.querySelectorAll('input,button')].indexOf(focused):-1;
+  const P=REL.data;
+  if(!P){ root.innerHTML='<div class="chart-container rel-card"><div class="rel-title">Network Reliability</div>'+(REL.failed?'<div class="rel-warn">Failed to load reliability data: '+esc(REL.failed)+'</div>':'<div class="rel-empty">Loading</div>')+'</div>'; return; }
+  const W=P.window;
+  let html='';
+  /* graph 1: the latest window, as the server reports it */
+  html+='<div class="chart-container rel-card"><div class="rel-head"><div class="rel-title">Network Reliability'+(W?'<span class="rel-mean">Mean: <b>'+W.mean_reliability_weight.toFixed(2)+'</b></span>':'')+'</div><div class="rel-tools">'+relChecks()+'</div></div>'+relStatus(P);
+  let t1=null, l1=null;
+  if(W&&W.reliability_weights.length){
+    const step=W.bucket_duration_seconds*1000;
+    t1=W.reliability_weights.map((_,i)=>W.min_time_unix_milli+i*step);
+    l1=[{key:'w',color:REL_COLORS.w,axis:'l',vals:W.reliability_weights,tension:.4},
+        {key:'c',color:REL_COLORS.c,axis:'r',vals:W.client_counts,tension:.4},
+        {key:'t',color:REL_COLORS.t,axis:'r',vals:W.total_client_counts,tension:.4}];
+    html+=relChart('rel-g1',t1,l1,{axis:relDate,aria:'Network reliability over the latest window'});
+  } else html+='<div class="rel-empty">No reliability window saved yet.</div>';
+  html+='</div>';
+  /* graph 2: our own history */
+  const H=P.history, G=H&&H.groups||[];
+  const rb=d=>'<button class="btn btn-sm'+((H&&H.days||REL.days)===d?' active':'')+'" onclick="relSetDays('+d+')">'+d+'D</button>';
+  html+='<div class="chart-container rel-card"><div class="rel-head"><div class="rel-title">Reliability history<span class="rel-mean">'+(H?H.saved+' saved buckets':'')+'</span></div><div class="rel-tools"><div class="rel-ranges">'+[15,30,60,90].map(rb).join('')+'</div>'+relChecks()+'</div></div>';
+  let t2=null, l2=null;
+  if(H&&H.saved>0){
+    const gm=H.group*H.bucketSeconds/60;
+    const gl=gm>=60?(gm/60)+' h':gm+' min';
+    html+='<div class="rel-note">'+'Last '+esc(H.days)+' days, from what this dashboard has saved. Each point is the mean of '+esc(gl)+', and the shaded band shows the lowest and highest value in it, so short spikes stay visible. A break in a line means nothing was saved for that time. It is not zero.</div>';
+    t2=G.map(g=>g.t);
+    l2=[{key:'w',color:REL_COLORS.w,axis:'l',vals:G.map(g=>g.w),lo:G.map(g=>g.wMin),hi:G.map(g=>g.wMax),tension:0},
+        {key:'c',color:REL_COLORS.c,axis:'r',vals:G.map(g=>g.c),lo:G.map(g=>g.cMin),hi:G.map(g=>g.cMax),tension:0},
+        {key:'t',color:REL_COLORS.t,axis:'r',vals:G.map(g=>g.tc),lo:G.map(g=>g.tcMin),hi:G.map(g=>g.tcMax),tension:0}];
+    html+=relChart('rel-g2',t2,l2,{axis:ms=>new Date(ms).toLocaleDateString('en-US',{month:'short',day:'numeric'}),aria:'Saved reliability history for '+H.days+' days'});
+  } else html+='<div class="rel-empty">No history saved yet. Buckets are saved while the poller runs.</div>';
+  html+='</div>';
+  root.innerHTML=html;
+  if(focusIndex>=0) root.querySelectorAll('input,button')[focusIndex]?.focus();
+  if(t1) relHover('rel-g1',t1,l1,i=>'<b>'+esc(relDate(t1[i]))+'</b>'+l1.filter(l=>REL.show[l.key]).map(l=>'<br><span style="color:'+l.color+'">'+REL_NAMES[l.key]+'</span>: '+relNum(l.vals[i],2)).join(''));
+  if(t2) relHover('rel-g2',t2,l2,i=>{
+    const g=G[i]; const when=relDate(t2[i]);
+    if(!g.n) return '<b>'+esc(when)+'</b><br>no data saved';
+    return '<b>'+esc(when)+'</b> ('+g.n+' of '+H.group+' buckets)'+l2.filter(l=>REL.show[l.key]).map(l=>'<br><span style="color:'+l.color+'">'+REL_NAMES[l.key]+'</span>: '+relNum(l.vals[i],2)+' (min '+relNum(l.lo[i],2)+', max '+relNum(l.hi[i],2)+')').join('');
+  });
+}
+async function relLoad(){
+  const seq=++REL.seq;
+  try{
+    const r=await fetch('/api/reliability?days='+REL.days,{cache:'no-store'});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const j=await r.json();
+    if(seq!==REL.seq) return;
+    REL.data=j; REL.failed=null;
+  }catch(e){ if(seq!==REL.seq) return; REL.failed=e&&e.message?e.message:'request failed'; }
+  relPaint();
+}
+function relOpen(){ relPaint(); relLoad(); }
+/* the saved data moves every 15 minutes: a visible Data Stats page checks every five */
+setInterval(()=>{ if(!document.hidden&&document.getElementById('section-wallet')?.classList.contains('active')) relLoad(); },5*60*1000);
+relOpen();
 
 loadPrefs();
 applyTheme(currentTheme||'legacy');
