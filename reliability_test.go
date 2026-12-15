@@ -133,6 +133,24 @@ func TestStoreReliabilitySkipsExcused(t *testing.T) {
 	}
 }
 
+func TestExcusedRemovesPreviouslySavedBucket(t *testing.T) {
+	db := relDB(t)
+	w := relWin(3, relNow, func(int) float64 { return 0.7 })
+	if _, err := storeReliability(db, "u", w, relRaw(t, w), relNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storeReliability(db, "other", w, relRaw(t, w), relNow); err != nil {
+		t.Fatal(err)
+	}
+	w.Excused = []bool{false, true, false}
+	if _, err := storeReliability(db, "u", w, relRaw(t, w), relNow); err != nil {
+		t.Fatal(err)
+	}
+	if relCount(t, db, "u") != 2 || relCount(t, db, "other") != 3 {
+		t.Fatal("excused bucket or other user incorrect")
+	}
+}
+
 func TestStoreReliabilityRetentionAndUsers(t *testing.T) {
 	db := relDB(t)
 	old := relWin(3, relNow.Add(-100*24*time.Hour), func(i int) float64 { return 0.3 })
@@ -387,6 +405,7 @@ eq(relPath([[5,5]],0),'M5.00 5.00h.01','a lone point still shows');
 const sm=relPath([[0,0],[10,10],[20,0]],.4);
 eq(sm.endsWith('20.00 0.00'),true,'smooth path reaches the last point');
 /* scale: round steps, covers the data, not forced to zero */
+const extreme=relScale(1e16,1e16+2); eq(extreme.ticks.length<=100,true,'extreme scale terminates');
 const s=relScale(0.62,0.97);
 eq(s.lo<=0.62&&s.hi>=0.97,true,'scale covers data');
 eq(s.lo>0,true,'scale is not pinned to zero');

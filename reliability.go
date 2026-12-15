@@ -193,6 +193,9 @@ func storeReliability(db *sql.DB, user string, w *reliabilityWindow, raw []byte,
 	n := 0
 	for i, weight := range w.ReliabilityWeights {
 		if len(w.Excused) > 0 && w.Excused[i] {
+			if _, err := tx.Exec(`DELETE FROM reliability_buckets WHERE user_key = ? AND bucket = ?`, user, w.MinBucketNumber+int64(i)); err != nil {
+				return 0, err
+			}
 			continue
 		}
 		if math.IsNaN(weight) || math.IsInf(weight, 0) {

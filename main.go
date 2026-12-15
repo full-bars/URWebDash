@@ -1273,17 +1273,27 @@ func serveHTTP(port string) {
 	} else {
 		fmt.Printf("\n>>> Dashboard: http://%s:%s  (press Ctrl+C to stop)\n\n", host, port)
 	}
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/mirror/") {
-			mirror.ServeHTTP(w, r)
-			return
-		}
-		mux.ServeHTTP(w, r)
-	})
+	handler := dashboardBoundary(mux, mirror)
 	if err := http.ListenAndServe(addr, handler); err != nil {
 		fmt.Fprintf(os.Stderr, "serve error: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// dashboardBoundary keeps opaque sandbox documents away from dashboard APIs,
+// including GET handlers that can schedule background work.
+func dashboardBoundary(dashboard, mirror http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/mirror/") {
+			mirror.ServeHTTP(w, r)
+			return
+		}
+		if r.Header.Get("Origin") == "null" {
+			http.Error(w, "opaque origin rejected", http.StatusForbidden)
+			return
+		}
+		dashboard.ServeHTTP(w, r)
+	})
 }
 
 func handleWalletStats(db *sql.DB) http.HandlerFunc {
