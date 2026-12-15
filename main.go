@@ -1201,6 +1201,9 @@ func serveHTTP(port string) {
 	mux := http.NewServeMux()
 	outages := newDocumentCache("https://ur.io/outages.md", "outages-cache.json")
 	mux.HandleFunc("/api/outages", outages.serve)
+	mainnet := newDocumentCache("https://ur.xyz/mainnet", "mainnet-cache.json")
+	mainnet.convert = mainnetMarkdown
+	mux.HandleFunc("/api/mainnet", mainnet.serve)
 	mux.HandleFunc("/api/update", updates.handle)
 	mux.HandleFunc("/api/wallet-stats", handleWalletStats(db))
 	mux.HandleFunc("/api/wallet-summary", handleWalletSummary(db))

@@ -873,6 +873,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     <a href="#" data-section="bittensor" onclick="return go('bittensor')">&#9935; Bittensor Stats<span class="new">new</span></a>
     <a href="#" data-section="payouts" onclick="return go('payouts')">&#129534; Payout Report</a>
     <a href="#" data-section="markets" onclick="return go('markets')">&#128200; Markets</a>
+    <a href="#" data-section="mainnet" onclick="return go('mainnet')">&#128226; Mainnet Notices</a>
     <a href="#" data-section="outages" onclick="return go('outages')">&#9888; Outages</a>
     <a href="#" data-section="sources" onclick="return go('sources')">&#128225; Sources</a>
     <a href="#" data-section="webhook" onclick="return go('webhook')">&#128276; Webhook</a>
@@ -896,6 +897,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     </div>
   </div>
 
+  <div id="section-mainnet" class="section"><div class="header"><div><h2>Mainnet Notices</h2><p>Notices and the mainnet launch timeline.</p></div></div><div id="mainnet-content" class="chart-container remote-doc">Loading…</div></div>
   <div id="section-outages" class="section"><div class="header"><div><h2>Outages</h2><p>URnetwork outage reports, newest first.</p></div></div><div id="outages-content" class="chart-container remote-doc">Loading…</div></div>
   <div id="section-wallet" class="section active">
     <div class="header">
@@ -2556,7 +2558,7 @@ function remoteRender(doc,source){
 }
 async function remoteOpen(name){
   const root=document.getElementById(name+'-content');root.textContent='Loading…';
-  try{const r=await fetch('/api/'+name,{cache:'no-store'});if(!r.ok)throw new Error('Source unavailable');const d=await r.json();root.innerHTML=remoteRender(d,'https://ur.io/outages');}catch(_){root.textContent='Source unavailable. Please try again later.'}
+  try{const r=await fetch('/api/'+name,{cache:'no-store'});if(!r.ok)throw new Error('Source unavailable');const d=await r.json();root.innerHTML=remoteRender(d,name==='mainnet'?'https://ur.xyz/mainnet':'https://ur.io/outages');}catch(_){root.textContent='Source unavailable. Please try again later.'}
 }
 /* ---------- nav ---------- */
 function go(name){
@@ -2564,7 +2566,7 @@ function go(name){
   const el=document.getElementById('section-'+name); if(el) el.classList.add('active');
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active', a.dataset.section===name));
   window.scrollTo(0,0);
-  const label={wallet:'Data Stats',payout:'Legacy Payouts',bittensor:'Bittensor Stats',payouts:'Payout Report',markets:'Markets',sources:'Sources',outages:'Outages',webhook:'Webhook'}[name]||'';
+  const label={wallet:'Data Stats',payout:'Legacy Payouts',bittensor:'Bittensor Stats',payouts:'Payout Report',markets:'Markets',sources:'Sources',outages:'Outages',mainnet:'Mainnet Notices',webhook:'Webhook'}[name]||'';
   const pn=document.getElementById('page-name'); if(pn) pn.textContent=label;
   /* the data table pages over the whole store, so it loads when the section is
      first opened rather than on every page load */
@@ -2583,7 +2585,7 @@ function go(name){
   if(name==='payouts' && typeof paLoad==='function') paLoad();
   if(name==='markets' && typeof mkOpen==='function') mkOpen();
   if(name==='markets' && typeof taoOpen==='function') taoOpen();
-  if(name==='outages') remoteOpen('outages');
+  if(name==='outages'||name==='mainnet') remoteOpen(name);
   if(name==='sources' && typeof srcStatusOpen==='function') srcStatusOpen();
   /* refresh and back should land where you were, not on the first section */
   try{ history.replaceState(null,'','#'+name); }catch(_){}

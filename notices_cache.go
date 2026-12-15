@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 // documentCache stores only the last successful response. Requests are serialized
 // so opening several tabs cannot stampede the remote server.
 type documentCache struct {
+	convert     func(string) (string, error)
 	mu          sync.Mutex
 	url, path   string
 	client      *http.Client
@@ -47,6 +49,9 @@ func (c *documentCache) get() (cachedDocument, error) {
 		}
 	}
 	now := c.now()
+	if now.Before(c.nextAttempt) && c.doc.Text == "" {
+		return cachedDocument{}, errors.New("source temporarily unavailable")
+	}
 	if now.Before(c.nextAttempt) || (!c.doc.Stale && !c.doc.Fetched.IsZero() && now.Sub(c.doc.Fetched) < 30*time.Minute) {
 		if c.doc.Text != "" {
 			return c.doc, nil
@@ -74,6 +79,11 @@ func (c *documentCache) get() (cachedDocument, error) {
 				b, err = io.ReadAll(io.LimitReader(resp.Body, (2<<20)+1))
 				if err == nil && (len(b) > 2<<20 || len(b) == 0) {
 					err = fmt.Errorf("invalid document size")
+				}
+				if err == nil && c.convert != nil {
+					var converted string
+					converted, err = c.convert(string(b))
+					b = []byte(converted)
 				}
 				if err == nil {
 					c.doc = cachedDocument{Text: string(b), ETag: resp.Header.Get("ETag"), Fetched: now}
