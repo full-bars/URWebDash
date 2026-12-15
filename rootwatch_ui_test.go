@@ -172,7 +172,12 @@ assert(deferred.msg==='emission deferred' && !deferred.msg.includes('read failed
 (async()=>{
  const original=globalThis.fetch;
  const snapshot={status:'missed', latest_closed:{epoch:9,state:'missed'},epochs:[]};
- renderRootwatch(snapshot);
+ globalThis.fetch=()=>Promise.reject(new Error('network'));
+ await loadRootwatch();
+ assert(!rwData.stale && b.innerHTML.includes('unavailable') && !b.innerHTML.includes('Cached'), 'first failure must be unavailable without a cached claim');
+ globalThis.fetch=()=>Promise.resolve({ok:true,json:async()=>snapshot});
+ await loadRootwatch();
+ assert(b.className.includes('rw-missed'), 'success must replace unavailable state');
  globalThis.fetch=()=>Promise.reject(new Error('network'));
  await loadRootwatch();
  assert(rwData.stale && rwData.latest_closed.epoch===9 && b.innerHTML.includes('STALE'),'network failure must retain and mark snapshot');

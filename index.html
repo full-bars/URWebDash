@@ -8762,6 +8762,7 @@ async function whSave(btn){
 
 /* ---- rootwatch ---- */
 var rwData;
+var rwGoodData;
 function rwNum(n){
   if(typeof n!=='number'||!isFinite(n)) return '';
   return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,',');
@@ -8899,8 +8900,12 @@ async function loadRootwatch(){
     const res=await fetch('/api/rootwatch',{cache:'no-store'});
     if(!res.ok) throw new Error('refresh failed');
     const data=await res.json();
+    if(data.stale || !data.error) rwGoodData=data;
     renderRootwatch(data);
-  }catch(_){ renderRootwatch(Object.assign({},rwData||{}, {stale:true})); }
+  }catch(_){
+    renderRootwatch(rwGoodData ? Object.assign({},rwGoodData,{stale:true}) :
+      {status:'unknown',error:'Payout root status is unavailable.'});
+  }
 }
 loadRootwatch();
 setInterval(()=>{ if(!document.hidden) loadRootwatch(); },60000);

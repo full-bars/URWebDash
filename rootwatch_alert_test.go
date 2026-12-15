@@ -169,3 +169,45 @@ func TestRootwatchAlertsAndRestartDedupe(t *testing.T) {
 		t.Fatalf("expected RECOVERED alert for covered epoch 10, got %v", sent)
 	}
 }
+
+func TestRootwatchRecoveryOutsideDisplayWindow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "alerts.json")
+	var sent []string
+	allow := true
+	send := func(msg string) bool { sent = append(sent, msg); return allow }
+	a := newRootwatchAlerter(path, send)
+	missed := rootwatchSnapshot{LatestClosed: &rootwatchEpochStatus{Epoch: 9}, Epochs: []rootwatchEpochStatus{{Epoch: 9, State: "missed"}}}
+	a.handleSnapshot(missed)
+	if len(sent) != 1 {
+		t.Fatalf("missing initial alert: %v", sent)
+	}
+	covered := rootwatchSnapshot{RootCount: u64ptr(1), LastRootEpoch: u64ptr(15), Pending: &rootwatchPending{}, Epochs: []rootwatchEpochStatus{{Epoch: 15, State: "committed"}}}
+	failed := covered
+	failed.Error = "vault state read failed"
+	a.handleSnapshot(failed)
+	if len(sent) != 1 {
+		t.Fatalf("failed read sent alert: %v", sent)
+	}
+	incomplete := covered
+	incomplete.Pending = nil
+	a.handleSnapshot(incomplete)
+	if len(sent) != 1 {
+		t.Fatalf("incomplete read sent alert: %v", sent)
+	}
+	allow = false
+	a.handleSnapshot(covered)
+	if len(sent) != 2 || !strings.Contains(sent[1], "Epoch 9 payout covered by a later root") {
+		t.Fatalf("missing recovery attempt: %v", sent)
+	}
+	allow = true
+	a = newRootwatchAlerter(path, send)
+	a.handleSnapshot(covered)
+	if len(sent) != 3 {
+		t.Fatalf("failed delivery was not retried: %v", sent)
+	}
+	a = newRootwatchAlerter(path, send)
+	a.handleSnapshot(covered)
+	if len(sent) != 3 {
+		t.Fatalf("recovery repeated after restart: %v", sent)
+	}
+}

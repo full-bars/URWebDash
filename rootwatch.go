@@ -1063,6 +1063,9 @@ func formatDueShortUTC(iso string) string {
 //   - MISSED when the window ends with no commit (for the latest closed epoch)
 //   - RECOVERED when a previously missed epoch receives a late commit
 func (a *rootwatchAlerter) handleSnapshot(snap rootwatchSnapshot) {
+	if snap.Stale || snap.Error != "" {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := a.loadLocked(); err != nil {
@@ -1119,6 +1122,38 @@ func (a *rootwatchAlerter) handleSnapshot(snap rootwatchSnapshot) {
 					a.store[key] = rec
 					a.dirty = true
 				}
+			}
+		}
+	}
+
+	// The display window is bounded, but a missed alert can remain unresolved
+	// longer. Only use complete, fresh vault state for these older records.
+	if !snap.Stale && snap.Error == "" && snap.RootCount != nil && snap.Pending != nil && (*snap.RootCount == 0 || snap.LastRootEpoch != nil) {
+		var filedThrough uint64
+		if snap.LastRootEpoch != nil {
+			filedThrough = *snap.LastRootEpoch
+		}
+		if snap.Pending.Seq > 0 && snap.Pending.Epoch > filedThrough {
+			filedThrough = snap.Pending.Epoch
+		}
+		visible := make(map[uint64]bool, len(snap.Epochs))
+		for _, ep := range snap.Epochs {
+			visible[ep.Epoch] = true
+		}
+		for key, rec := range a.store {
+			ep, err := strconv.ParseUint(key, 10, 64)
+			if err != nil || ep == 0 || visible[ep] || !rec.Missed || rec.Recovered || ep > filedThrough {
+				continue
+			}
+			msg := fmt.Sprintf("SN25 root RECOVERED: Epoch %d payout covered by a later root.", ep)
+			if ep == filedThrough {
+				msg = fmt.Sprintf("SN25 root RECOVERED: Epoch %d payout root filed (read from vault state).", ep)
+			}
+			if a.deliver(msg) {
+				rec.Recovered = true
+				rec.LastState = "recovered"
+				a.store[key] = rec
+				a.dirty = true
 			}
 		}
 	}
