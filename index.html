@@ -8453,7 +8453,8 @@ function relChart(id,times,lines,fmt){
   let svg='';
   const gridAx=sc.l?'l':'r';
   if(sc[gridAx]) sc[gridAx].ticks.forEach(t=>{ const yy=y(gridAx,t).toFixed(1); svg+='<line class="rel-grid" x1="0" x2="'+W+'" y1="'+yy+'" y2="'+yy+'"/>'; });
-  vis.forEach(l=>{
+  /* weighted clients are drawn last so they sit on top of total clients, as upstream shows them */
+  vis.slice().sort((a,b)=>(a.key==='c')-(b.key==='c')).forEach(l=>{
     const s=sc[l.axis]; if(!s) return;
     if(l.lo&&l.hi){
       let seg=[];
