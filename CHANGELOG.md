@@ -1,8 +1,7 @@
 # Changelog
 
-- Add a Mainnet Notices page with the live launch timeline and cached fallback.
+- Show Mainnet Notices and Outages as sandboxed copies of the original pages, with cached fallback.
 
-- Add an Outages page with a cached URnetwork outage index and offline fallback.
 
 All notable changes. Format loosely follows Keep a Changelog.
 

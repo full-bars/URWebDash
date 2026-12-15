@@ -351,8 +351,8 @@ See repository. Contributions welcome, open an issue first for bigger changes.
 
 ### Outages
 
-The Outages page mirrors the URnetwork outage index. The server refreshes it on demand at most every 30 minutes, keeps the last successful copy in the dashboard state directory and marks it old if a refresh fails.
+The Outages page shows the URnetwork outage index and reports in a sandboxed frame.
 
 ### Mainnet notices
 
-The Mainnet Notices page mirrors the notices and launch timeline from ur.xyz. The dashboard fetches the page on demand, caches it for 30 minutes and keeps an old copy when the source cannot be reached.
+The Mainnet Notices page shows the ur.xyz notices and launch timeline in a sandboxed frame. The dashboard mirrors both sites on demand, caches their pages and assets in the state directory for 30 minutes, and marks an old copy when refresh fails. Links open the original site, except outage reports, which stay in the frame.

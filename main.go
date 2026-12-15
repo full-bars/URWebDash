@@ -1199,11 +1199,7 @@ func serveHTTP(port string) {
 	}
 
 	mux := http.NewServeMux()
-	outages := newDocumentCache("https://ur.io/outages.md", "outages-cache.json")
-	mux.HandleFunc("/api/outages", outages.serve)
-	mainnet := newDocumentCache("https://ur.xyz/mainnet", "mainnet-cache.json")
-	mainnet.convert = mainnetMarkdown
-	mux.HandleFunc("/api/mainnet", mainnet.serve)
+	mirror := newMirrorServer()
 	mux.HandleFunc("/api/update", updates.handle)
 	mux.HandleFunc("/api/wallet-stats", handleWalletStats(db))
 	mux.HandleFunc("/api/wallet-summary", handleWalletSummary(db))
@@ -1277,7 +1273,14 @@ func serveHTTP(port string) {
 	} else {
 		fmt.Printf("\n>>> Dashboard: http://%s:%s  (press Ctrl+C to stop)\n\n", host, port)
 	}
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/mirror/") {
+			mirror.ServeHTTP(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+	if err := http.ListenAndServe(addr, handler); err != nil {
 		fmt.Fprintf(os.Stderr, "serve error: %v\n", err)
 		os.Exit(1)
 	}

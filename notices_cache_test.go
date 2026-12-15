@@ -1,12 +1,9 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -59,27 +56,5 @@ func TestDocumentCacheAndStaleDisk(t *testing.T) {
 	d, e = c2.get()
 	if e != nil || !d.Stale || d.Text != "# Outages" {
 		t.Fatal("disk fallback", d, e)
-	}
-}
-func TestDocumentJSONInNode(t *testing.T) {
-	node, e := exec.LookPath("node")
-	if e != nil {
-		t.Skip("node unavailable")
-	}
-	html, e := os.ReadFile("index.html")
-	if e != nil {
-		t.Fatal(e)
-	}
-	s := string(html)
-	start := strings.Index(s, "function remoteEsc(")
-	end := strings.Index(s, "async function remoteOpen(")
-	if start < 0 || end < start {
-		t.Fatal("render functions missing")
-	}
-	payload, _ := json.Marshal(cachedDocument{Text: "# Outages\n\n<script>alert(1)</script>\n[bad](javascript:alert(1))", Fetched: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)})
-	script := s[start:end] + "\nconst d=" + string(payload) + `; const h=remoteRender(d,'https://ur.io/outages'); if(/undefined|NaN|Invalid Date|<script>|href="javascript:/i.test(h))process.exit(1);`
-	cmd := exec.Command(node, "-e", script)
-	if b, e := cmd.CombinedOutput(); e != nil {
-		t.Fatalf("render: %v %s", e, b)
 	}
 }

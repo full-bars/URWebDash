@@ -24,6 +24,7 @@ func TestRefreshCSRFCheck(t *testing.T) {
 		{"bodyless loopback post", "", "", true},
 		{"bodyless same-host origin", "", "http://example.com", true},
 		{"bodyless foreign origin", "", "https://evil.example", false},
+		{"sandboxed origin", "", "null", false},
 		{"form content type", "application/x-www-form-urlencoded", "", false},
 		{"json content type", "application/json", "", true},
 	}
