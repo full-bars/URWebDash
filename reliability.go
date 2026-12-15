@@ -292,9 +292,6 @@ type reliabilityRow struct {
 // spike stays visible. A group with no row is left empty: it is a gap, never a
 // zero.
 func thinReliability(rows []reliabilityRow, fromMs, toMs int64, bucketSeconds, group int) []reliabilityGroup {
-	// The newest buckets are still being computed by the server and read low,
-	// so the history leaves them out. A later fetch overwrites them.
-	settled := toMs - 2*int64(bucketSeconds)*1000
 	span := int64(bucketSeconds) * 1000 * int64(group)
 	if span <= 0 || toMs <= fromMs {
 		return []reliabilityGroup{}
@@ -313,7 +310,7 @@ func thinReliability(rows []reliabilityRow, fromMs, toMs int64, bucketSeconds, g
 	}
 	for _, r := range rows {
 		i := int((r.timeMs - fromMs) / span)
-		if r.timeMs < fromMs || r.timeMs > settled || i < 0 || i >= count {
+		if r.timeMs < fromMs || i < 0 || i >= count {
 			continue
 		}
 		g := &out[i]
