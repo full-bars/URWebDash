@@ -663,6 +663,30 @@ details.legacy-hist[open]>summary{color:var(--text)}
 .srvd .srvd-bar{height:6px;border-radius:3px;background:var(--text);opacity:.55;min-width:1px}
 .srvd .srvd-grid{display:grid;grid-template-columns:2fr 1fr;gap:18px}
 @media(max-width:820px){.srvd .srvd-grid{grid-template-columns:1fr}}
+.rel-card{margin:14px 0}
+.rel-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-bottom:10px}
+.rel-title{font-size:15px;color:var(--head);font-weight:600}
+.rel-mean{font-size:12.5px;color:var(--muted);margin-left:10px;font-weight:400}.rel-mean b{color:#d6e6f4;font-weight:600}
+.rel-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
+.rel-tools label{display:flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;min-height:24px}
+.rel-ranges{display:flex;gap:4px}
+.rel-note{font-size:12px;color:var(--muted);line-height:1.5;margin:6px 0}
+.rel-warn{margin:8px 0;padding:8px 12px;border:1px solid var(--line);border-left:3px solid var(--accent2);border-radius:calc(var(--radius) * .5);background:color-mix(in srgb,var(--accent2) 8%,var(--panel2));font-size:12.5px;line-height:1.45;color:var(--head);overflow-wrap:anywhere}
+.rel-plot{position:relative;height:260px;margin:0 46px 0 56px;touch-action:pan-y}
+.rel-plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.rel-plot .rel-grid{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+.rel-plot .rel-line{fill:none;stroke-width:1.6;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.rel-plot .rel-band{stroke:none;opacity:.18}
+.rel-plot .rel-cursor{stroke:var(--faint);stroke-width:1;vector-effect:non-scaling-stroke}
+.rel-yl,.rel-yr{position:absolute;top:0;bottom:0;font-size:11px;color:var(--muted);pointer-events:none}
+.rel-yl{left:-54px;width:50px;text-align:right}.rel-yr{right:-44px;width:42px}
+.rel-yl span,.rel-yr span{position:absolute;right:0;left:0;transform:translateY(50%)}
+.rel-dot{position:absolute;width:8px;height:8px;border-radius:50%;margin:-4px 0 0 -4px;border:2px solid var(--panel);pointer-events:none}
+.rel-tip{position:absolute;z-index:3;pointer-events:none;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:11.5px;line-height:1.5;color:var(--text);white-space:nowrap;display:none}
+.rel-tip b{color:var(--head)}
+.rel-axis{display:flex;justify-content:space-between;margin:6px 46px 0 56px;font-size:11px;color:var(--muted);gap:6px}
+.rel-empty{padding:30px 0;text-align:center;color:var(--muted);font-size:13px}
+@media (max-width:600px){.rel-plot{height:210px;margin:0 38px 0 44px}.rel-yl{left:-42px;width:38px}.rel-yr{right:-36px;width:34px}.rel-axis{margin:6px 38px 0 44px}.rel-axis span:nth-child(even){display:none}}
 #theme-mount .wallet-extra{display:block;margin-top:3px;line-height:1.45}
 /* a point that just landed in the history table */
 tr.ep-row-new{animation:epRowIn 1.9s ease-out}
@@ -879,6 +903,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     </div>
     <div class="cards" id="served-top" data-srvd-slot="top"></div>
     <div id="served-ds" data-srvd-slot="lean"></div>
+    <div id="rel-root"></div>
     <details class="legacy-hist">
     <summary>Archive: <span id="data-points">&mdash;</span> stored poll windows from the paid and unpaid counters. The weekly chart above carries the same history forward.</summary>
     <div class="note" id="toolbar-rows-info" style="margin:8px 0">&mdash;</div>
@@ -8367,6 +8392,182 @@ document.addEventListener('visibilitychange',()=>{ if(!document.hidden) refreshD
    was in the background catches up the moment it is shown again */
 setInterval(()=>{ if(!document.hidden&&payoutDue()) refreshPayoutData(); }, 300000);
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&payoutDue()) refreshPayoutData(); });
+
+/* ---- network reliability ----
+   Two line charts read from /api/reliability, which serves what the poller saved.
+   The first is the latest window as the server reports it. The second is our own
+   saved history, folded into groups with the min and max kept, with gaps left open. */
+const REL_COLORS={w:'#d6e6f4',c:'#87fb67',t:'#eff7bb'};
+const REL_NAMES={w:'Reliability Weight',c:'Weighted Clients',t:'Total Clients'};
+const REL={days:30,show:{w:true,c:true,t:true},data:null,failed:null,busy:false,seq:0};
+
+/* the same spline Chart.js draws for a tension setting */
+function relPath(pts,tension){
+  let d='', run=[];
+  const flush=()=>{
+    if(!run.length) return;
+    d+='M'+run[0][0].toFixed(2)+' '+run[0][1].toFixed(2);
+    if(run.length===1) d+='h.01';
+    for(let i=1;i<run.length;i++){
+      const p=run[i-1], c=run[i];
+      if(!tension){ d+='L'+c[0].toFixed(2)+' '+c[1].toFixed(2); continue; }
+      const pp=run[i-2]||p, n=run[i+1]||c;
+      const c1=(()=>{ const d01=Math.hypot(p[0]-pp[0],p[1]-pp[1]), d12=Math.hypot(c[0]-p[0],c[1]-p[1]), s=d01+d12||1, f=tension*d12/s; return [p[0]+f*(c[0]-pp[0]), p[1]+f*(c[1]-pp[1])]; })();
+      const c2=(()=>{ const d01=Math.hypot(c[0]-p[0],c[1]-p[1]), d12=Math.hypot(n[0]-c[0],n[1]-c[1]), s=d01+d12||1, f=tension*d01/s; return [c[0]-f*(n[0]-p[0]), c[1]-f*(n[1]-p[1])]; })();
+      d+='C'+c1[0].toFixed(2)+' '+c1[1].toFixed(2)+' '+c2[0].toFixed(2)+' '+c2[1].toFixed(2)+' '+c[0].toFixed(2)+' '+c[1].toFixed(2);
+    }
+    run=[];
+  };
+  pts.forEach(p=>{ if(p==null) flush(); else run.push(p); });
+  flush();
+  return d;
+}
+/* a round scale: about five steps, nothing forced to zero (as the original chart) */
+function relScale(lo,hi){
+  if(!isFinite(lo)||!isFinite(hi)) return {lo:0,hi:1,ticks:[0,1]};
+  if(hi===lo){ lo-=1; hi+=1; }
+  const raw=(hi-lo)/5, mag=Math.pow(10,Math.floor(Math.log10(raw))), f=raw/mag;
+  const step=(f<=1?1:f<=2?2:f<=5?5:10)*mag;
+  const a=Math.floor(lo/step)*step, b=Math.ceil(hi/step)*step, ticks=[];
+  for(let v=a;v<=b+step/2;v+=step) ticks.push(+v.toFixed(10));
+  return {lo:a,hi:b,ticks:ticks};
+}
+function relTick(v,step){ return Math.abs(v)>=1000?(v/1000).toFixed(1)+'k':(step<1?v.toFixed(2):String(Math.round(v*100)/100)); }
+function relDate(ms){ return new Date(ms).toLocaleDateString('en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}); }
+function relNum(v,dec){ return v==null?'no data':v.toFixed(dec); }
+
+/* lines: [{key,color,axis,vals:[n|null],lo:[n|null]|null,hi:[n|null]|null,tension}]
+   times: ms per index. The plot is drawn stretched, the labels are HTML. */
+function relChart(id,times,lines,fmt){
+  const W=1000,H=300;
+  const vis=lines.filter(l=>REL.show[l.key]);
+  if(!vis.length) return '<div class="rel-empty">Select at least one data series to display</div>';
+  const ext=ax=>{
+    let lo=Infinity,hi=-Infinity;
+    vis.filter(l=>l.axis===ax).forEach(l=>{ [l.vals,l.lo,l.hi].forEach(a=>a&&a.forEach(v=>{ if(v!=null){ if(v<lo)lo=v; if(v>hi)hi=v; } })); });
+    return isFinite(lo)?relScale(lo,hi):null;
+  };
+  const sc={l:ext('l'),r:ext('r')};
+  const n=times.length, x=i=>n<2?W/2:i/(n-1)*W;
+  const y=(ax,v)=>H-(v-sc[ax].lo)/(sc[ax].hi-sc[ax].lo)*H;
+  let svg='';
+  const gridAx=sc.l?'l':'r';
+  if(sc[gridAx]) sc[gridAx].ticks.forEach(t=>{ const yy=y(gridAx,t).toFixed(1); svg+='<line class="rel-grid" x1="0" x2="'+W+'" y1="'+yy+'" y2="'+yy+'"/>'; });
+  vis.forEach(l=>{
+    const s=sc[l.axis]; if(!s) return;
+    if(l.lo&&l.hi){
+      let seg=[];
+      const close=()=>{ if(seg.length){ svg+='<path class="rel-band" fill="'+l.color+'" d="M'+seg.map(p=>p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L')+'L'+seg.slice().reverse().map(p=>p[0].toFixed(1)+' '+p[2].toFixed(1)).join('L')+'Z"/>'; seg=[]; } };
+      for(let i=0;i<n;i++){ if(l.hi[i]==null||l.lo[i]==null) close(); else seg.push([x(i),y(l.axis,l.hi[i]),y(l.axis,l.lo[i])]); }
+      close();
+    }
+    const pts=l.vals.map((v,i)=>v==null?null:[x(i),y(l.axis,v)]);
+    svg+='<path class="rel-line" stroke="'+l.color+'" d="'+relPath(pts,l.tension)+'"/>';
+  });
+  svg+='<line class="rel-cursor" id="'+id+'-cur" x1="0" x2="0" y1="0" y2="'+H+'" style="display:none"/>';
+  const lab=(ax,cls,color)=>{
+    const s=sc[ax]; if(!s) return '<div class="'+cls+'"></div>';
+    const step=s.ticks.length>1?s.ticks[1]-s.ticks[0]:1;
+    return '<div class="'+cls+'" style="color:'+color+'">'+s.ticks.map(t=>'<span style="bottom:'+((t-s.lo)/(s.hi-s.lo)*100).toFixed(2)+'%;top:auto;transform:translateY(50%)">'+relTick(t,step)+'</span>').join('')+'</div>';
+  };
+  const lw=vis.some(l=>l.axis==='l');
+  const ticks=[]; const m=Math.min(8,n);
+  for(let k=0;k<m;k++) ticks.push(times[Math.round(k*(n-1)/Math.max(1,m-1))]);
+  return '<div class="rel-plot" id="'+id+'" data-n="'+n+'" role="img" aria-label="'+esc(fmt.aria)+'">'+
+    '<svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" aria-hidden="true">'+svg+'</svg>'+
+    lab('l','rel-yl',lw?REL_COLORS.w:'var(--muted)')+lab('r','rel-yr','var(--muted)')+
+    '<div class="rel-tip" id="'+id+'-tip"></div></div>'+
+    '<div class="rel-axis">'+ticks.map(t=>'<span>'+esc(fmt.axis(t))+'</span>').join('')+'</div>';
+}
+/* hover and touch: the nearest index, a cursor, one dot per visible line, one tip */
+function relHover(id,times,lines,tipText){
+  const el=document.getElementById(id); if(!el) return;
+  const cur=document.getElementById(id+'-cur'), tip=document.getElementById(id+'-tip');
+  const vis=lines.filter(l=>REL.show[l.key]);
+  const clear=()=>{ if(cur) cur.style.display='none'; tip.style.display='none'; el.querySelectorAll('.rel-dot').forEach(d=>d.remove()); };
+  const move=ev=>{
+    const r=el.getBoundingClientRect(); if(!r.width) return;
+    const n=times.length, f=Math.min(1,Math.max(0,(ev.clientX-r.left)/r.width));
+    const i=n<2?0:Math.round(f*(n-1));
+    cur.setAttribute('x1',(n<2?500:i/(n-1)*1000)); cur.setAttribute('x2',(n<2?500:i/(n-1)*1000)); cur.style.display='';
+    el.querySelectorAll('.rel-dot').forEach(d=>d.remove());
+    tip.innerHTML=tipText(i); tip.style.display='block';
+    const left=f*r.width, tw=tip.offsetWidth;
+    tip.style.left=Math.max(0,Math.min(r.width-tw,left+12))+'px'; tip.style.top='6px';
+  };
+  el.addEventListener('pointermove',move); el.addEventListener('pointerdown',move);
+  el.addEventListener('pointerleave',clear); el.addEventListener('pointercancel',clear);
+}
+function relChecks(){
+  return ['w','c','t'].map(k=>'<label style="color:'+REL_COLORS[k]+'"><input type="checkbox" '+(REL.show[k]?'checked ':'')+'onchange="relToggle(\''+k+'\',this.checked)">'+REL_NAMES[k]+'</label>').join('');
+}
+function relToggle(k,on){ REL.show[k]=!!on; relPaint(); }
+function relSetDays(d){ REL.days=d; relLoad(); }
+function relStatus(P){
+  let h='';
+  if(!P.fetchedMillis) h+='<div class="rel-warn">The poller has not saved a reliability window yet. It asks the server every 15 minutes.</div>';
+  else if(P.stale) h+='<div class="rel-warn">This data is old. The last window was saved '+esc(svAgo(P.fetchedMillis))+' ('+esc(svTime(P.fetchedMillis))+' '+esc(svTz())+').'+(P.lastError?' The last attempt failed: '+esc(P.lastError):'')+'</div>';
+  else if(P.lastError&&P.attemptMillis>P.fetchedMillis) h+='<div class="rel-warn">The last attempt failed: '+esc(P.lastError)+'. Showing the window saved '+esc(svAgo(P.fetchedMillis))+'.</div>';
+  if(REL.failed) h+='<div class="rel-warn">The page could not refresh this data: '+esc(REL.failed)+'</div>';
+  return h;
+}
+function relPaint(){
+  const root=document.getElementById('rel-root'); if(!root) return;
+  const P=REL.data;
+  if(!P){ root.innerHTML='<div class="chart-container rel-card"><div class="rel-title">Network Reliability</div>'+(REL.failed?'<div class="rel-warn">Failed to load reliability data: '+esc(REL.failed)+'</div>':'<div class="rel-empty">Loading</div>')+'</div>'; return; }
+  const W=P.window;
+  let html='';
+  /* graph 1: the latest window, as the server reports it */
+  html+='<div class="chart-container rel-card"><div class="rel-head"><div class="rel-title">Network Reliability'+(W?'<span class="rel-mean">Mean: <b>'+W.mean_reliability_weight.toFixed(2)+'</b></span>':'')+'</div><div class="rel-tools">'+relChecks()+'</div></div>'+relStatus(P);
+  let t1=null, l1=null;
+  if(W&&W.reliability_weights.length){
+    const step=W.bucket_duration_seconds*1000;
+    t1=W.reliability_weights.map((_,i)=>W.min_time_unix_milli+i*step);
+    l1=[{key:'w',color:REL_COLORS.w,axis:'l',vals:W.reliability_weights,tension:.4},
+        {key:'c',color:REL_COLORS.c,axis:'r',vals:W.client_counts,tension:.4},
+        {key:'t',color:REL_COLORS.t,axis:'r',vals:W.total_client_counts,tension:.4}];
+    html+=relChart('rel-g1',t1,l1,{axis:relDate,aria:'Network reliability over the latest window'});
+  } else html+='<div class="rel-empty">No reliability window saved yet.</div>';
+  html+='</div>';
+  /* graph 2: our own history */
+  const H=P.history, G=H&&H.groups||[];
+  const rb=d=>'<button class="btn btn-sm'+(REL.days===d?' active':'')+'" onclick="relSetDays('+d+')">'+d+'D</button>';
+  html+='<div class="chart-container rel-card"><div class="rel-head"><div class="rel-title">Reliability history<span class="rel-mean">'+(H?H.saved+' saved buckets':'')+'</span></div><div class="rel-tools"><div class="rel-ranges">'+[15,30,60,90].map(rb).join('')+'</div>'+relChecks()+'</div></div>';
+  let t2=null, l2=null;
+  if(H&&H.saved>0){
+    const gm=H.group*H.bucketSeconds/60;
+    const gl=gm>=60?(gm/60)+' h':gm+' min';
+    html+='<div class="rel-note">'+esc(REL.days)+' days saved by this dashboard. Each point is the mean of '+esc(gl)+', and the shaded band shows the lowest and highest value in it, so short spikes stay visible. A break in a line means nothing was saved for that time. It is not zero.</div>';
+    t2=G.map(g=>g.T);
+    l2=[{key:'w',color:REL_COLORS.w,axis:'l',vals:G.map(g=>g.w),lo:G.map(g=>g.wMin),hi:G.map(g=>g.wMax),tension:0},
+        {key:'c',color:REL_COLORS.c,axis:'r',vals:G.map(g=>g.c),lo:G.map(g=>g.cMin),hi:G.map(g=>g.cMax),tension:0},
+        {key:'t',color:REL_COLORS.t,axis:'r',vals:G.map(g=>g.tc),lo:G.map(g=>g.tcMin),hi:G.map(g=>g.tcMax),tension:0}];
+    html+=relChart('rel-g2',t2,l2,{axis:ms=>new Date(ms).toLocaleDateString('en-US',{month:'short',day:'numeric'}),aria:'Saved reliability history for '+REL.days+' days'});
+  } else html+='<div class="rel-empty">No history saved yet. Buckets are saved while the poller runs.</div>';
+  html+='</div>';
+  root.innerHTML=html;
+  if(t1) relHover('rel-g1',t1,l1,i=>'<b>'+esc(relDate(t1[i]))+'</b>'+l1.filter(l=>REL.show[l.key]).map(l=>'<br><span style="color:'+l.color+'">'+REL_NAMES[l.key]+'</span>: '+relNum(l.vals[i],2)).join(''));
+  if(t2) relHover('rel-g2',t2,l2,i=>{
+    const g=G[i]; const when=relDate(t2[i]);
+    if(!g.n) return '<b>'+esc(when)+'</b><br>no data saved';
+    return '<b>'+esc(when)+'</b> ('+g.n+' of '+H.group+' buckets)'+l2.filter(l=>REL.show[l.key]).map(l=>'<br><span style="color:'+l.color+'">'+REL_NAMES[l.key]+'</span>: '+relNum(l.vals[i],2)+' (min '+relNum(l.lo[i],2)+', max '+relNum(l.hi[i],2)+')').join('');
+  });
+}
+async function relLoad(){
+  const seq=++REL.seq;
+  try{
+    const r=await fetch('/api/reliability?days='+REL.days,{cache:'no-store'});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const j=await r.json();
+    if(seq!==REL.seq) return;
+    REL.data=j; REL.failed=null;
+  }catch(e){ if(seq!==REL.seq) return; REL.failed=e&&e.message?e.message:'request failed'; }
+  relPaint();
+}
+function relOpen(){ relPaint(); relLoad(); }
+/* the saved data moves every 15 minutes: a visible Data Stats page checks every five */
+setInterval(()=>{ if(!document.hidden&&document.getElementById('section-wallet')?.classList.contains('active')) relLoad(); },5*60*1000);
+relOpen();
 
 loadPrefs();
 applyTheme(currentTheme||'legacy');

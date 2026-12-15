@@ -492,6 +492,10 @@ func openDB() (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureReliabilitySchema(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(2)
 	db.SetConnMaxLifetime(5 * time.Minute)
@@ -975,6 +979,10 @@ func runPolling() {
 		}
 	}()
 
+	// The network reliability window is saved on its own timer. It lives in the
+	// poller so a poller-only install keeps the history too; `serve` only reads.
+	go runReliabilityPoller(db, token)
+
 	// Immediate first poll so the dashboard has data right away.
 	update()
 
@@ -1206,6 +1214,7 @@ func serveHTTP(port string) {
 	mux.HandleFunc("/api/epochs", handleEpochs(db, token))
 	mux.HandleFunc("/api/timezone", handleTimezone)
 	mux.HandleFunc("/api/served", handleServed(db))
+	mux.HandleFunc("/api/reliability", handleReliability(db, token, time.Now))
 	mux.HandleFunc("/api/alert-sample", handleAlertSample(db))
 	alertSampleSource = func() (alertSample, error) { return buildAlertSample(db) }
 	mux.HandleFunc("/api/price", handlePrice)

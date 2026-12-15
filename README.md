@@ -12,6 +12,7 @@ Self-hosted wallet and payout stats dashboard for [URnetwork](https://ur.io) pro
 - Release notice with install-specific update commands and checksum-verified binary updates
 - Per-day served totals for the last 7 days, and every time on the page follows the browser's timezone (Discord alerts use it too)
 - Full payment history: amounts, points per payment, Solana tx links
+- Network reliability on the Data Stats page: the latest 15 day window as the URnetwork manager draws it, and below it a history graph of the buckets the poller saved (up to 90 days, ranges of 15, 30, 60 and 90 days). Long ranges fold buckets into groups and keep the lowest and highest value of each group, so a short dip or spike stays visible. A time with no saved bucket is a gap, never zero. The poller (`urwebdash run`) saves the data every 15 minutes, so a poller-only install keeps the history too. The page reads `GET /api/reliability?days=15|30|60|90` and never calls the URnetwork API itself
 - Payout Report page: points, share, served bytes and reported alpha per epoch, with the finalizing epoch marked, the alpha price and value when the amount was first reported (newest completed interval, not the on-chain payout price), and CSV or JSON download
 - Persistent price archive: every completed alpha price interval the dashboard fetches is kept in SQLite (`GET /api/price-archive`), with a long-term price chart and CSV download on the Payout Report page
 - Markets page: SN25 alpha quote strip, a chart of the price at each interval end from the price archive with 1h to all-time ranges, aligned pool volume, keyboard interval readout and CSV export of the selected range
@@ -318,6 +319,7 @@ command that deletes only today's rows that sit on neither the configured grid n
 | `GET /api/price-live` | The live chain quote and its held state |
 | `GET /api/tao-archive` | Stored TAO/USD intervals, coverage per source and the missing intervals |
 | `GET /api/tao-live` | The live TAO/USD quote |
+| `GET /api/reliability` | Latest saved reliability window and the saved history for `days=15`, `30`, `60` or `90`, with the time of the last save |
 | `GET /api/trade-flow` | Stored trade-mix snapshots for the rolling pool windows |
 | `GET /api/sources-status` | Stored status and latency for each configured RPC endpoint and REST provider |
 | `GET /api/webhook-style` | Active webhook notification layout |

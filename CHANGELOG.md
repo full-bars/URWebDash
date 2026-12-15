@@ -2,6 +2,15 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
+## Unreleased
+
+### Added
+
+- Network reliability graph on the Data Stats page, matching the URnetwork manager: reliability weight on the left axis, weighted and total clients on the right axis, the same colors, show and hide boxes and the mean in the header.
+- Reliability history graph below it. The poller saves every real 15 minute bucket to SQLite, keyed by user and bucket number, and keeps 90 days. A later fetch of the same bucket replaces the earlier one. Excused buckets are not saved as values. Ranges of 15, 30, 60 and 90 days fold buckets into groups with the lowest and highest value kept, so short spikes stay visible. Missing buckets show as gaps, never zero.
+- `GET /api/reliability?days=` serves both graphs from the local database. The token stays on the server.
+- The page says when the saved data is old (over one hour) and shows the last fetch error. A failed or empty fetch keeps the saved data and does not stop other polling.
+
 ## v0.0.33 - 2026-12-01
 
 ### Added
