@@ -29,6 +29,7 @@ nav a{display:flex;align-items:center;gap:10px;padding:10px 20px;color:var(--mut
 nav a:hover{background:var(--panel2);color:var(--head)}
 nav a.active{background:var(--panel2);color:var(--head);border-left:3px solid var(--accent)}
 nav .new{font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;background:var(--badge);color:var(--accent);border-radius:999px;padding:1px 6px;margin-left:auto}
+nav .new[hidden]{display:none}
 .nav-footer{padding:12px 20px;border-top:1px solid var(--line);font-size:10px;color:var(--faint);line-height:1.6}
 main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
 .header{margin-bottom:18px;display:flex;align-items:flex-start;gap:16px;flex-wrap:wrap}
@@ -896,16 +897,26 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
   <div class="nav-links">
     <a href="#" data-section="wallet" class="active" onclick="return go('wallet')">&#128202; Data Stats</a>
     <a href="#" data-section="payout" onclick="return go('payout')">&#128176; Legacy Payouts</a>
-    <a href="#" data-section="bittensor" onclick="return go('bittensor')">&#9935; Bittensor Stats<span class="new">new</span></a>
+    <a href="#" data-section="bittensor" onclick="return go('bittensor')">&#9935; Bittensor Stats</a>
     <a href="#" data-section="payouts" onclick="return go('payouts')">&#129534; Payout Report</a>
     <a href="#" data-section="markets" onclick="return go('markets')">&#128200; Markets</a>
-    <a href="#" data-section="mainnet" onclick="return go('mainnet')">&#128226; Mainnet Notices</a>
-    <a href="#" data-section="outages" onclick="return go('outages')">&#9888; Outages</a>
+    <a href="#" data-section="mainnet" onclick="return go('mainnet')">&#128226; Mainnet Notices<span class="new" data-since="2026-12-15" hidden>new</span></a>
+    <a href="#" data-section="outages" onclick="return go('outages')">&#9888; Outages<span class="new" data-since="2026-12-15" hidden>new</span></a>
     <a href="#" data-section="sources" onclick="return go('sources')">&#128225; Sources</a>
     <a href="#" data-section="webhook" onclick="return go('webhook')">&#128276; Webhook</a>
   </div>
   <div class="nav-footer">chain 964 &middot; netuid 25<br><span id="theme-name">Legacy</span> theme</div>
 </nav>
+<script>
+// A "new" badge shows for 14 days after the date on it, then stays hidden.
+(function(){
+  var NEW_BADGE_DAYS=14;
+  document.querySelectorAll('nav .new[data-since]').forEach(function(el){
+    var age=Date.now()-Date.parse(el.getAttribute('data-since')+'T00:00:00Z');
+    el.hidden=!(age<NEW_BADGE_DAYS*86400000);
+  });
+})();
+</script>
 <main>
   <div id="dash-refresh-warning" class="webhook-warning" role="status" hidden>Dashboard refresh failed; showing last loaded data.</div>
   <div id="rootwatch-banner" class="rw-banner" role="status" aria-live="polite" hidden></div>
