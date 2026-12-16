@@ -682,6 +682,9 @@ details.legacy-hist[open]>summary{color:var(--text)}
 .srvd .srvd-rate{position:relative;padding-bottom:17px}
 .srvd .srvd-spark{position:absolute;right:8px;bottom:3px;font-family:var(--mono);letter-spacing:0;color:var(--accent);white-space:nowrap;font-size:13px;line-height:1}
 .srvd .srvd-grid>div{min-width:0;overflow-x:auto}
+.srvd .srvd-long{opacity:.75}
+.srvd .srvd-long-note td{color:var(--muted);font-size:11px;padding-top:0}
+.srvd .srvd-long-mark{color:var(--muted)}
 .srvd .srvd-bar{height:6px;border-radius:3px;background:var(--text);opacity:.55;min-width:1px}
 .srvd .srvd-grid{display:grid;grid-template-columns:2fr 1fr;gap:18px}
 @media(max-width:820px){.srvd .srvd-grid{grid-template-columns:1fr}}
@@ -4230,6 +4233,16 @@ function svBytes(b){
   if(a>=1e3) return (b/1e3).toFixed(0)+' kB';
   return Math.round(b)+' B';
 }
+function svLength(ms){
+  if(!Number.isFinite(ms)||ms<=0) return '—';
+  const minutes=Math.round(ms/60000), hours=Math.floor(minutes/60), rest=minutes%60;
+  return hours?hours+'h '+String(rest).padStart(2,'0')+'m':minutes+'m';
+}
+function svLong(i){ return i.toMillis-i.fromMillis>90*60000; }
+function svPerHour(i){
+  const ms=i.toMillis-i.fromMillis;
+  return Number.isFinite(ms)&&ms>0&&Number.isFinite(i.bytes)?(i.bytes*3600000/ms/1e9).toFixed(2)+' GB/h':'—';
+}
 function svSparkline(rates,max){
   if(rates.length<2) return '';
   const glyphs='▁▂▃▄▅▆▇█';
@@ -4562,20 +4575,21 @@ function servedPanelHTML(D,withCards){
     return '<div class="srvd-card"><div class="srvd-k">'+label+'</div><div class="srvd-v" data-sv="day'+i+'">'+(d.bytes==null?'—':'+'+svBytes(d.bytes))+'</div><div class="srvd-s">'+sub+'</div></div>';
   }).join('');
   const displayed=ivs.slice(-24).reverse();
-  const histories=displayed.map((i,n)=>i.kind==='interval'?ivs.slice(0,ivs.length-n).filter(x=>x.kind==='interval').slice(-12).map(x=>x.bytesPerSec):[]);
+  const histories=displayed.map((i,n)=>i.kind==='interval'?ivs.slice(0,ivs.length-n).filter(x=>x.kind==='interval'&&!svLong(x)).slice(-12).map(x=>x.bytesPerSec):[]);
   const maxRate=histories.reduce((m,rates)=>rates.reduce((max,rate)=>Math.max(max,rate),m),0);
   const rows=displayed.map((i,n)=>{
     const span=svTime(i.fromMillis)+' → '+svTime(i.toMillis);
     const fresh=window.__srvdPrevAsOf&&i.toMillis>window.__srvdPrevAsOf?' class="ep-row-new"':'';
     if(i.kind==='interval'){
       const rates=histories[n];
-      const spark=svSparkline(rates,maxRate);
+      const long=svLong(i), length=svLength(i.toMillis-i.fromMillis);
+      const spark=long?'':svSparkline(rates,maxRate);
       const strip=spark?'<span class="srvd-spark" aria-hidden="true" title="'+rates.map(r=>r+' B/s').join(', ')+'">'+spark+'</span>':'';
-      return '<tr'+fresh+'><td>'+span+'</td><td class="r">'+svBytes(i.bytes)+'</td><td class="r dim'+(spark?' srvd-rate':'')+'">'+svRate(i.bytesPerSec)+strip+'</td></tr>';
+      return '<tr class="'+(long?'srvd-long ':'')+(fresh?'ep-row-new':'')+'"><td>'+span+(long?' <span class="srvd-long-mark" aria-label="Long window">⚠</span>':'')+'</td><td class="r">'+length+'</td><td class="r">'+svBytes(i.bytes)+'</td><td class="r">'+svPerHour(i)+'</td><td class="r dim'+(spark?' srvd-rate':'')+'">'+svRate(i.bytesPerSec)+strip+'</td></tr>'+(long?'<tr class="srvd-long-note"><td colspan="5">Long window: this is an average over '+length+'</td></tr>':'');
     }
-    return '<tr'+fresh+'><td>'+span+'</td><td class="dim" colspan="2">'+(i.kind==='rollover'?'new week, not measured':'revised by the server')+'</td></tr>';
+    return '<tr'+fresh+'><td>'+span+'</td><td class="dim" colspan="4">'+(i.kind==='rollover'?'new week, not measured':'revised by the server')+'</td></tr>';
   }).join('');
-  const table=rows?'<table><thead><tr><th>Counted between ('+tz+')</th><th class="r">Served</th><th class="r">Rate</th></tr></thead><tbody>'+rows+'</tbody></table>':'<div class="srvd-sub">One sample so far. Intervals appear once a second one arrives.</div>';
+  const table=rows?'<table><thead><tr><th>Counted between ('+tz+')</th><th class="r">Length</th><th class="r">Served</th><th class="r">Per hour</th><th class="r">Rate</th></tr></thead><tbody>'+rows+'</tbody></table>':'<div class="srvd-sub">One sample so far. Intervals appear once a second one arrives.</div>';
   const patterns=tpPanels(ivs,S.weeks,b.asOfMillis,b.blockStartMillis);
   const eps=(D.epochs||[]).filter(e=>e.servedBytes!=null).slice(0,12);
   const pend=EP_PENDING(D);
