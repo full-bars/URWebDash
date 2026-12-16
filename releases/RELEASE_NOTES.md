@@ -1,3 +1,21 @@
+# v0.0.35
+
+This release makes the Served bytes table easier to read. Rows do not all cover the same length of time, and now you can see that.
+
+### Served bytes
+
+- Each row shows how long it covers and how many GB per hour it served, so rows of different lengths can be compared.
+- A row longer than 90 minutes is dimmed and marked. Its numbers are an average over the whole window.
+- The small graphs leave long rows out.
+
+### Menu
+
+- A "new" badge now hides itself 14 days after its page was added. The old badge on Bittensor Stats is gone.
+
+### Upgrade notes
+
+- No data migration is needed.
+
 # v0.0.34
 
 This release adds a warning for missed payout roots, your network reliability graphs, and two pages that show the URnetwork notices and outages.

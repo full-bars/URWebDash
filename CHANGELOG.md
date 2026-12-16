@@ -4,6 +4,13 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ## Unreleased
 
+## v0.0.35 - 2026-12-16
+
+### Changed
+
+- The Served bytes table shows the length of each row and GB per hour. Rows longer than 90 minutes are marked and left out of the small graphs.
+- Menu "new" badges hide themselves after 14 days.
+
 ## v0.0.34 - 2026-12-15
 
 ### Added
