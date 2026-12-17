@@ -369,4 +369,4 @@ go build -o urwebdash .
 
 ## License
 
-See repository. Contributions welcome, open an issue first for bigger changes.
+GNU Affero General Public License, version 3 or later. See [LICENSE](LICENSE). You may run and change it for your own use. If you change it and run it as a service for other people, or give copies to others, you must offer them your source under the same license. Contributions welcome, open an issue first for bigger changes.
