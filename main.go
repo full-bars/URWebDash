@@ -1214,6 +1214,7 @@ func serveHTTP(port string) {
 	mux.HandleFunc("/api/spike-threshold", handleSpikeThreshold)
 	mux.HandleFunc("/api/webhook-style", handleWebhookStyle)
 	mux.HandleFunc("/api/epochs", handleEpochs(db, token))
+	mux.HandleFunc("/api/pending-payout", handlePendingPayout(token))
 	mux.HandleFunc("/api/timezone", handleTimezone)
 	mux.HandleFunc("/api/served", handleServed(db))
 	mux.HandleFunc("/api/reliability", handleReliability(db, token, time.Now))

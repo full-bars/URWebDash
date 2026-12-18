@@ -1289,7 +1289,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <div class="sub">Source: URNetwork coordinator API (/account/epochs) for points, share, served bytes and alpha; stored price archive for price when reported.</div>
       <div class="sub">A dash means the coordinator has not reported the value. It does not mean zero.</div></div>
     </div>
-    <div class="cards">
+    <div class="cards" id="pr-cards">
       <div class="card"><div class="label">Epochs with alpha</div><div class="value white" id="pr-alpha-epochs">&mdash;</div><div class="sub" id="pr-alpha-epochs-sub">&mdash;</div><div class="mk-src-tag">Source: URNetwork API</div></div>
       <div class="card"><div class="label">Reported alpha</div><div class="value green" id="pr-alpha-total">&mdash;</div><div class="mk-src-tag">Source: URNetwork API</div></div>
       <div class="card"><div class="label">All-time points</div><div class="value white" id="pr-points">&mdash;</div><div class="mk-src-tag">Source: URNetwork API</div></div>
@@ -3106,6 +3106,7 @@ function setHideBal(v){
   refreshTemplateBalances();
   refreshInlineBalances();
   epWalletBalance();
+  renderPendingCards();
 }
 function setCurrency(c){
   const r=(D.fx||{})[c];
@@ -3119,6 +3120,7 @@ function setCurrency(c){
   refreshInlineBalances();
   epWalletBalance();
   if(typeof renderPayoutRows==='function') renderPayoutRows();
+  renderPendingCards();
 }
 /* ---------- alpha price trend ---------- */
 /* One quote tells you nothing about direction, so the samples the server stores
@@ -4718,6 +4720,7 @@ function svFill(){
     });
   });
   if(!painted) return;
+  if(typeof renderPendingCards==='function') renderPendingCards();
   window.__srvdPrev=Object.assign({},prev,now);
   const S=D&&D.served;
   const lu=document.getElementById('last-updated');
@@ -4737,6 +4740,7 @@ function svFill(){
   window.__srvdSig=sig;
   if(S&&S.block) window.__srvdPrevAsOf=S.block.asOfMillis;
 }
+
 
 /* ---- payout report ---- */
 /* One row per epoch, newest first. A row is marked finalized only when the
@@ -4901,6 +4905,40 @@ function renderPayoutReport(){
     '<tr><td colspan="11" class="text-gray">No epochs reported yet.</td></tr>');
 }
 /* ---- end payout report ---- */
+const PENDING_ALPHA_SYMBOL='א';
+var pendingPayout=null, pendingPayoutAt=0, pendingPayoutAttempt=0, pendingPayoutLoading=false;
+function renderPendingCards(){
+  const valid=pendingPayout && Date.now()-pendingPayoutAt<=1800000 && pendingPayout>0;
+  ['served-top','pr-cards'].forEach(id=>{
+    const parent=document.getElementById(id); if(!parent) return;
+    const old=parent.querySelector('.pending-payout-card'); if(old) old.remove();
+    if(!valid) return;
+    const card=document.createElement('div'); card.className='card pending-payout-card';
+    card.title='Combined pending alpha across all pool accounts';
+    const price=D&&D.price&&D.price.alphaUsd;
+    const amount=hideBal?'••••':'+'+pendingPayout.toLocaleString('en-US',{minimumFractionDigits:4,maximumFractionDigits:4})+' '+PENDING_ALPHA_SYMBOL;
+    const value=hideBal?'••••':(typeof price==='number'&&isFinite(price)&&price>0?money(pendingPayout*price):'—');
+    card.innerHTML='<div class="label">Pending alpha</div><div class="value green"></div><div class="sub pending-value"></div><div class="sub">awaiting finalization</div><div class="mk-src-tag">Source: URNetwork API</div>';
+    card.querySelector('.value').textContent=amount; card.querySelector('.pending-value').textContent=value;
+    parent.appendChild(card);
+  });
+}
+async function refreshPendingPayout(){
+  const now=Date.now(); if(pendingPayoutLoading||now-pendingPayoutAttempt<300000) { renderPendingCards(); return; }
+  pendingPayoutAttempt=now; pendingPayoutLoading=true;
+  try {
+    const r=await fetch('/api/pending-payout',{cache:'no-store'}); if(!r.ok) throw Error('unavailable');
+    const d=await r.json(); if(!d.state||!Array.isArray(d.accounts)||d.accounts.some(a=>!Number.isFinite(a.pending_rao)||a.pending_rao<0)) throw Error('invalid');
+    const sum=d.accounts.reduce((n,a)=>n+a.pending_rao,0)/1e9; if(!Number.isFinite(sum)) throw Error('invalid');
+    pendingPayout=sum; pendingPayoutAt=Date.now();
+  } catch(_) { pendingPayout=null; pendingPayoutAt=0; }
+  finally { pendingPayoutLoading=false; renderPendingCards(); }
+}
+setTimeout(refreshPendingPayout,0);
+setInterval(()=>{ renderPendingCards(); if(!document.hidden) refreshPendingPayout(); },300000);
+document.addEventListener('visibilitychange',()=>{ renderPendingCards(); if(!document.hidden) refreshPendingPayout(); });
+
+
 
 /* ---- chart tips ----
    A mark with data-tip shows its value in one floating tip on hover and on

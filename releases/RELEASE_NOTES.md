@@ -1,3 +1,7 @@
+# Unreleased
+
+I added pending payout cards to Data Stats and Payout Report. They show the combined pending SN25 alpha and its value in your selected currency.
+
 # v0.0.35
 
 This release makes the Served bytes table easier to read. Rows do not all cover the same length of time, and now you can see that.

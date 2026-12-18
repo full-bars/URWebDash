@@ -4,6 +4,10 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ## Unreleased
 
+### Added
+
+- Show pending SN25 alpha and its currency value on Data Stats and Payout Report.
+
 ## v0.0.35 - 2026-12-16
 
 ### Changed
