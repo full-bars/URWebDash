@@ -9,7 +9,7 @@ import (
 )
 
 func TestPendingPayoutRelay(t *testing.T) {
-	body := `{"state":"running","accounts":[{"label":"Pool 1","no_id":1,"pending_rao":1500000000,"claimable_rao":2000000000}]}`
+	body := `{"state":"running","accounts":[{"label":"Pool 1","no_id":1,"pending_rao":1500000000,"claimable_rao":2000000000},{"pending_rao":2000000000}]}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/sn/claim-relay" || r.URL.Query().Get("partial") != "true" ||
 			r.Header.Get("Authorization") != "Bearer secret" {
@@ -101,7 +101,7 @@ function money(v){return (currency==='USD'?'$':'€')+(v*(currency==='USD'?1:0.5
 function check(x,m){if(!x)throw Error(m)}
 renderPendingCards();check(!nodes['pr-cards'].child,'unknown');
 pendingPayout=0;pendingPayoutAt=Date.now();renderPendingCards();check(!nodes['pr-cards'].child,'zero');
-pendingPayout=549.4934;renderPendingCards();let c=nodes['pr-cards'].child;
+pendingPayout=(549493400000+49)/1e9;renderPendingCards();let c=nodes['pr-cards'].child;
 check(c.value.textContent==='+549.4934 א'&&c.sub.textContent==='$1098.99','amount and USD');
 check(!!nodes['served-top'].child,'data stats');currency='EUR';renderPendingCards();check(nodes['pr-cards'].child.sub.textContent==='€549.49','currency');
 hideBal=true;renderPendingCards();check(nodes['pr-cards'].child.value.textContent==='••••'&&nodes['pr-cards'].child.sub.textContent==='••••','hide');
