@@ -4,6 +4,17 @@ Self-hosted wallet and payout stats dashboard for [URnetwork](https://ur.io) pro
 
 ![dashboard screenshot](https://i.postimg.cc/d3wcVFsg/image.png)
 
+**Current pages**
+
+![Data Stats page: served bytes per day, per week and per hour, with the finalized epochs](docs/screenshots/data-stats.png)
+
+| | |
+|---|---|
+| ![Markets page: SN25 alpha price with candles, volume and price profile](docs/screenshots/markets.png) | ![Mainnet Notices page](docs/screenshots/mainnet-notices.png) |
+| Markets: SN25 alpha quote strip, Terminal candles, volume lane and price profile | Mainnet Notices: the network's notices inside the dashboard |
+| ![Outages page: three months of outages by month](docs/screenshots/outages.png) | ![Data Stats page: Network Reliability and Reliability history charts](docs/screenshots/network-reliability.png) |
+| Outages: the last three months, one row per month | Data Stats, lower half: Network Reliability and Reliability history |
+
 **Features**
 
 - Served bytes from the server's per-epoch figures, which arrive about hourly and two to three hours behind live traffic: total served, this week, the open epoch, last 24 hours, a weekly chart and a transfer rate chart, with byte counts auto-scaled between GB and TB. The old paid and unpaid counters stopped moving when USDC payouts ended and stay as an archive
