@@ -2,11 +2,9 @@
 
 Self-hosted wallet and payout stats dashboard for [URnetwork](https://ur.io) providers. Polls the bringyour.com API, stores history in local SQLite, and serves a dark-theme dashboard.
 
-![dashboard screenshot](https://i.postimg.cc/d3wcVFsg/image.png)
-
-**Current pages**
-
 ![Data Stats page: served bytes per day, per week and per hour, with the finalized epochs](docs/screenshots/data-stats.png)
+
+**More pages**
 
 | | |
 |---|---|
