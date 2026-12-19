@@ -127,6 +127,10 @@ func (c *leaderboardClient) request(kind, method, path string, body []byte, auth
 	if err != nil {
 		return nil, http.StatusBadGateway
 	}
+	// The body is relayed as is for some kinds, so an upstream that echoes the token fails closed.
+	if c.token != "" && bytes.Contains(raw, []byte(c.token)) {
+		return nil, http.StatusBadGateway
+	}
 	var obj map[string]any
 	if json.Unmarshal(raw, &obj) != nil || obj == nil || validateLeaderboard(obj) != nil {
 		return nil, http.StatusBadGateway
