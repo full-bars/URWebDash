@@ -628,78 +628,92 @@ text-transform:uppercase;padding:5px 14px;border-radius:999px;cursor:pointer;fon
 .hidebal{font:inherit;font-size:10.5px;letter-spacing:.04em;text-transform:uppercase;background:transparent;color:var(--muted);
   border:1px solid var(--line);border-radius:999px;padding:4px 9px;cursor:pointer;margin-right:8px}
 .hidebal:hover{color:var(--text);border-color:var(--accent)}
-/* leaderboard page */
-.lb-tabs{display:flex;gap:6px;overflow-x:auto;margin:10px 0 14px;padding-bottom:2px}
-.lb-tab{font:inherit;font-size:12px;background:transparent;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:4px 12px;cursor:pointer;white-space:nowrap}
-.lb-tab[aria-selected="true"]{color:var(--accent);border-color:var(--accent)}
-.lb-tab:focus-visible,.lb-btn:focus-visible,.lb-chart:focus-visible,.lb-field select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.lb-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
-.lb-field{font-size:12px;color:var(--muted)}
-.lb-btn{font:inherit;font-size:10.5px;letter-spacing:.04em;text-transform:uppercase;background:transparent;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:3px 8px;cursor:pointer}
-.lb-btn:hover{color:var(--text);border-color:var(--accent)}
-.lb-chip{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;white-space:nowrap;color:var(--text)}
-.lb-chip-likely{color:var(--accent);border-color:var(--accent)}
-.lb-chip-borderline{border-style:dashed}
-.lb-chip-unlikely{color:var(--muted)}
-.lb-chip-na{color:var(--muted);font-style:italic}
-.lb-up{color:var(--accent)}
-.lb-down,.lb-flat{color:var(--muted)}
-.lb-dim td{opacity:.5}
+/* leaderboard page: the mobile app's palette, scoped so the other pages keep the dashboard theme.
+   Black 101010, card 1C1C1C, border 12% white, Blue400 accent, Green500 for you, Amber for warnings. */
+#section-leaderboard{--k-bg:#101010;--k-card:#1C1C1C;--k-line:rgba(255,255,255,.12);--k-muted:#989898;--k-faint:#5A5A5A;--k-blue:#638BFC;--k-blue-l:#D6E6F4;--k-green:#31D70B;--k-green-l:#87FB67;--k-amber:#F5C242}
+#section-leaderboard .card{background:var(--k-card);border:0;border-radius:12px}
+.lb-tabs{display:flex;margin:14px 0 18px;max-width:560px}
+.lb-tab{flex:1;font:inherit;font-size:13px;font-weight:600;background:transparent;color:var(--k-muted,#989898);border:1px solid rgba(255,255,255,.2);padding:8px 12px;cursor:pointer;white-space:nowrap;margin-left:-1px}
+.lb-tabs .lb-tab:first-child{border-radius:999px 0 0 999px;margin-left:0}
+.lb-tabs .lb-tab:last-child{border-radius:0 999px 999px 0}
+.lb-tab[aria-selected="true"]{background:rgba(99,139,252,.22);color:#fff;border-color:#638BFC;position:relative}
+.lb-tab:focus-visible,.lb-btn:focus-visible,.lb-chart:focus-visible{outline:2px solid #638BFC;outline-offset:2px}
+.lb-controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0 6px}
+.lb-btn{font:inherit;font-size:12px;font-weight:600;background:transparent;color:#989898;border:0;padding:6px 8px;cursor:pointer}
+.lb-btn:hover{color:#fff}
+.lb-pills{display:inline-flex}
+.lb-pills .lb-tab{flex:none;font-size:12px;padding:5px 12px}
+.lb-pills .lb-tab:first-child{border-radius:999px 0 0 999px;margin-left:0}
+.lb-pills .lb-tab:last-child{border-radius:0 999px 999px 0}
+.lb-pills .lb-tab:not(:first-child):not(:last-child){border-radius:0}
+.lb-chip{display:inline-block;font-size:12px;font-weight:700;border:1px solid #989898;border-radius:999px;padding:2px 9px;white-space:nowrap;color:#fff;background:transparent}
+.lb-chip-likely{color:#87FB67;border-color:rgba(49,215,11,.5);background:rgba(49,215,11,.16)}
+.lb-chip-borderline{color:#F5C242;border-color:rgba(245,194,66,.5);background:rgba(245,194,66,.16)}
+.lb-chip-unlikely{color:#989898;border-color:#5A5A5A;background:rgba(255,255,255,.12)}
+.lb-chip-na{color:#989898;border-color:#5A5A5A}
+.lb-up{color:#638BFC}
+.lb-down{color:#F5C242}
+.lb-flat{color:#5A5A5A}
+.lb-dim{opacity:.5}
 .lb-icon{cursor:help}
-.lb-state{color:var(--muted);font-size:12px;margin:8px 0}
-.lb-stale{color:var(--muted);font-style:italic}
-.lb-uid{display:inline-block;margin-left:8px;font-size:11px;line-height:1.4;padding:1px 8px;border:1px solid var(--accent);color:var(--accent);border-radius:999px;vertical-align:middle;white-space:nowrap}
+.lb-state{color:#989898;font-size:13px;margin:10px 0}
+.lb-stale{color:#989898;font-style:italic}
+.lb-uid{display:inline-block;margin-left:8px;font-size:11px;font-weight:700;line-height:1.4;padding:2px 7px;background:rgba(99,139,252,.22);color:#D6E6F4;border-radius:6px;vertical-align:middle;white-space:nowrap}
 .lb-uid[hidden]{display:none}
 .lb-chart{width:100%;height:auto;display:block;touch-action:pan-y}
-.lb-axis{fill:var(--muted);font-size:12px}
-.lb-head-label{fill:var(--accent3);font-size:12px;font-weight:700}
-.lb-head-text{fill:var(--accent3)}
-.lb-cursor{stroke:var(--muted);stroke-width:1}
-.lb-pick{fill:var(--head)}
-.lb-card{padding:16px 18px}
+.lb-axis{fill:#989898;font-size:12px}
+.lb-head-label{fill:#638BFC;font-size:12px;font-weight:700}
+.lb-head-text{fill:#638BFC}
+.lb-head-line{stroke:#638BFC;stroke-opacity:.7;stroke-dasharray:4 4;stroke-width:1}
+.lb-rank-line{stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.lb-last{fill:#638BFC}
+.lb-cursor{stroke:#989898;stroke-width:1}
+.lb-pick{fill:#fff}
+.lb-card{padding:16px}
 .lb-head{margin-top:12px}
-.lb-hrow{display:flex;gap:12px;padding:7px 0;border-top:1px solid var(--line);font-size:13px}
+.lb-card .label{font-size:11px;letter-spacing:.08em;color:#989898;text-transform:uppercase}
+.lb-card-head{display:flex;align-items:center;gap:8px;margin:6px 0 10px;font-size:16px;font-weight:700;color:#fff}
+.lb-big{display:flex;align-items:center;gap:10px;margin:0 0 12px}
+.lb-bigpos{font-family:"Bahnschrift","Roboto Condensed","Arial Narrow",system-ui,sans-serif;font-stretch:condensed;font-size:40px;font-weight:900;color:#fff;line-height:1;letter-spacing:-.01em}
+.lb-bigsub{display:flex;flex-direction:column;font-size:13px;color:#989898}
+.lb-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:0 0 12px;font-size:13px}
+.lb-white{color:#fff}
+.lb-warn{margin-top:10px;font-size:13px;color:#F5C242}
+.lb-claim{margin-top:10px;font-size:13px;color:#87FB67}
+.lb-chartbox{margin:4px 0 12px}
+.lb-charthead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
+.lb-charttitle{font-size:12px;color:#989898}
+.lb-readout{font-size:12px;color:#fff}
+.lb-hint{color:#5A5A5A}
+.lb-card .sub{color:#989898;font-size:13px;line-height:1.45}
+.lb-hrow{display:flex;gap:12px;padding:9px 0;border-top:1px solid rgba(255,255,255,.12);font-size:14px}
 .lb-hrow:first-of-type{border-top:0}
-.lb-hlabel{flex:none;width:190px;color:var(--muted)}
-.lb-hvalue{color:var(--head);min-width:0}
-.lb-yes{color:var(--accent2)}
-.lb-hnote{margin-top:10px;line-height:1.5}
+.lb-hlabel{flex:none;width:200px;color:#989898}
+.lb-hvalue{color:#fff;min-width:0}
+.lb-yes{color:#87FB67}
+.lb-hnote{margin-top:10px}
 @media (max-width:640px){.lb-hrow{flex-direction:column;gap:2px}.lb-hlabel{width:auto}}
-.lb-card-head{display:flex;align-items:center;gap:8px;margin:2px 0 6px;font-size:15px}
-.lb-big{display:flex;align-items:center;gap:12px;margin:4px 0 8px}
-.lb-bigpos{font-size:34px;font-weight:700;color:var(--head);line-height:1}
-.lb-bigsub{display:flex;flex-direction:column;font-size:12px;color:var(--muted)}
-.lb-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:4px 0 10px;font-size:13px}
-.lb-white{color:var(--head)}
-.lb-warn{margin-top:8px;font-size:12.5px;color:var(--accent2)}
-.lb-claim{margin-top:8px;font-size:12.5px;color:var(--accent3)}
-.lb-chartbox{margin:10px 0 12px}
-.lb-charthead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px}
-.lb-charttitle{font-size:12px;color:var(--muted)}
-.lb-readout{font-size:12px;color:var(--head)}
-.lb-hint{color:var(--faint)}
-.lb-explain{margin:14px 2px;font-size:12.5px;color:var(--muted);line-height:1.5}
-.lb-list{border-top:1px solid var(--line);margin-top:8px}
-.lb-row{display:flex;align-items:center;gap:8px;min-height:48px;padding:0 16px;border-bottom:1px solid var(--line)}
+.lb-explain{margin:16px 2px;font-size:13px;color:#989898;line-height:1.5}
+.lb-list{margin-top:10px;border-top:1px solid rgba(255,255,255,.12)}
+.lb-colhead{display:flex;gap:8px;padding:8px 16px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#5A5A5A}
+.lb-row{display:flex;align-items:center;gap:8px;min-height:56px;padding:0 16px;border-bottom:1px solid rgba(255,255,255,.12);font-size:15px}
 .lb-row.lb-above{background:rgba(99,139,252,.06)}
 .lb-row.lb-me{background:rgba(99,139,252,.18)}
-.lb-row.lb-me .lb-rpos,.lb-row.lb-me .lb-rn{color:var(--accent2);font-weight:800}
-.lb-rpos{width:56px;flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
-.lb-rname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--head)}
-.lb-rn.lb-muted{color:var(--muted)}
-.lb-uidchip{flex:none;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;background:rgba(99,139,252,.22);color:var(--accent3)}
-.lb-rscore{flex:none;min-width:84px;text-align:right;color:var(--head);font-variant-numeric:tabular-nums}
-.lb-line{display:flex;align-items:center;gap:8px;height:36px;padding:0 16px;color:var(--accent3);font-size:12px}
-.lb-dash{flex:1;border-top:2px dashed var(--accent3)}
+.lb-row.lb-me .lb-rpos,.lb-row.lb-me .lb-rn{color:#31D70B;font-weight:800}
+.lb-rpos{width:56px;flex:none;color:#989898;font-variant-numeric:tabular-nums}
+.lb-rname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#fff}
+.lb-rn.lb-muted{color:#989898}
+.lb-tag{margin-right:4px}
+.lb-uidchip{flex:none;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;background:rgba(99,139,252,.22);color:#D6E6F4}
+.lb-rscore{flex:none;min-width:84px;text-align:right;color:#fff;font-variant-numeric:tabular-nums}
+.lb-pval{flex:none;width:72px;text-align:right;color:#989898;font-variant-numeric:tabular-nums}
+.lb-pval.lb-em{color:#fff;font-weight:700}
+.lb-line{display:flex;align-items:center;gap:8px;height:36px;padding:0 16px;color:#638BFC;font-size:12px}
+.lb-dash{flex:1;border-top:2px dashed #638BFC}
 .lb-dash-s{flex:none;width:12px}
-.lb-pills{display:inline-flex;gap:6px}
-.lb-pills .lb-tab{margin:0}
-.lb-head-line{stroke:var(--muted);stroke-dasharray:4 4;stroke-width:1}
-.lb-rank-line{stroke:var(--accent);stroke-width:2}
-.lb-last{fill:var(--accent)}
 .lb-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .lb-own .card{min-width:0}
-@media (max-width:640px){.lb-tab{font-size:11px;padding:4px 9px}}
+@media (max-width:640px){.lb-tab{font-size:12px;padding:7px 8px}}
 .hidebal[data-hidden="1"]{color:var(--accent);border-color:var(--accent)}
 /* the balance pair gets its own line so it cannot break mid-figure */
 #theme-mount [data-ep-bal]{white-space:normal;overflow:visible;height:auto}
@@ -5229,14 +5243,18 @@ function lbProtocolRow(row,ctx){
   }
   return h;
 }
-function lbPointsRow(row){
-  return '<tr><td>'+esc(lbRankText(row.position))+'</td><td>'+esc(lbPointsName(row))+'</td>'+
-    '<td class="text-right">'+esc(lbNum(row.total_points,0))+'</td><td class="text-right">'+esc(lbNum(row.blocks_with_points,0))+'</td>'+
-    '<td class="text-right">'+esc(lbNum(row.streak,0))+'</td></tr>';
+function lbPointsRow(row,sort){
+  const me=row.is_me===true;
+  return '<div class="lb-row'+(me?' lb-me':'')+'"><span class="lb-rpos">#'+esc(lbRankText(row.position))+'</span>'+
+    '<span class="lb-rname"><span class="lb-rn'+(row.network_name?'':' lb-muted')+'">'+esc(lbPointsName(row))+'</span></span>'+
+    '<span class="lb-pval'+(sort==='points'||!sort?' lb-em':'')+'">'+esc(lbNum(row.total_points,0))+'</span>'+
+    '<span class="lb-pval'+(sort==='blocks'?' lb-em':'')+'">'+esc(lbNum(row.blocks_with_points,0))+'</span>'+
+    '<span class="lb-pval'+(sort==='streak'?' lb-em':'')+'">'+esc(lbNum(row.streak,0))+'</span></div>';
 }
 function lbDataRow(row,i){
-  return '<tr><td>'+(i+1)+'</td><td>'+esc(row.network_name?row.network_name:'Unnamed network')+'</td>'+
-    '<td class="text-right">'+esc(lbData(row.net_mib_count))+'</td></tr>';
+  return '<div class="lb-row"><span class="lb-rpos">#'+(i+1)+'</span>'+
+    '<span class="lb-rname"><span class="lb-rn'+(row.network_name?'':' lb-muted')+'">'+esc(row.network_name?row.network_name:'Unnamed network')+'</span></span>'+
+    '<span class="lb-pval lb-em" style="width:110px">'+esc(lbData(row.net_mib_count))+'</span></div>';
 }
 function lbAgeMinutes(iso,now){
   const t=Date.parse(iso);
@@ -5459,8 +5477,8 @@ function lbBody(){
       const sn=st.snapshot||{}, ctx={headSeats:sn.head_seats,totalRanked:sn.total_ranked,lineScore:sn.projected_cutoff};
       h+='<div class="lb-list">'+st.rows.map(function(r){return lbProtocolRow(r,ctx);}).join('')+'</div>';
     }
-    else if(tab==='points') h+='<div class="table-wrap"><table class="pr-fit lb-table"><thead><tr><th>#</th><th>Network</th><th class="text-right">Points</th><th class="text-right">Blocks</th><th class="text-right">Streak</th></tr></thead><tbody>'+st.rows.map(lbPointsRow).join('')+'</tbody></table></div>';
-    else h+='<p class="lb-state">Data served, in the same GB and TB units as the rest of this dashboard. The list has up to 100 public networks and no paging.</p><div class="table-wrap"><table class="pr-fit lb-table"><thead><tr><th>#</th><th>Network</th><th class="text-right">Data served</th></tr></thead><tbody>'+st.rows.map(lbDataRow).join('')+'</tbody></table></div>';
+    else if(tab==='points') h+='<div class="lb-list"><div class="lb-colhead"><span style="width:56px">#</span><span style="flex:1">Network</span><span class="lb-pval">Points</span><span class="lb-pval">Blocks</span><span class="lb-pval">Streak</span></div>'+st.rows.map(function(r){return lbPointsRow(r,lbSortVal);}).join('')+'</div>';
+    else h+='<p class="lb-state">Data served, in the same GB and TB units as the rest of this dashboard. The list has up to 100 public networks and no paging.</p><div class="lb-list"><div class="lb-colhead"><span style="width:56px">#</span><span style="flex:1">Network</span><span class="lb-pval" style="width:110px">Data served</span></div>'+st.rows.map(lbDataRow).join('')+'</div>';
   } else if(st.status==='ok') h+='<p class="lb-state">No rows yet.</p>';
   else if(st.status==='idle'||st.loading) h+='<p class="lb-state" role="status">Loading</p>';
   if(st.next) h+='<button type="button" class="lb-btn" onclick="lbLoad(\''+tab+'\',true,false)">Load more</button>';

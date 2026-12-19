@@ -46,8 +46,8 @@ func TestIndexHTML_LeaderboardWiring(t *testing.T) {
 	if strings.Contains(code, "token") && strings.Contains(code, "Authorization") {
 		t.Error("the browser code must never build an Authorization header")
 	}
-	if strings.Count(code, `<table class="pr-fit lb-table">`) != 2 {
-		t.Error("the Points and Data tables must use the pr-fit class so headers wrap without a sideways scrollbar")
+	if strings.Contains(code, "<table") {
+		t.Error("the leaderboard lists are rows like the app, not tables")
 	}
 	if strings.Contains(code, "<select") {
 		t.Error("the leaderboard uses pill buttons, not a select whose list the theme cannot colour")
@@ -137,6 +137,9 @@ assert(!html.includes('<img') && html.includes('&lt;img'), 'name escaped: ' + ht
 assert(html.includes('up 1 since the last update'), 'row trend');
 const dim = lbProtocolRow({position:2,name:'b',measurable:false});
 assert(dim.includes('lb-dim') && dim.includes('Not measurable yet'), 'dimmed unmeasurable row');
+const pr = lbPointsRow({position:3,network_name:'Alpha',total_points:12345,blocks_with_points:7,streak:3,is_me:true}, 'points');
+assert(pr.includes('lb-me') && pr.includes('#3') && pr.includes('12,345') && pr.includes('lb-em'), 'points row ' + pr);
+assert(lbPointsRow({position:1,network_name:'',total_points:1,blocks_with_points:1,streak:1}, 'streak').includes('Anonymous network'), 'anonymous points row');
 assert(lbPointsName({anonymous:true}) === 'Anonymous network' && lbPointsName({network_name:'Alpha'}) === 'Alpha', 'points names');
 assert(lbDataRow({network_name:'<b>x</b>',net_mib_count:2.5},0).includes('&lt;b&gt;'), 'data name escaped');
 /* head tier card: what /sn/head reports, in words; the personal figures mask under Hide balances */
