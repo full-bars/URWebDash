@@ -318,5 +318,29 @@ assert(!gapNote.includes('Epoch 8') && !gapNote.includes('Epoch 7'), 'note must 
 /* the epochs outside the listed range never get a row */
 rwData.epochs.push({epoch: 11, state: 'window_open', due_block: 1, blocks_left: 900}, {epoch: 1, state: 'committed', due_block: 1});
 assert(prRows(D).map(r => r.epoch).join() === '10,9,8,7', 'epochs outside the range got a row');
+
+/* the combined pending alpha shows once, in yellow, in the finalizing epoch's Alpha cell */
+D = {
+  served: {pending: {epoch: 10, bytes: 3620000000000, startMillis: 1700000000000, endMillis: 1700604800000, asOfMillis: 1700604800000}},
+  epochs: [
+    {epoch: 8, points: 1204, shareBps: 62, alpha: 12.8, settlement: 'v2', servedBytes: 2000, finalized: 1},
+    {epoch: 7, points: 1150, shareBps: 60, alpha: 1.05, settlement: 'v2', servedBytes: 1800, finalized: 1}
+  ],
+  points: {total: 2354, epochsFinalized: 2}
+};
+rwData = null;
+const pendCell = () => (els['pr-table'].innerHTML.match(/<tr[^>]*>.*?<\/tr>/g) || [])[0];
+renderPayoutReport();
+assert(!pendCell().includes('pending</span>'), 'no pending amount before the relay answered: ' + pendCell());
+globalThis.pendingAmountNow = () => (globalThis.pendingPayout > 0 && Date.now() - globalThis.pendingPayoutAt <= 1800000) ? globalThis.pendingPayout : null;
+globalThis.pendingPayout = 549.4934; globalThis.pendingPayoutAt = Date.now();
+renderPayoutReport();
+assert(pendCell().includes('<td>10</td>') && pendCell().includes('class="text-yellow"') && pendCell().includes('+549.4934 א pending') && pendCell().includes('does not split it by epoch'), 'pending cell: ' + pendCell());
+assert((els['pr-table'].innerHTML.match(/pending<\/span>/g) || []).length === 1, 'pending amount must appear once');
+assert(!prCsv(prRows(D)).includes('549'), 'exports must not carry the combined pending amount');
+globalThis.hideBal = true; renderPayoutReport();
+assert(pendCell().includes('••••') && !pendCell().includes('549'), 'hide balances masks it: ' + pendCell());
+globalThis.hideBal = false; globalThis.pendingPayoutAt = Date.now() - 1800001; renderPayoutReport();
+assert(!pendCell().includes('pending</span>'), 'stale pending amount must be hidden: ' + pendCell());
 `)
 }

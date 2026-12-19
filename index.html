@@ -4909,14 +4909,28 @@ function prRootCell(r){
   }
   return '<span class="rw-pill rw-st-unknown">'+esc(st)+'</span>';
 }
+/* The combined pending alpha (the pending card's figure) is drawn once, in yellow, in the Alpha
+   cell of the newest finalizing epoch. The relay reports one cumulative amount across every
+   unpaid epoch, not a figure per epoch, so the title says so and the exports leave it out. */
+var prPendingEpoch=null;
+function prPendingAmount(){ return typeof pendingAmountNow==='function'?pendingAmountNow():null; }
+function prPendingCell(r){
+  const amt=prPendingAmount();
+  if(amt==null||r.alpha!=null||r.epoch!==prPendingEpoch) return null;
+  const hide=typeof hideBal!=='undefined'&&hideBal;
+  const sym=typeof PENDING_ALPHA_SYMBOL!=='undefined'?PENDING_ALPHA_SYMBOL:'א';
+  const txt=hide?'••••':'+'+prNum(amt,4)+' '+sym+' pending';
+  return '<span class="text-yellow" title="'+esc('Combined pending alpha across all unpaid epochs. The relay does not split it by epoch.')+'">'+esc(txt)+'</span>';
+}
 function prRowHtml(r){
   const dash='<span class="text-gray">—</span>';
+  const pc=prPendingCell(r);
   return '<tr'+(r.rootStatus==='missed'?' class="miss"':'')+'><td>'+esc(r.epoch)+'</td>'+
     '<td class="text-gray">'+prDates(r)+'</td>'+
     '<td class="text-right">'+(r.points==null?dash:prNum(r.points,2))+'</td>'+
     '<td class="text-right">'+(r.sharePct==null?dash:prNum(r.sharePct,2)+'%')+'</td>'+
     '<td class="text-right text-mono">'+(r.servedBytes==null?dash:svBytes(r.servedBytes))+'</td>'+
-    '<td class="text-right text-green">'+(r.alpha==null?dash:prNum(r.alpha,4)+' '+SN25_SYMBOL)+'</td>'+
+    '<td class="text-right text-green">'+(r.alpha==null?(pc||dash):prNum(r.alpha,4)+' '+SN25_SYMBOL)+'</td>'+
     '<td class="text-right"'+(r.priceIntervalMs==null?'':' title="'+esc('Interval '+new Date(r.priceIntervalMs).toISOString())+'"')+'>'+
       (r.price==null?dash:'$'+prNum(r.price,4))+'</td>'+
     '<td class="text-right">'+(r.value==null?dash:'$'+prNum(r.value,2))+'</td>'+
@@ -4929,6 +4943,7 @@ function renderPayoutReport(){
   /* once painted, a closed section is repainted when it opens, not every tick */
   if(!pageVisible(tb)) return;
   const rows=prRows(D), s=prSummary(D,rows);
+  const fin=rows.find(r=>r.status==='finalizing'); prPendingEpoch=fin?fin.epoch:null;
   const set=(id,v)=>{ const el=document.getElementById(id); if(el) el.textContent=v; };
   set('pr-alpha-epochs',String(s.alphaEpochs));
   set('pr-alpha-epochs-sub','of '+s.epochs+' finalized');
@@ -4942,8 +4957,10 @@ function renderPayoutReport(){
 /* ---- end payout report ---- */
 const PENDING_ALPHA_SYMBOL='א';
 var pendingPayout=null, pendingPayoutAt=0, pendingPayoutAttempt=0, pendingPayoutLoading=false;
+/* the combined pending alpha, or null when it is unknown, zero or older than 30 minutes */
+function pendingAmountNow(){ return (pendingPayout&&pendingPayout>0&&Date.now()-pendingPayoutAt<=1800000)?pendingPayout:null; }
 function renderPendingCards(){
-  const valid=pendingPayout && Date.now()-pendingPayoutAt<=1800000 && pendingPayout>0;
+  const valid=pendingAmountNow()!=null;
   ['served-top','pr-cards'].forEach(id=>{
     const parent=document.getElementById(id); if(!parent) return;
     const old=parent.querySelector('.pending-payout-card'); if(old) old.remove();
@@ -4957,6 +4974,7 @@ function renderPendingCards(){
     card.querySelector('.value').textContent=amount; card.querySelector('.pending-value').textContent=value;
     parent.appendChild(card);
   });
+  if(typeof renderPayoutReport==='function') renderPayoutReport();
 }
 async function refreshPendingPayout(){
   const now=Date.now(); if(pendingPayoutLoading||now-pendingPayoutAttempt<300000) { renderPendingCards(); return; }

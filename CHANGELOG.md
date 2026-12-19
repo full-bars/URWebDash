@@ -10,6 +10,7 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ### Changed
 
+- Show the combined pending alpha in yellow in the Alpha cell of the finalizing epoch's row in the Payout Report. The relay reports one amount for all unpaid epochs, so the row's tooltip says it is not split by epoch. Hide balances masks it, and it is hidden when unknown, zero or older than 30 minutes. Exports leave it out.
 - Keep a row in the Payout Report for an epoch that the root watch tracks but the coordinator's epoch list omits (for example an epoch that missed its root and is paid with a later root). Its served traffic shows the last running figure the server sent during that epoch (when the dashboard stored one); points, share and alpha show a dash until the coordinator reports them. Its status reads "awaiting payout", and a note under the table says which later root it rides on.
 - Show the Hebrew aleph (א) as the SN25 alpha symbol.
 - Move Legacy Payouts to the end of the sidebar.
