@@ -10,6 +10,7 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ### Changed
 
+- Keep a row in the Payout Report for an epoch that the root watch tracks but the coordinator's epoch list omits (for example an epoch that missed its root and is paid with a later root). Its amounts show a dash, its status reads "awaiting payout", and a note under the table says which later root it rides on.
 - Show the Hebrew aleph (א) as the SN25 alpha symbol.
 - Move Legacy Payouts to the end of the sidebar.
 

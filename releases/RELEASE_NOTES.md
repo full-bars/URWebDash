@@ -5,6 +5,7 @@ I added pending payout cards and updated the dashboard navigation.
 - Data Stats and Payout Report show the combined pending SN25 alpha while the amount is positive. The cards show its value in your selected currency when a price is available. Hide balances masks both amounts. The cards disappear if the data is unreadable or more than 30 minutes old.
 - The SN25 alpha symbol is now the Hebrew aleph (א). Labels still say alpha.
 - Legacy Payouts is now the last item in the sidebar.
+- The Payout Report keeps a row for an epoch that the coordinator does not list on its own. This happens when an epoch misses its root and is paid with a later root. The row shows dashes and "awaiting payout", and a note under the table says which root pays it.
 
 ### Upgrade notes
 

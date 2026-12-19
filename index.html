@@ -1304,6 +1304,7 @@ const SN25_SYMBOL="\u200e\u05D0"; // LRM keeps the symbol after numbers in left-
       <th class="text-right">Price when reported</th><th class="text-right">Value when reported</th>
       <th>Settlement</th><th>Status</th><th>Root</th></tr></thead>
       <tbody id="pr-table"></tbody></table></div>
+    <div class="sub" id="pr-gap-note" hidden></div>
     <div class="sub">Price is the alpha price at the end of the newest completed interval when the amount first appeared, not the exact on-chain payout price. Older epochs have no stored price, and neither has an epoch first seen when the newest stored interval ended more than two hours earlier.</div>
     <div class="chart-container pa-card">
       <div class="toolbar"><span class="chart-title">Price archive</span>
@@ -4790,7 +4791,34 @@ function prRows(D_,rw_){
     points:null, sharePct:null, servedBytes:num(p.servedBytes), alpha:null,
     price:null, priceIntervalMs:null, priceFetchedMs:null, value:null,
     settlement:null, status:'finalizing'}));
+  /* An epoch the root watch tracks but the coordinator's epoch list omits, inside
+     the range of listed epochs. Its row is shown with every amount empty (the
+     coordinator has not reported it) so the table has no silent gap. */
+  if(rows.length){
+    const lo=Math.min.apply(null,rows.map(r=>r.epoch)), hi=Math.max.apply(null,rows.map(r=>r.epoch));
+    Object.keys(rwMap).map(Number).sort((a,b)=>a-b).forEach(n=>{
+      if(n<lo||n>hi||rows.some(r=>r.epoch===n)) return;
+      const g=withRoot({epoch:n, startMillis:null, endMillis:null, points:null, sharePct:null, servedBytes:null, alpha:null,
+        price:null, priceIntervalMs:null, priceFetchedMs:null, value:null, settlement:null, status:'awaiting payout'});
+      g.gap=true; rows.push(g);
+    });
+  }
   return rows.sort((a,b)=>b.epoch-a.epoch);
+}
+/* Plain-language note for the rows above: which epochs the coordinator does not
+   list, and which later filed root they ride on when the root watch says so. */
+function prGapNote(rows){
+  const gaps=rows.filter(r=>r.gap);
+  if(!gaps.length) return '';
+  return gaps.map(g=>{
+    const later=rows.filter(r=>r.epoch>g.epoch&&r.rootStatus==='committed').map(r=>r.epoch).sort((a,b)=>a-b)[0];
+    const head='Epoch '+g.epoch+' is not missing. The coordinator\u2019s epoch list does not show it as its own row, so its points, share, served data and alpha appear as dashes here. ';
+    if(g.rootStatus==='covered'||g.rootStatus==='missed'){
+      return head+'It did not get a root of its own'+(later!=null?', so its payout is paid together with the epoch '+later+' root':', so its payout is paid together with a later root')+
+        '. Its amounts are reported when that root finalizes and the coordinator updates.';
+    }
+    return head+'The root watch tracks it, but its payout state is not final yet.';
+  }).join(' ');
 }
 function prSummary(D_,rows){
   const withAlpha=rows.filter(r=>r.alpha!=null);
@@ -4902,6 +4930,7 @@ function renderPayoutReport(){
   set('pr-alpha-total',s.alphaTotal==null?'—':prNum(s.alphaTotal,4)+' '+SN25_SYMBOL);
   set('pr-points',prNum(s.points,2));
   set('pr-info',rows.length?rows.length+' epochs, newest first':'No epochs reported yet.');
+  const gn=document.getElementById('pr-gap-note'); if(gn){ const t=prGapNote(rows); gn.textContent=t; gn.hidden=!t; }
   setHTML(tb, rows.length?rows.map(prRowHtml).join(''):
     '<tr><td colspan="11" class="text-gray">No epochs reported yet.</td></tr>');
 }

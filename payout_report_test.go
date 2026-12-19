@@ -284,5 +284,37 @@ assert(trs[5].startsWith('<tr>') && !trs[5].includes('miss') && trs[5].includes(
 assert(trs[6].includes('rw-pill rw-st-committed">Filed</span>') && !trs[6].includes('pr-root-sub'), 'committed without commit_block: ' + trs[6]);
 /* epoch 2 unlisted -> empty Root cell, no pill */
 assert(trs[7].startsWith('<tr>') && trs[7].endsWith('>finalized</td><td></td></tr>'), 'unlisted epoch must have empty Root cell: ' + trs[7]);
+assert(!els['pr-gap-note'].textContent && els['pr-gap-note'].hidden === true, 'no gap: the note must be empty and hidden: ' + els['pr-gap-note'].textContent);
+
+/* an epoch the root watch tracks but the coordinator does not list keeps its row, with dashes and a plain explanation */
+D = {
+  served: {pending: null},
+  epochs: [
+    {epoch: 10, points: 100, shareBps: 70, alpha: 5, settlement: 'v2', servedBytes: 3000, finalized: 1},
+    {epoch: 8, points: 1204, shareBps: 62, alpha: 12.8, settlement: 'v2', servedBytes: 2000, finalized: 1},
+    {epoch: 7, points: 1150, shareBps: 60, alpha: 1.05, settlement: 'v2', servedBytes: 1800, finalized: 1}
+  ],
+  points: {total: 2454, epochsFinalized: 3}
+};
+rwData = {epochs: [
+  {epoch: 10, state: 'committed', due_block: 9752428, commit_block: 9751372},
+  {epoch: 9, state: 'covered', due_block: 9701228},
+  {epoch: 8, state: 'committed', due_block: 9651628, commit_block: 9650447},
+  {epoch: 7, state: 'covered', due_block: 9601228}
+]};
+const gapRows = prRows(D);
+assert(gapRows.map(r => r.epoch).join() === '10,9,8,7', 'gap row missing: ' + gapRows.map(r => r.epoch).join());
+assert(gapRows[1].gap === true && gapRows[1].points === null && gapRows[1].alpha === null && gapRows[1].status === 'awaiting payout', 'gap row values: ' + JSON.stringify(gapRows[1]));
+const gapRec = prRecord(gapRows[1]);
+assert(gapRec.alpha === null && gapRec.points === null && gapRec.root_status === 'covered', 'gap export: ' + JSON.stringify(gapRec));
+renderPayoutReport();
+const gapTrs = els['pr-table'].innerHTML.match(/<tr[^>]*>.*?<\/tr>/g) || [];
+assert(gapTrs.length === 4 && gapTrs[1].includes('<td>9</td>') && gapTrs[1].includes('awaiting payout') && gapTrs[1].includes('Paid with a later root'), 'gap row html: ' + gapTrs[1]);
+const gapNote = els['pr-gap-note'].textContent;
+assert(els['pr-gap-note'].hidden === false && gapNote.includes('Epoch 9 is not missing') && gapNote.includes('together with the epoch 10 root'), 'gap note: ' + gapNote);
+assert(!gapNote.includes('Epoch 8') && !gapNote.includes('Epoch 7'), 'note must name only the unlisted epoch: ' + gapNote);
+/* the epochs outside the listed range never get a row */
+rwData.epochs.push({epoch: 11, state: 'window_open', due_block: 1, blocks_left: 900}, {epoch: 1, state: 'committed', due_block: 1});
+assert(prRows(D).map(r => r.epoch).join() === '10,9,8,7', 'epochs outside the range got a row');
 `)
 }
