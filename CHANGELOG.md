@@ -7,6 +7,7 @@ All notable changes. Format loosely follows Keep a Changelog.
 ### Added
 
 - Show combined pending SN25 alpha on Data Stats and Payout Report when the amount is positive, with its value in the selected currency when a price is available. Hide unreadable data and data more than 30 minutes old; Hide balances masks the amounts.
+- Add a Pool column to the Payout Report. It shows the pool-wide funds added to each epoch, from `pool_notices.json`. Hide balances does not mask it, and unknown figures show a dash.
 
 ### Changed
 

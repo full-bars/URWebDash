@@ -1300,7 +1300,7 @@ const SN25_SYMBOL="\u200e\u05D0"; // LRM keeps the symbol after numbers in left-
       <button class="btn" type="button" onclick="prDownload('json')">&#11015; JSON</button></div>
     <div class="table-wrap"><table>
       <thead><tr><th>Epoch</th><th>Dates</th><th class="text-right">Points</th><th class="text-right">Share</th>
-      <th class="text-right">Served</th><th class="text-right">Alpha</th>
+      <th class="text-right">Served</th><th class="text-right">Alpha</th><th class="text-right">Pool</th>
       <th class="text-right">Price when reported</th><th class="text-right">Value when reported</th>
       <th>Settlement</th><th>Status</th><th>Root</th></tr></thead>
       <tbody id="pr-table"></tbody></table></div>
@@ -4922,15 +4922,48 @@ function prPendingCell(r){
   const txt=hide?'••••':'+'+prNum(amt,4)+' '+sym+' pending';
   return '<span class="text-yellow" title="'+esc('Combined pending alpha across all unpaid epochs. The relay does not split it by epoch.')+'">'+esc(txt)+'</span>';
 }
+/* Pool: the pool-wide funds added to an epoch, from D.poolNotices. This is public pool data,
+   so the Hide balances switch does not mask it. An unknown figure is a dash, never a zero. */
+function prPoolEntry(r){
+  const pn=typeof D!=='undefined'&&D?D.poolNotices:null;
+  const list=pn&&Array.isArray(pn.epochs)?pn.epochs:[];
+  return list.find(e=>e.epoch===r.epoch)||null;
+}
+function prPoolCell(r){
+  const dash='<span class="text-gray">—</span>';
+  const e=prPoolEntry(r);
+  if(!e) return dash;
+  const confirmed=e.assignment_state==='confirmed';
+  const assigned=Number(e.assigned_alpha)||0;
+  if(e.capture_alpha==null){
+    if(e.assignment_state==='scheduled') return dash+'<div class="text-yellow">'+esc('Scheduled +'+prNum(assigned,2))+'</div>';
+    return dash;
+  }
+  const total=Number(e.capture_alpha)+(confirmed?assigned:0);
+  let html='<div>'+esc(prNum(total,2)+' '+SN25_SYMBOL)+'</div>';
+  if(confirmed&&assigned>0) html+='<div class="text-yellow">'+esc('+ added '+prNum(assigned,2))+'</div>';
+  return html;
+}
+function prPoolTitle(e){
+  const lines=['Pool-wide funds added to this epoch. This is not your payout.'];
+  if(e.capture_alpha!=null) lines.push('Captured at close: '+prNum(e.capture_alpha,2)+' '+SN25_SYMBOL);
+  const prefix=e.assignment_state==='scheduled'?'Scheduled, not confirmed: ':'';
+  (e.components||[]).forEach(c=>lines.push(prefix+'Added: '+c.kind+': '+prNum(c.alpha,2)+' '+SN25_SYMBOL));
+  if(e.locked_deposit_alpha) lines.push('Operator demand deposit: '+prNum(e.locked_deposit_alpha,2)+' '+SN25_SYMBOL+', locked as conviction, not added to the payout pool.');
+  if(e.note) lines.push(e.note);
+  return esc(lines.join('\n'));
+}
 function prRowHtml(r){
   const dash='<span class="text-gray">—</span>';
   const pc=prPendingCell(r);
+  const pe=prPoolEntry(r);
   return '<tr'+(r.rootStatus==='missed'?' class="miss"':'')+'><td>'+esc(r.epoch)+'</td>'+
     '<td class="text-gray">'+prDates(r)+'</td>'+
     '<td class="text-right">'+(r.points==null?dash:prNum(r.points,2))+'</td>'+
     '<td class="text-right">'+(r.sharePct==null?dash:prNum(r.sharePct,2)+'%')+'</td>'+
     '<td class="text-right text-mono">'+(r.servedBytes==null?dash:svBytes(r.servedBytes))+'</td>'+
     '<td class="text-right text-green">'+(r.alpha==null?(pc||dash):prNum(r.alpha,4)+' '+SN25_SYMBOL)+'</td>'+
+    '<td class="text-right"'+(pe?' title="'+prPoolTitle(pe)+'"':'')+'>'+prPoolCell(r)+'</td>'+
     '<td class="text-right"'+(r.priceIntervalMs==null?'':' title="'+esc('Interval '+new Date(r.priceIntervalMs).toISOString())+'"')+'>'+
       (r.price==null?dash:'$'+prNum(r.price,4))+'</td>'+
     '<td class="text-right">'+(r.value==null?dash:'$'+prNum(r.value,2))+'</td>'+
@@ -4952,7 +4985,7 @@ function renderPayoutReport(){
   set('pr-info',rows.length?rows.length+' epochs, newest first':'No epochs reported yet.');
   const gn=document.getElementById('pr-gap-note'); if(gn){ const t=prGapNote(rows); gn.textContent=t; gn.hidden=!t; }
   setHTML(tb, rows.length?rows.map(prRowHtml).join(''):
-    '<tr><td colspan="11" class="text-gray">No epochs reported yet.</td></tr>');
+    '<tr><td colspan="12" class="text-gray">No epochs reported yet.</td></tr>');
 }
 /* ---- end payout report ---- */
 const PENDING_ALPHA_SYMBOL='א';

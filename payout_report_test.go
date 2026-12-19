@@ -22,6 +22,7 @@ func TestIndexHTML_PayoutReportWiring(t *testing.T) {
 		`onclick="prDownload('csv')"`,
 		`onclick="prDownload('json')"`,
 		`<th>Status</th><th>Root</th>`,
+		`<th class="text-right">Alpha</th><th class="text-right">Pool</th>`,
 	} {
 		if strings.Count(indexHTML, want) != 1 {
 			t.Errorf("index.html: want exactly one %q", want)
@@ -173,7 +174,10 @@ assert((html.match(/>finalized</g) || []).length === 2, 'want two finalized cell
 assert(html.includes('SETTLED, &quot;X&quot;') && !html.includes('SETTLED, "X"'), 'settlement not escaped');
 assert(html.includes('1.5000 \u200e\u05D0') && !html.includes('0.0000'), 'alpha cell: ' + html);
 assert(html.includes('>$0.5000</td>') && html.includes('>$0.75</td>') && html.includes('title="Interval ' + iso(1700000000000) + '"'), 'price cells: ' + html);
-assert((html.match(/<td class="text-right"><span class="text-gray">—<\/span><\/td>/g) || []).length === 6, 'null price cells must be dashes: ' + html);
+/* only the Price and Value columns (cells 7 and 8, after the Pool column): the Pool cell has its own dashes */
+const priceValueDashes = (html.match(/<tr>[\s\S]*?<\/tr>/g) || []).reduce((n, row) =>
+  n + (row.match(/<td[^>]*>[\s\S]*?<\/td>/g) || []).slice(7, 9).filter(c => c === '<td class="text-right"><span class="text-gray">—</span></td>').length, 0);
+assert(priceValueDashes === 4, 'null price and value cells must be dashes: ' + html);
 assert(els['pr-alpha-epochs'].textContent === '1' && els['pr-alpha-epochs-sub'].textContent === 'of 2 finalized', 'alpha epochs card');
 assert(els['pr-alpha-total'].textContent === '1.5000 \u200e\u05D0', 'alpha total card: ' + els['pr-alpha-total'].textContent);
 
@@ -213,7 +217,7 @@ assert(prWrites === 1 && prHtml.includes('SETTLED_13'), 'reopening the section d
 D = {epochs: [], served: {pending: null}, points: {}};
 renderPayoutReport();
 assert(els['pr-table'].innerHTML.includes('No epochs reported yet.') && els['pr-alpha-total'].textContent === '—' && els['pr-points'].textContent === '—', 'empty state');
-assert(els['pr-table'].innerHTML.includes('colspan="11"'), 'empty state colspan must match 11 columns: ' + els['pr-table'].innerHTML);
+assert(els['pr-table'].innerHTML.includes('colspan="12"'), 'empty state colspan must match 12 columns: ' + els['pr-table'].innerHTML);
 
 /* rootwatch join: Root column pills, red miss row, exports, and unlisted empty cells */
 const origFields = ['epoch','start','end','points','share_pct','served_bytes','alpha',
@@ -342,5 +346,49 @@ globalThis.hideBal = true; renderPayoutReport();
 assert(pendCell().includes('••••') && !pendCell().includes('549'), 'hide balances masks it: ' + pendCell());
 globalThis.hideBal = false; globalThis.pendingPayoutAt = Date.now() - 1800001; renderPayoutReport();
 assert(!pendCell().includes('pending</span>'), 'stale pending amount must be hidden: ' + pendCell());
+
+/* the Pool column: pool-wide funds per epoch from D.poolNotices, a dash when unknown */
+globalThis.hideBal = false; globalThis.pendingPayout = 0; globalThis.pendingPayoutAt = 0;
+D = {
+  served: {pending: null},
+  epochs: [
+    {epoch: 10, points: 50, shareBps: 10, alpha: 4, settlement: 'v2', servedBytes: 100, finalized: 1},
+    {epoch: 9, points: 60, shareBps: 11, alpha: 5, settlement: 'v2', servedBytes: 200, finalized: 1},
+    {epoch: 8, points: 1204, shareBps: 62, alpha: 12.8, settlement: 'v2', servedBytes: 2000, finalized: 1},
+    {epoch: 7, points: 1150, shareBps: 60, alpha: 1.05, settlement: 'v2', servedBytes: 1800, finalized: 1},
+    {epoch: 6, points: 900, shareBps: 50, alpha: 1.0, settlement: 'v2', servedBytes: 1500, finalized: 1}
+  ],
+  points: {total: 4000, epochsFinalized: 5},
+  poolNotices: {epochs: [
+    {epoch: 10, capture_alpha: null, assignment_state: 'scheduled', assigned_alpha: '4442.89', components: [
+      {kind: 'make-up for epoch 10', alpha: '3000'}, {kind: 'share', alpha: '725.60'}, {kind: 'epoch 8 share', alpha: '717.29'}], note: 'Scheduled by the operator.'},
+    {epoch: 9, capture_alpha: null, assignment_state: 'none', assigned_alpha: '0', components: [], locked_deposit_alpha: '3000', note: 'Epoch 9 note.'},
+    {epoch: 8, capture_alpha: '750.65', assignment_state: 'confirmed', assigned_alpha: '15406.57', components: [
+      {kind: 'make-up for epoch 7', alpha: '3000'}, {kind: 'epoch 3 funding', alpha: '4132.72'}], note: 'Epoch 8 note.'},
+    {epoch: 7, capture_alpha: '175.65', assignment_state: 'none', assigned_alpha: '0', components: [], note: ''}
+  ]}
+};
+renderPayoutReport();
+const poolRow = n => (els['pr-table'].innerHTML.match(/<tr[^>]*>[\s\S]*?<\/tr>/g) || []).find(t => t.includes('<td>' + n + '</td>')) || '';
+/* the Pool cell is the seventh cell, right after Alpha */
+const poolCellOf = n => (poolRow(n).match(/<td[^>]*>[\s\S]*?<\/td>/g) || [])[6] || '';
+assert((poolRow(8).match(/<td[^>]*>[\s\S]*?<\/td>/g) || []).length === 12, 'rows must have 12 cells: ' + poolRow(8));
+assert(poolCellOf(8).includes('16,157.22') && poolCellOf(8).includes('<div class="text-yellow">+ added 15,406.57</div>'), 'epoch 8 pool cell: ' + poolCellOf(8));
+assert(poolCellOf(8).includes('text-right') && poolCellOf(8).includes('Captured at close: 750.65'), 'epoch 8 pool cell tooltip: ' + poolCellOf(8));
+assert(poolCellOf(7).includes('175.65') && !poolCellOf(7).includes('text-yellow'), 'epoch 7 pool cell: ' + poolCellOf(7));
+assert(poolCellOf(9).includes('<span class="text-gray">—</span>') && !poolCellOf(9).includes('text-yellow') && poolCellOf(9).includes('locked as conviction'), 'epoch 9 pool cell: ' + poolCellOf(9));
+assert(poolCellOf(10).includes('<span class="text-gray">—</span>') && poolCellOf(10).includes('<div class="text-yellow">Scheduled +4,442.89</div>'), 'epoch 10 pool cell: ' + poolCellOf(10));
+assert(poolCellOf(10).includes('Scheduled, not confirmed: Added: make-up for epoch 10: 3,000.00'), 'scheduled tooltip prefix: ' + poolCellOf(10));
+assert(poolCellOf(6).includes('<span class="text-gray">—</span>') && !poolCellOf(6).includes('title='), 'epoch without an entry must be a bare dash: ' + poolCellOf(6));
+/* Hide balances does not mask the pool figures */
+const poolBefore = [8, 7, 9, 10].map(poolCellOf).join('|');
+globalThis.hideBal = true; renderPayoutReport();
+assert([8, 7, 9, 10].map(poolCellOf).join('|') === poolBefore, 'hide balances must not change the pool cells');
+globalThis.hideBal = false; renderPayoutReport();
+/* exports carry no pool figures */
+const poolCsv = prCsv(prRows(D)), poolJson = prJson(prRows(D));
+for (const v of ['16157', '15406', '4442', '175.65', 'locked as conviction', 'Captured at close']) {
+  assert(!poolCsv.includes(v) && !poolJson.includes(v), 'exports must not carry pool figure ' + v);
+}
 `)
 }

@@ -2,6 +2,7 @@
 
 This release adds pending payout cards and keeps epochs that the coordinator does not list in the Payout Report.
 
+- The Payout Report has a Pool column. It shows the pool-wide funds added to each epoch. Hide balances does not mask it. Unknown figures show a dash.
 - Data Stats and Payout Report show the combined pending SN25 alpha while the amount is positive. The cards show its value in your selected currency when a price is available. Hide balances masks both amounts. The cards disappear if the data is unreadable or more than 30 minutes old.
 - The SN25 alpha symbol is now the Hebrew aleph (א). Labels still say alpha.
 - Legacy Payouts is now the last item in the sidebar.

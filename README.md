@@ -291,6 +291,10 @@ The Payout Report table also joins the shared `/api/rootwatch` data by epoch in 
 
 The table also keeps a row for an epoch that the root watch tracks, or that the server sent running bytes for, but that the coordinator's `/account/epochs` does not list (for example an epoch that missed its root and is paid with a later root). The row shows the last running served figure the server sent for that epoch and its dates when the dashboard stored them. Points, share and alpha show a dash until the coordinator reports them, the status reads `awaiting payout`, and a note under the table says which later filed root pays it. Epochs outside the range of listed epochs get no such row.
 
+The Payout Report has a `Pool` column after `Alpha`. It shows the pool-wide funds added to each epoch's payout pool. This is public pool data, not your payout, so Hide balances does not mask it. A dash means the figure is unknown, never zero. The column is not part of the CSV or JSON exports.
+
+The figures come from `pool_notices.json` in the repo root. Each epoch lists the notice it came from. The file is embedded in the binary, so a change needs a rebuild. To update an epoch, copy its `capture_alpha`, `assignment_state`, `assigned_alpha` and `components` from the notice. The components must add up to `assigned_alpha`, within 0.02. `go test` checks this rule and the file format.
+
 ### Served bytes
 
 Provider payouts in USDC ended on 2026-11-13, so `unpaid_bytes_provided` is always 0.
