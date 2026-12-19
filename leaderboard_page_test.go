@@ -42,7 +42,7 @@ func TestIndexHTML_LeaderboardWiring(t *testing.T) {
 			t.Errorf("leaderboard section mentions %q", banned)
 		}
 	}
-	code := sliceBetween(t, indexHTML, "/* ---- leaderboard helpers ---- */", "/* ---- payout report ---- */")
+	code := sliceBetween(t, indexHTML, "/* ---- leaderboard helpers ---- */", "/* ---- end leaderboard page ---- */")
 	if strings.Contains(code, "token") && strings.Contains(code, "Authorization") {
 		t.Error("the browser code must never build an Authorization header")
 	}
