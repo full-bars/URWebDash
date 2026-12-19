@@ -139,6 +139,14 @@ const dim = lbProtocolRow({position:2,name:'b',measurable:false});
 assert(dim.includes('lb-dim') && dim.includes('Not measurable yet'), 'dimmed unmeasurable row');
 assert(lbPointsName({anonymous:true}) === 'Anonymous network' && lbPointsName({network_name:'Alpha'}) === 'Alpha', 'points names');
 assert(lbDataRow({network_name:'<b>x</b>',net_mib_count:2.5},0).includes('&lt;b&gt;'), 'data name escaped');
+/* data is shown in the dashboard's decimal units, from the coordinator's MiB */
+assert(lbData(35693324) === '37.43 TB', 'tib-scale ' + lbData(35693324));
+assert(lbData(1666125) === '1.75 TB' && lbData(793482.1) === '832.03 GB', 'tb and gb ' + lbData(1666125) + ' ' + lbData(793482.1));
+assert(lbData(0.5) === '524 kB' && lbData(3) === '3.1 MB', 'small ' + lbData(0.5) + ' ' + lbData(3));
+assert(lbData(2e9) === '2.10 PB', 'pb ' + lbData(2e9));
+assert(lbData(null) === '-' && lbData(-1) === '-' && lbData(NaN) === '-', 'unknown stays a dash');
+assert(lbNum(3458.664,1) === '3,458.7' && lbNum(1234567,0) === '1,234,567', 'thousands separators');
+assert(lbDataRow({network_name:'a',net_mib_count:35693324},0).includes('37.43 TB'), 'data row uses the unit');
 `)
 }
 
