@@ -289,6 +289,8 @@ Discord alert state is persisted to `rootwatch_notified.json` in `URWEBDASH_HOME
 
 The Payout Report table also joins the shared `/api/rootwatch` data by epoch in a `Root` column after `Status` (marking missed rows with a red left edge and leaving unlisted epochs blank). Payout Report CSV and JSON exports append `root_status` and `root_due_block` at the end of each epoch record, leaving both empty when the watcher has no data for that epoch.
 
+The table also keeps a row for an epoch that the root watch tracks, or that the server sent running bytes for, but that the coordinator's `/account/epochs` does not list (for example an epoch that missed its root and is paid with a later root). The row shows the last running served figure the server sent for that epoch and its dates when the dashboard stored them. Points, share and alpha show a dash until the coordinator reports them, the status reads `awaiting payout`, and a note under the table says which later filed root pays it. Epochs outside the range of listed epochs get no such row.
+
 ### Served bytes
 
 Provider payouts in USDC ended on 2026-11-13, so `unpaid_bytes_provided` is always 0.
@@ -335,7 +337,7 @@ says which time the traffic is counted through.
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/served` | Newest sample, up to 15 days of intervals (subject to a 5,000-sample cap), the total and the weekly series |
+| `GET /api/served` | Newest sample, up to 15 days of intervals (subject to a 5,000-sample cap), the total, the weekly series, the closed epoch that is not finalized yet (`pending`) and older epochs the coordinator never listed (`unlisted`, last running figure each) |
 | `GET /api/alert-sample` | The latest real interval, for the alert examples |
 | `GET`, `POST /api/timezone` | The zone alerts are written in. The page sets it |
 

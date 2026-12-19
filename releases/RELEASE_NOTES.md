@@ -1,6 +1,6 @@
-# Unreleased
+# v0.0.36
 
-I added pending payout cards and updated the dashboard navigation.
+This release adds pending payout cards and keeps epochs that the coordinator does not list in the Payout Report.
 
 - Data Stats and Payout Report show the combined pending SN25 alpha while the amount is positive. The cards show its value in your selected currency when a price is available. Hide balances masks both amounts. The cards disappear if the data is unreadable or more than 30 minutes old.
 - The SN25 alpha symbol is now the Hebrew aleph (א). Labels still say alpha.
