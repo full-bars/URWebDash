@@ -1,18 +1,12 @@
-# Unreleased
-
-This update adds a Leaderboard page and a UID badge for head-tier networks.
-
-- The Leaderboard page has three tabs: Protocol, Points and Data. Each tab loads when you open it.
-- Protocol shows each network's projected score, margin, trend and status. It also shows your own status and a 90-day rank chart.
-- Points shows the points, blocks and streak rankings. A name appears only when the network opted in.
-- Data lists public earners by MiB served.
-- A `UID <n>` badge shows after the network name when the server reports the network as bound and in the head tier. A UID of 0 shows as `UID 0`. Hide balances does not mask the badge.
-- Private network names are dropped on the server. The dashboard token never reaches the browser.
-
 # v0.0.36
 
-This release adds pending payout cards and keeps epochs that the coordinator does not list in the Payout Report.
+This release adds a Leaderboard page and a UID badge for head-tier networks. It also adds pending payout cards and keeps epochs that the coordinator does not list in the Payout Report.
 
+- The Leaderboard page has three tabs: Protocol, Points and Data. It follows the mobile app's layout and colors. Each tab loads when you open it.
+- Protocol shows your standing: position, projected, margin to the Top 200 line, trend and a 90-day rank chart. It lists networks by projected score with the Top 200 line between the last head seat and the next.
+- A Head tier status card lists what the server reports about your network: top 200 or not, estimated rank and score, whether the validator can measure it, eligibility, binding and the settlement epoch.
+- Points lists points, blocks and streak. A name appears only when the network opted in. Data lists public earners in GB and TB.
+- A `UID <n>` badge shows after the network name when the server reports the network as bound and in the head tier. Hide balances masks your rank and score, not the badge. Private names never leave the server, and the dashboard token never reaches the browser.
 - The Payout Report has a Pool column. It shows the pool-wide funds added to each epoch. Hide balances does not mask it. Unknown figures show a dash. An addition that is announced but not confirmed shows as Scheduled.
 - Data Stats and Payout Report show the combined pending SN25 alpha while the amount is positive. The cards show its value in your selected currency when a price is available. Hide balances masks both amounts. The cards disappear if the data is unreadable or more than 30 minutes old.
 - The Payout Report table now fits the page width. Headers and the Root column wrap, so the sideways scrollbar is gone on a normal desktop window.
@@ -23,7 +17,7 @@ This release adds pending payout cards and keeps epochs that the coordinator doe
 
 ### Upgrade notes
 
-- The pending cards use the existing URnetwork session. No separate setting is needed. Follow the install or update instructions above for your installation.
+- The pending cards and the Leaderboard use the existing URnetwork session. No separate setting is needed. A token that the coordinator does not accept as a network leaves the personal parts of the page empty. Follow the install or update instructions above for your installation.
 
 # v0.0.35
 

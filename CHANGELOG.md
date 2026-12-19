@@ -2,25 +2,14 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
-## Unreleased
+## v0.0.36 - 2026-12-19
 
 ### Added
 
-- Add a Leaderboard page with Protocol, Points and Data tabs. Protocol shows projected rank, margin, trend and status for each network. It also shows your own status and a 90-day rank chart. Points shows points, blocks and streak rankings. Data lists public earners by MiB served.
-- Show a `UID <n>` badge after the network name in the hero and the Data Statistics header. The badge shows only when the server reports the network as bound and in the head tier. Hide balances does not mask it.
-- Add `GET /api/leaderboard/head`, which returns the head-tier and binding status. The dashboard token stays on the server.
-- Add a Head tier status card to the Protocol tab: top-200 standing, estimated rank, score and the last network's score inside, measurability and its reason, eligibility, binding and UID, and the settlement epoch.
-- Lay the Protocol tab out like the mobile app: a standing card with a labelled rank chart and ranked rows with the Top 200 line.
-
-### Fixed
-
-- Fix the head endpoint answering 502 for every real answer, so the UID badge never showed. The server sends `claim_prompt` as a boolean.
-- Show data served in GB and TB, and group digits, on the Leaderboard page.
-
-## v0.0.36 - 2026-12-18
-
-### Added
-
+- Add a Leaderboard page with Protocol, Points and Data tabs, laid out like the mobile app and in its colors. Protocol has a standing card (position, projected, margin to the Top 200 line, trend, a labelled 90-day rank chart, prefix counts), then ranked rows with the Top 200 line. Points shows points, blocks and streak rankings. Data lists public earners by data served, in GB and TB. Private names stay on the server and the dashboard token never reaches the browser.
+- Add a Head tier status card to the Protocol tab: top-200 standing, estimated rank and score, the score of the last network inside, measurability and its reason, eligibility, binding and UID, and the settlement epoch. Hide balances masks the rank and score.
+- Show a `UID <n>` badge after the network name in the hero and the Data Statistics header. The badge shows only when the server reports the network as bound and in the head tier. A UID of 0 shows as `UID 0`. Hide balances does not mask it.
+- Add `GET /api/leaderboard/protocol`, `/protocol/me`, `/head`, `/points` and `/data`. They relay the coordinator's answers, cache them for five minutes and drop private fields.
 - Show combined pending SN25 alpha on Data Stats and Payout Report when the amount is positive, with its value in the selected currency when a price is available. Hide unreadable data and data more than 30 minutes old; Hide balances masks the amounts.
 - Add a Pool column to the Payout Report. It shows the pool-wide funds added to each epoch, from `pool_notices.json`. Hide balances does not mask it, and unknown figures show a dash. An addition that is announced but not confirmed shows as `Scheduled`, and a locked operator deposit is explained in the tooltip only.
 
