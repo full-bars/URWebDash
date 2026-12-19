@@ -62,7 +62,13 @@ var (
 	rootwatchSelectorRoots      = keccakSelectorHex("roots(uint256,uint256)")
 	rootwatchSelectorPending    = keccakSelectorHex("pending(uint256)")
 	rootwatchSelectorLastFunded = keccakSelectorHex("lastFundedEpoch(uint256)")
+	rootwatchSelectorFundedThru = keccakSelectorHex("fundedThrough(uint256,uint256)")
+	rootwatchSelectorPools      = keccakSelectorHex("pools(uint256)")
 )
+
+// rootwatchFundingWindow is how many of the newest funded epochs get a
+// fundedThrough read in each poll.
+const rootwatchFundingWindow uint64 = 16
 
 func keccak256Hex(sig string) string {
 	h := sha3.NewLegacyKeccak256()
@@ -210,6 +216,26 @@ type rootwatchEpochStatus struct {
 	Reason         string   `json:"reason,omitempty"`
 }
 
+// rootwatchFundingEpoch is one epoch of the pool's chain funding. Cumulative
+// is the fundedThrough snapshot for the epoch. Added is the rao difference from
+// the snapshot of the epoch before. Nil means unknown, never zero.
+type rootwatchFundingEpoch struct {
+	Epoch      uint64  `json:"epoch"`
+	Cumulative *string `json:"cumulative"`
+	Added      *string `json:"added"`
+	AddedAlpha *string `json:"addedAlpha"`
+}
+
+// rootwatchPoolFunding is the chain read of the pool's funding. Amounts are
+// decimal rao strings. Block is the head block of the poll that read them.
+type rootwatchPoolFunding struct {
+	Source string                  `json:"source"`
+	Block  uint64                  `json:"block"`
+	ReadAt int64                   `json:"readAt"`
+	Stale  bool                    `json:"stale,omitempty"`
+	Epochs []rootwatchFundingEpoch `json:"epochs"`
+}
+
 type rootwatchSnapshot struct {
 	ChainID         uint64                 `json:"chain_id"`
 	VaultAddress    string                 `json:"vault_address"`
@@ -221,6 +247,7 @@ type rootwatchSnapshot struct {
 	LastRootEpoch   *uint64                `json:"last_root_epoch"`
 	LastFundedEpoch *uint64                `json:"last_funded_epoch,omitempty"`
 	Pending         *rootwatchPending      `json:"pending,omitempty"`
+	PoolFunding     *rootwatchPoolFunding  `json:"poolFunding,omitempty"`
 	CurrentEpoch    uint64                 `json:"current_epoch"`
 	LatestClosed    *rootwatchEpochStatus  `json:"latest_closed,omitempty"`
 	Epochs          []rootwatchEpochStatus `json:"epochs"`
@@ -315,6 +342,11 @@ func (w *rootWatcher) pollOnce(ctx context.Context) rootwatchSnapshot {
 		if err != nil {
 			cached.Error = err.Error()
 		}
+		if cached.PoolFunding != nil {
+			pf := *cached.PoolFunding
+			pf.Stale = true
+			cached.PoolFunding = &pf
+		}
 		w.latest = cached
 	} else {
 		w.latest = snap
@@ -405,6 +437,16 @@ func (w *rootWatcher) fetchSnapshot(ctx context.Context, checkedAt time.Time) (r
 	}
 	if pend, ok := w.rpcPendingFallback(ctx, w.cfg.PoolNoID); ok {
 		snap.Pending = &pend
+	}
+
+	// Pool funding is best-effort: it never changes stateKnown. When no funding
+	// read succeeds, the previous good block stays, marked stale.
+	if funding, ok := w.fetchPoolFunding(ctx, headBlock, snap.LastFundedEpoch); ok {
+		snap.PoolFunding = funding
+	} else if prev := w.previousPoolFunding(); prev != nil {
+		stale := *prev
+		stale.Stale = true
+		snap.PoolFunding = &stale
 	}
 
 	stateKnown := snap.RootCount != nil && snap.Pending != nil && (*snap.RootCount == 0 || snap.LastRootEpoch != nil)
@@ -956,6 +998,144 @@ func parseDataWordUint64(dataHex string, wordIdx int) (uint64, error) {
 		return 0, fmt.Errorf("data too short for word %d", wordIdx)
 	}
 	return parseHexUint64(s[start:end])
+}
+
+// parseDataWordBig decodes one 32-byte word of ABI return data as a uint256.
+func parseDataWordBig(dataHex string, wordIdx int) (*big.Int, error) {
+	s := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(dataHex), "0x"), "0X")
+	start := wordIdx * 64
+	end := start + 64
+	if len(s) < end {
+		return nil, fmt.Errorf("data too short for word %d", wordIdx)
+	}
+	b, err := hex.DecodeString(s[start:end])
+	if err != nil {
+		return nil, err
+	}
+	return new(big.Int).SetBytes(b), nil
+}
+
+// rpcFundedThroughFallback reads fundedThrough(noID, epoch) at latest. It returns
+// nil when every endpoint fails.
+func (w *rootWatcher) rpcFundedThroughFallback(ctx context.Context, noID, epoch uint64) *big.Int {
+	data := rootwatchSelectorFundedThru + encodeUint256Word(noID) + encodeUint256Word(epoch)
+	callObj := map[string]string{
+		"to":   w.cfg.VaultAddress,
+		"data": data,
+	}
+	for _, ep := range w.cfg.RPCEndpoints {
+		var resHex string
+		if err := w.rpcCall(ctx, ep, "eth_call", []any{callObj, "latest"}, &resHex); err != nil {
+			continue
+		}
+		if v, err := parseDataWordBig(resHex, 0); err == nil {
+			return v
+		}
+	}
+	return nil
+}
+
+// rpcPoolFirstEpochFallback reads firstEpoch from pools(noID). Its struct is
+// (bytes32 hotkey, uint64 firstEpoch, bool registered), so firstEpoch is word 1.
+func (w *rootWatcher) rpcPoolFirstEpochFallback(ctx context.Context, noID uint64) (uint64, bool) {
+	data := rootwatchSelectorPools + encodeUint256Word(noID)
+	callObj := map[string]string{
+		"to":   w.cfg.VaultAddress,
+		"data": data,
+	}
+	for _, ep := range w.cfg.RPCEndpoints {
+		var resHex string
+		if err := w.rpcCall(ctx, ep, "eth_call", []any{callObj, "latest"}, &resHex); err != nil {
+			continue
+		}
+		if v, err := parseDataWordUint64(resHex, 1); err == nil {
+			return v, true
+		}
+	}
+	return 0, false
+}
+
+// raoToAlpha4 formats a rao amount as alpha with 4 decimals, rounding half up.
+// One alpha is 1e9 rao, so 1e5 rao is one unit of the fourth decimal.
+func raoToAlpha4(rao *big.Int) string {
+	q := new(big.Int).Add(rao, big.NewInt(50000))
+	q.Quo(q, big.NewInt(100000))
+	whole, frac := new(big.Int).QuoRem(q, big.NewInt(10000), new(big.Int))
+	return fmt.Sprintf("%s.%04d", whole.String(), frac.Int64())
+}
+
+// fetchPoolFunding reads fundedThrough for the newest funded epochs of the pool
+// (noId, PoolNoID). It returns false when the pool or the funding reads cannot
+// be used at all. Single failed reads only produce nil fields.
+func (w *rootWatcher) fetchPoolFunding(ctx context.Context, headBlock uint64, lastFunded *uint64) (*rootwatchPoolFunding, bool) {
+	if lastFunded == nil {
+		return nil, false
+	}
+	firstEpoch, ok := w.rpcPoolFirstEpochFallback(ctx, w.cfg.PoolNoID)
+	if !ok {
+		return nil, false
+	}
+	out := &rootwatchPoolFunding{
+		Source: "chain",
+		Block:  headBlock,
+		Epochs: []rootwatchFundingEpoch{},
+	}
+	lf := *lastFunded
+	if firstEpoch == 0 || lf < firstEpoch {
+		out.ReadAt = w.now().UnixMilli()
+		return out, true
+	}
+
+	start := firstEpoch
+	if lf-firstEpoch+1 > rootwatchFundingWindow {
+		start = lf - (rootwatchFundingWindow - 1)
+	}
+
+	// The zero baseline applies only before the first v2 epoch. Any other start
+	// needs a read of the snapshot just before it.
+	var prev *big.Int
+	if start == firstEpoch {
+		prev = new(big.Int)
+	} else {
+		prev = w.rpcFundedThroughFallback(ctx, w.cfg.PoolNoID, start-1)
+	}
+
+	anyRead := false
+	for e := start; e <= lf; e++ {
+		cur := w.rpcFundedThroughFallback(ctx, w.cfg.PoolNoID, e)
+		row := rootwatchFundingEpoch{Epoch: e}
+		if cur != nil {
+			anyRead = true
+			cum := cur.String()
+			row.Cumulative = &cum
+			if prev != nil {
+				d := new(big.Int).Sub(cur, prev)
+				if d.Sign() >= 0 {
+					added := d.String()
+					alpha := raoToAlpha4(d)
+					row.Added = &added
+					row.AddedAlpha = &alpha
+				}
+			}
+		}
+		out.Epochs = append(out.Epochs, row)
+		prev = cur
+	}
+	out.ReadAt = w.now().UnixMilli()
+	if !anyRead {
+		return nil, false
+	}
+	return out, true
+}
+
+// previousPoolFunding returns the funding block of the last good poll, or nil.
+func (w *rootWatcher) previousPoolFunding() *rootwatchPoolFunding {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	if !w.hasGood {
+		return nil
+	}
+	return w.lastGood.PoolFunding
 }
 
 // --- Discord alerts with restart-safe dedupe ---
