@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8">
+<html lang="en" dir="ltr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>URWebDash &middot; Bittensor Stats</title>
 <style>body[data-theme="legacy"]{--bg:#111827;--panel:#1f2937;--panel2:#162032;--line:#374151;--text:#e5e7eb;--head:#f9fafb;--muted:#9ca3af;--faint:#6b7280;--accent:#10b981;--accent2:#f59e0b;--accent3:#3b82f6;--badge:#065f46;--radius:10px;--font:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;--mono:'SF Mono','Fira Code',monospace;--labels:uppercase;--navw:220px}
@@ -908,6 +908,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
   <div class="nav-footer">chain 964 &middot; netuid 25<br><span id="theme-name">Legacy</span> theme</div>
 </nav>
 <script>
+const SN25_SYMBOL="\u200e\u05D0"; // LRM keeps the symbol after numbers in left-to-right text.
 // A "new" badge shows for 14 days after the date on it, then stays hidden.
 (function(){
   var NEW_BADGE_DAYS=14;
@@ -991,7 +992,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     </div>
     <div class="price-strip">
       <div class="px">
-        <span class="k">&#945; price</span>
+        <span class="k">&#1488; price</span>
         <span class="v" id="alpha-price">&mdash;</span>
         <span class="d" id="alpha-change"></span>
         <span class="bt-src-tag" id="bt-alpha-src">Source: &mdash;</span>
@@ -1052,7 +1053,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
       <div class="sub">A dash means the value is not known. It does not mean zero.</div></div>
     </div>
     <div class="mk-strip" id="mk-strip">
-      <div class="mk-cell mk-cell-main"><div class="mk-l">SN25 <span class="mk-a">&alpha;</span> / USD &middot; last quote</div><div class="mk-v" id="mk-last">&mdash;</div><div class="mk-s">The cached live quote</div><div class="mk-src-tag" id="mk-last-src">Source: &mdash;</div></div>
+      <div class="mk-cell mk-cell-main"><div class="mk-l">SN25 <span class="mk-a">&#1488;</span> / USD &middot; last quote</div><div class="mk-v" id="mk-last">&mdash;</div><div class="mk-s">The cached live quote</div><div class="mk-src-tag" id="mk-last-src">Source: &mdash;</div></div>
       <div class="mk-cell"><div class="mk-l">24h change</div><div class="mk-v" id="mk-chg">&mdash;</div><div class="mk-s">As the pool quote reports it</div><div class="mk-src-tag" id="mk-chg-src">Source: &mdash;</div></div>
       <div class="mk-cell"><div class="mk-l">24h high / low</div><div class="mk-v mk-v-sm"><span id="mk-hi">&mdash;</span> <span class="mk-sep">/</span> <span id="mk-lo">&mdash;</span></div><div class="mk-s" id="mk-hilo-sub">Last 24h of stored hourly intervals</div><div class="mk-src-tag" id="mk-hilo-src">Source: &mdash;</div></div>
       <div class="mk-cell"><div class="mk-l">TAO / USD &middot; current quote</div><div class="mk-v" id="mk-tao">&mdash;</div><div class="mk-s" id="mk-tao-sub">Tracked as a series below</div><div class="mk-src-tag" id="mk-tao-src">Source: &mdash;</div></div>
@@ -1091,7 +1092,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
     <div class="mk-main-grid" id="mk-main-grid">
     <div class="chart-container mk-card" id="mk-price-card">
       <div class="mk-head">
-        <div class="mk-title"><span class="chart-title">SN25 <span class="mk-a">&alpha;</span> price</span>
+        <div class="mk-title"><span class="chart-title">SN25 <span class="mk-a">&#1488;</span> price</span>
           <span class="mk-hv" id="mk-range-last">&mdash;</span><span class="mk-hd" id="mk-range-kind"></span></div>
         <div class="mk-ranges" id="mk-ranges" role="group" aria-label="Chart range">
           <button type="button" data-r="1h" aria-pressed="false" onclick="mkSelect('1h')">1H</button>
@@ -1705,22 +1706,22 @@ window.URTHEMES['hero'] = {
       '<div class="phases">' +
         '<div class="ph now"><div class="k">Phase 1 · now</div><div class="w">Earning</div><div class="note" style="margin-top:2px">points accrue · 7 days</div></div>' +
         '<div class="ph"><div class="k">Phase 2</div><div class="w">Commit · in ' + D.epoch.commitIn + '</div><div class="note" style="margin-top:2px">root posted</div></div>' +
-        '<div class="ph"><div class="k">Phase 3</div><div class="w">Finalize · in ' + D.epoch.finalizeIn + '</div><div class="note" style="margin-top:2px">α becomes claimable</div></div>' +
+        '<div class="ph"><div class="k">Phase 3</div><div class="w">Finalize · in ' + D.epoch.finalizeIn + '</div><div class="note" style="margin-top:2px">'+SN25_SYMBOL+' becomes claimable</div></div>' +
       '</div>' +
       '<div class="cols">' +
         '<div class="card"><div class="k" style="margin-bottom:6px">Your account</div>' +
           '<div class="idr"><span class="kk">Wallet</span><span class="mono green">' + DS_SHORT(D.wallet.coldkey) + '</span></div>' +
           (walletExtra(D)?'<div class="idr"><span class="kk">Balance</span><span class="mono wh-tpl">' + walletExtra(D) + '</span></div>':'') +
           '<div class="idr"><span class="kk">Consent</span><span>' + D.wallet.scope + ' · epoch ' + D.wallet.fromEpoch + ' → ' + DS_FMT(D.wallet.throughEpoch) + '</span></div>' +
-          '<div class="idr"><span class="kk">α unclaimed</span><span class="dim">—</span></div>' +
+          '<div class="idr"><span class="kk">'+SN25_SYMBOL+' unclaimed</span><span class="dim">—</span></div>' +
           '<div class="idr"><span class="kk">Best epoch</span><span>' + D.points.bestEpoch + ' · ' + DS_FMT(D.points.bestPoints, 2) + ' pts</span></div>' +
           '<div class="idr"><span class="kk">Traffic</span><span>' + SV_TOTAL() + ' total served · ' + SV_WEEK() + ' served this week</span></div>' +
           '<div class="idr"><span class="kk">Legacy USDC</span><span class="dim">$' + DS_FMT(D.legacy.usdc, 2) + ' · ' + D.legacy.count + ' payments · last ' + D.legacy.last + '</span></div>' +
-          '<div class="note">First epoch that can pay α is ' + D.alpha.firstPayingEpoch + '. Consent is not retroactive.</div>' +
+          '<div class="note">First epoch that can pay '+SN25_SYMBOL+' is ' + D.alpha.firstPayingEpoch + '. Consent is not retroactive.</div>' +
         '</div>' +
         '<div class="card"><div class="k" style="margin-bottom:8px">Points per finalized epoch</div>' +
           '<div class="bars">' + bars + '</div>' +
-          '<table><thead><tr><th>Epoch</th><th>Points</th><th>Share</th><th>α</th><th>Settlement</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+          '<table><thead><tr><th>Epoch</th><th>Points</th><th>Share</th><th>'+SN25_SYMBOL+'</th><th>Settlement</th></tr></thead><tbody>' + rows + '</tbody></table>' +
         '</div>' +
       '</div></div>';
   }
@@ -1776,7 +1777,7 @@ window.URTHEMES['console'] = {
             '<div class="k">close in</div><div class="v g">' + D.epoch.finalizeIn + '</div>' +
             '<div class="k">close at</div><div class="v">' + D.epoch.closeAt + '</div>' +
             '<div class="k">root committed</div><div class="v y">in ' + D.epoch.commitIn + '</div>' +
-            '<div class="k">α claimable</div><div class="v y">in ' + D.epoch.finalizeIn + '</div>' +
+            '<div class="k">'+SN25_SYMBOL+' claimable</div><div class="v y">in ' + D.epoch.finalizeIn + '</div>' +
             '<div class="k">blocks done</div><div class="v d">' + EP_N(D, D.epoch.elapsedBlocks) + ' / ' + DS_FMT(D.epoch.tBlocks) + '</div>' +
           '</div></div>' +
         '<div class="panel"><h2>Epoch cycle <span>9 days end to end</span></h2>' +
@@ -1788,7 +1789,7 @@ window.URTHEMES['console'] = {
           '<div class="k">coldkey</div><div class="v g">' + DS_SHORT(D.wallet.coldkey) + '</div>' +
           (walletExtra(D)?'<div class="k">balance</div><div class="v wh-tpl">' + walletExtra(D) + '</div>':'') +
           '<div class="k">consent</div><div class="v">' + esc(D.wallet.scope) + ' ' + D.wallet.fromEpoch + '→' + DS_FMT(D.wallet.throughEpoch) + '</div>' +
-          '<div class="k">α unclaimed</div><div class="v d">—</div>' +
+          '<div class="k">'+SN25_SYMBOL+' unclaimed</div><div class="v d">—</div>' +
           '<div class="k">points total</div><div class="v">' + DS_FMT(D.points.total, 2) + '</div>' +
           '<div class="k">epochs w/ points</div><div class="v">' + D.points.epochsWithPoints + ' / ' + D.points.epochsFinalized + '</div>' +
           '<div class="k">best epoch</div><div class="v">' + D.points.bestEpoch + ' · ' + DS_FMT(D.points.bestPoints, 2) + '</div>' +
@@ -1798,8 +1799,8 @@ window.URTHEMES['console'] = {
           '<div class="k">served this week</div><div class="v y">' + SV_WEEK() + '</div>' +
           '<div class="k">legacy usdc</div><div class="v d">$' + DS_FMT(D.legacy.usdc, 2) + ' · ' + D.legacy.count + ' · ' + D.legacy.last + '</div>' +
         '</div></div>' +
-        '<div class="panel full"><h2>Finalized epochs <span>points · share · α</span></h2>' +
-          '<table><thead><tr><th>epoch</th><th>points</th><th></th><th>share bps</th><th>α</th><th>settlement</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+        '<div class="panel full"><h2>Finalized epochs <span>points · share · '+SN25_SYMBOL+'</span></h2>' +
+          '<table><thead><tr><th>epoch</th><th>points</th><th></th><th>share bps</th><th>'+SN25_SYMBOL+'</th><th>settlement</th></tr></thead><tbody>' + rows + '</tbody></table>' +
           '<div class="muted" style="margin-top:7px">v1 paid only the verify cohort, so epoch 2 reads 0 by design. First paying epoch for this account is ' + D.alpha.firstPayingEpoch + '.</div></div>' +
       '</div></div>';
   }
@@ -1896,7 +1897,7 @@ window.URTHEMES['urnetwork'] = {
           '<span class="sub">' + (D.epoch.headKnown
             ? '<b>' + EP_PCT(D) + '</b> of the window spent · <b>' + DS_FMT(D.epoch.leftBlocks) + '</b> blocks left'
             : '<b>—</b> of the window spent · position unknown') + '</span>' +
-          '<span class="sub">closes <b>' + (D.epoch.headKnown ? D.epoch.closeAt : 'unknown') + '</b> · α <b>' + D.alpha.thisEpoch + '</b></span>' +
+          '<span class="sub">closes <b>' + (D.epoch.headKnown ? D.epoch.closeAt : 'unknown') + '</b> · '+SN25_SYMBOL+' <b>' + D.alpha.thisEpoch + '</b></span>' +
           (D.epoch.note ? '<span class="sub">' + esc(D.epoch.note) + '</span>' : '') +
         '</div>' +
       '</div>' +
@@ -1912,7 +1913,7 @@ window.URTHEMES['urnetwork'] = {
       '</div>' +
       '<div class="body">' +
         '<div class="col"><h3>Epoch history</h3><div class="tb">' + tb + '</div>' +
-          '<table><thead><tr><th>Epoch</th><th>Points</th><th>Share</th><th>α</th><th>Set.</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+          '<table><thead><tr><th>Epoch</th><th>Points</th><th>Share</th><th>'+SN25_SYMBOL+'</th><th>Set.</th></tr></thead><tbody>' + rows + '</tbody></table>' +
           '<div class="note">Epochs 1–3 settled under v1, which paid only the verify cohort.</div></div>' +
         '<div class="col"><h3>Account</h3>' +
           '<div class="line"><span class="k">Coldkey</span><span class="v">' + DS_SHORT(D.wallet.coldkey) + '</span></div>' +
@@ -4882,7 +4883,7 @@ function prRowHtml(r){
     '<td class="text-right">'+(r.points==null?dash:prNum(r.points,2))+'</td>'+
     '<td class="text-right">'+(r.sharePct==null?dash:prNum(r.sharePct,2)+'%')+'</td>'+
     '<td class="text-right text-mono">'+(r.servedBytes==null?dash:svBytes(r.servedBytes))+'</td>'+
-    '<td class="text-right text-green">'+(r.alpha==null?dash:prNum(r.alpha,4)+' α')+'</td>'+
+    '<td class="text-right text-green">'+(r.alpha==null?dash:prNum(r.alpha,4)+' '+SN25_SYMBOL)+'</td>'+
     '<td class="text-right"'+(r.priceIntervalMs==null?'':' title="'+esc('Interval '+new Date(r.priceIntervalMs).toISOString())+'"')+'>'+
       (r.price==null?dash:'$'+prNum(r.price,4))+'</td>'+
     '<td class="text-right">'+(r.value==null?dash:'$'+prNum(r.value,2))+'</td>'+
@@ -4898,7 +4899,7 @@ function renderPayoutReport(){
   const set=(id,v)=>{ const el=document.getElementById(id); if(el) el.textContent=v; };
   set('pr-alpha-epochs',String(s.alphaEpochs));
   set('pr-alpha-epochs-sub','of '+s.epochs+' finalized');
-  set('pr-alpha-total',s.alphaTotal==null?'—':prNum(s.alphaTotal,4)+' α');
+  set('pr-alpha-total',s.alphaTotal==null?'—':prNum(s.alphaTotal,4)+' '+SN25_SYMBOL);
   set('pr-points',prNum(s.points,2));
   set('pr-info',rows.length?rows.length+' epochs, newest first':'No epochs reported yet.');
   setHTML(tb, rows.length?rows.map(prRowHtml).join(''):
@@ -6925,7 +6926,7 @@ function laReadout(){
       ro.innerHTML=[
         ['Swap direction',tr.direction==='buy'?'▲ BUY SN25 alpha':'▼ SELL SN25 alpha'],
         ['Block time',tfWhen(tr.t)+' ('+(tr.timeIso||mkIso(tr.t))+')'],
-        ['SN25 alpha amount',laFmtAmt(tr.alphaAmount,'α')],
+        ['SN25 alpha amount',laFmtAmt(tr.alphaAmount,SN25_SYMBOL)],
         ['TAO amount',laFmtAmt(tr.taoAmount,'TAO')],
         ['Reported USD value',tr.volumeUsd!=null?mkExact(tr.volumeUsd):'—'],
         ['Trader account',tr.trader||'—'],
@@ -7043,7 +7044,7 @@ function renderLiveActivity(){
             :tr.txId
               ?'<code class="la-tx-hash" title="Copyable transaction hash">'+esc(tr.txId)+'</code> <span class="la-win-meta">verified explorer link unavailable</span>'
               :'<span>—</span>';
-          const amt=laFmtAmt(tr.alphaAmount,'α')+' / '+laFmtAmt(tr.taoAmount,'TAO');
+          const amt=laFmtAmt(tr.alphaAmount,SN25_SYMBOL)+' / '+laFmtAmt(tr.taoAmount,'TAO');
           const usd=tr.volumeUsd!=null?mkUsd(tr.volumeUsd):'—';
           const aria=dirTxt+' '+amt+' ('+usd+') at '+(tr.timeIso||mkIso(tr.t))+', trader '+(tr.trader||'unknown')+', source '+(tr.source||tsrc);
           return '<div class="la-tx-row '+(isBuy?'la-row-buy':'la-row-sell')+'" role="listitem" tabindex="0" data-la-tx="'+esc(key)+'" aria-label="'+esc(aria)+'"'+
@@ -7907,7 +7908,7 @@ function msEmpty(W,H,msg){
 }
 /* ---- Terminal ---- */
 function msTerminal(v,W){
-  const L=8, maxW=W-L-8, name='SN25 α / USD', kind=msKindLabel(v,'sn'), src=msSrcLabel(v);
+  const L=8, maxW=W-L-8, name='SN25 '+SN25_SYMBOL+' / USD', kind=msKindLabel(v,'sn'), src=msSrcLabel(v);
   const extra=msPanelLabelFits(name,kind,src,maxW)?0:14;
   const H=430+extra, R=W-MS_RA-MS_PROFILE, top=MS_TOP+8+extra, pBot=300+extra, vTop=316+extra, vBot=370+extra, axisY=392+extra;
   const hits=[];
@@ -7964,7 +7965,7 @@ function msTerminal(v,W){
 /* ---- Heatmap ---- */
 function msHeatCols(v){ return {'5m':12,'1h':24,'4h':42,'1d':14}[v.tf]||24; }
 function msHeatmap(v,W){
-  const hits=[], L=8, labelW=118, R=W-8, maxW=W-L-8, name='SN25 α / USD', kind=msKindLabel(v,'sn'), src=msSrcLabel(v);
+  const hits=[], L=8, labelW=118, R=W-8, maxW=W-L-8, name='SN25 '+SN25_SYMBOL+' / USD', kind=msKindLabel(v,'sn'), src=msSrcLabel(v);
   const extra=msPanelLabelFits(name,kind,src,maxW)?0:14, top=MS_TOP+10+extra;
   let out=msPanelLabel(L,18,name,kind,src,maxW);
   if(!v.rows.length) return {svg:out+msEmpty(W,140+extra,mkEmpty(v)),hits,H:220+extra};
@@ -8020,7 +8021,7 @@ function msPulseDomain(v,lb){
   return {x0:v.x0,x1:Math.max(v.x1,Math.ceil((end+1)/60)*60)};
 }
 function msPulse(v,W){
-  const L=8, R=W-MS_RA, maxW=W-L-8, name='SN25 α / USD', kind=msKindLabel(v,'sn'), src=v.rows.length?'Source: '+srcCounts(v.rows)+' via /api/price-live':'Source: /api/price-live';
+  const L=8, R=W-MS_RA, maxW=W-L-8, name='SN25 '+SN25_SYMBOL+' / USD', kind=msKindLabel(v,'sn'), src=v.rows.length?'Source: '+srcCounts(v.rows)+' via /api/price-live':'Source: /api/price-live';
   const extra=msPanelLabelFits(name,kind,src,maxW)?0:14;
   const H=380+extra, top=MS_TOP+16+extra, bot=322+extra, axisY=346+extra, hits=[];
   let out=msPanelLabel(L,18,name,kind,src,maxW);
@@ -8146,14 +8147,14 @@ function msCompare(W){
   const x0=vs.length?Math.min(...vs.map(v=>v.x0)):0, x1=vs.length?Math.max(...vs.map(v=>v.x1)):1;
   const X=t=>L+(R-L)*(x1===x0?.5:(t-x0)/(x1-x0));
   let out='';
-  out+=sn?msLinePanel(sn,'sn',X,L,R,p1[0],p1[1],hits,'SN25 α / USD · '+sn.range.toUpperCase(),maxW):'';
+  out+=sn?msLinePanel(sn,'sn',X,L,R,p1[0],p1[1],hits,'SN25 '+SN25_SYMBOL+' / USD · '+sn.range.toUpperCase(),maxW):'';
   out+=tao?msLinePanel(tao,'tao',X,L,R,p2[0],p2[1],hits,'TAO / USD · '+tao.range.toUpperCase(),maxW):msPanelLabel(L,p2[0]-(msPanelLabelFits('TAO / USD','not loaded','Source: —',maxW)?10:24),'TAO / USD','not loaded','Source: —',maxW);
   out+=vs.length?msTimeAxis(x0,x1,MK_RANGE,vs.every(v=>v.mode==='live'||v.effectiveLive),L,R,axisY,[p1,p2]):'';
   MS.plot={kind:'x',L,R,X,x0,x1,panels:{sn:p1,tao:p2}};
   return {svg:out,hits,H};
 }
 /* ---- shared readout, tip and cursor ---- */
-function msAsset(h){ return h.panel==='tao'?'TAO / USD':'SN25 α / USD'; }
+function msAsset(h){ return h.panel==='tao'?'TAO / USD':'SN25 '+SN25_SYMBOL+' / USD'; }
 function msFields(h){
   const c=h.v.rows[h.row], d=mkDetail(h.v,c), m=mkMove(c), live=!!c.live;
   const f=[['Series',msAsset(h)],['Time',d.time]];

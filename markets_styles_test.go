@@ -143,13 +143,13 @@ assert(ro.includes('Quote (USD)') && ro.includes('$1.03') && ro.includes('OnFina
 /* Compare: two panels, own sources and kinds, shared axis, linked readout, never alpha in TAO */
 msSelectStyle('compare');
 assert(MS.hits.some(h => h.panel === 'sn') && MS.hits.some(h => h.panel === 'tao'), 'both panels interactive');
-assert(svg().includes('SN25 α / USD · 24H') && svg().includes('TAO / USD · 24H'), 'panel names with range');
+assert(svg().includes('SN25 \u200e\u05D0 / USD · 24H') && svg().includes('TAO / USD · 24H'), 'panel names with range');
 assert(svg().includes('/api/price-archive') && svg().includes('/api/tao-archive') && svg().includes('Source: coingecko 48'), 'each panel names its source');
 assert(rangeBtns[4].disabled === false && rangeBtns[3].disabled === false, '90D enabled in Compare now that TAO has a 90D series');
 assert(hitAtGap() === -1, 'compare gap must not be a hit');
 const ti = MS.hits.findIndex(h => h.panel === 'tao' && h.v.rows[h.row].t === now - 3600);
 ro = readout(ti);
-assert(ro.includes('TAO / USD') && ro.includes('$405') && ro.includes('coingecko') && ro.includes('Same time, other panel') && ro.includes('SN25 α / USD'), 'linked readout: ' + ro);
+assert(ro.includes('TAO / USD') && ro.includes('$405') && ro.includes('coingecko') && ro.includes('Same time, other panel') && ro.includes('SN25 \u200e\u05D0 / USD'), 'linked readout: ' + ro);
 assert(!ro.includes('TAO per alpha'), 'no alpha conversion');
 const sx = MS.hits.filter(h => h.panel === 'sn').map(h => h.cx), tx = MS.hits.filter(h => h.panel === 'tao').map(h => h.cx);
 assert(Math.max(...sx) <= MS.plot.R && Math.max(...tx) <= MS.plot.R && Math.abs(MS.plot.X(now - 3600) - MS.hits[ti].x) < 0.01, 'shared time axis');
@@ -224,7 +224,7 @@ for (const st of ['terminal', 'heatmap', 'pulse', 'compare']) {
   }
 }
 /* ultra-long source truncates with ellipsis rather than overflowing a narrow stage */
-const longLbl = msPanelLabel(8, 18, 'SN25 α / USD', 'stored 4-hour intervals (4h) · stale window', 'Source: bittensor-rpc (OnFinality) 120 · geckoterminal 45 · coingecko 12 via /api/price-archive', 433);
+const longLbl = msPanelLabel(8, 18, 'SN25 \u200e\u05D0 / USD', 'stored 4-hour intervals (4h) · stale window', 'Source: bittensor-rpc (OnFinality) 120 · geckoterminal 45 · coingecko 12 via /api/price-archive', 433);
 assert(longLbl.includes('ms-pl-wrap') && longLbl.includes('…'), 'overlong label wraps and trims cleanly: ' + longLbl);
 els['ms-stage'].clientWidth = 1000;
 msSelectStyle('compare');

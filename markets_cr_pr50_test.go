@@ -746,7 +746,7 @@ function makeCandles(tf, step, count, baseTs, closeStart, src){
     assert.equal(sRows[1].classList.contains('on'), true, 'picked swap is highlighted');
     assert.equal(sRows[0].classList.contains('on'), false, 'the other swap in the same transaction is not highlighted');
     assert.ok(els['la-readout'].innerHTML.includes('▼ SELL SN25 alpha'), 'readout follows the picked swap direction');
-    assert.ok(els['la-readout'].innerHTML.includes('7 α'), 'readout shows the picked swap amount');
+    assert.ok(els['la-readout'].innerHTML.includes('7 \u200e\u05D0'), 'readout shows the picked swap amount');
 
     /* A refresh keeps that swap selected by its own key, not by list position */
     TF.data = {...TF.data, trades: [swapNew, sharedA, sharedB]};
@@ -806,7 +806,7 @@ function makeCandles(tf, step, count, baseTs, closeStart, src){
     assert.ok(asked.includes('/api/tao-archive?timeframe=4d'), '90D Compare loads 4d TAO archive');
 
     const svg = els['ms-svg'].innerHTML;
-    assert.ok(svg.includes('SN25 α / USD · 90D'), 'Compare renders SN25 90D panel');
+    assert.ok(svg.includes('SN25 \u200e\u05D0 / USD · 90D'), 'Compare renders SN25 90D panel');
     assert.ok(svg.includes('TAO / USD · 90D'), 'Compare renders TAO 90D panel');
     assert.ok(svg.includes('/api/tao-archive'), 'TAO panel names /api/tao-archive');
     assert.ok(els['ms-src'].textContent.includes('TAO: stored 4-day intervals from /api/tao-archive'), 'source line names 4-day TAO intervals: ' + els['ms-src'].textContent);

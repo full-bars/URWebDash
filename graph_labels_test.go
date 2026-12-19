@@ -17,7 +17,7 @@ func TestIndexHTML_GraphLabels(t *testing.T) {
 		want []string
 	}{
 		"markets": {markets, []string{
-			`<span class="chart-title">SN25 <span class="mk-a">&alpha;</span> price</span>`,
+			`<span class="chart-title">SN25 <span class="mk-a">&#1488;</span> price</span>`,
 			`id="mk-view-title"`, `id="mk-meaning"`, `id="mk-legend"`, `id="mk-xcap"`,
 			`aria-labelledby="mk-view-title" aria-describedby="mk-meaning mk-help"`,
 			`onfocus="mkFocusIn()"`, `onpointerdown="mkPointer(event)"`, `onpointermove="mkPointer(event)"`,

@@ -171,11 +171,11 @@ assert((html.match(/<tr>/g) || []).length === 3, 'want 3 rows: ' + html);
 assert((html.match(/>finalizing</g) || []).length === 1, 'want one finalizing cell');
 assert((html.match(/>finalized</g) || []).length === 2, 'want two finalized cells');
 assert(html.includes('SETTLED, &quot;X&quot;') && !html.includes('SETTLED, "X"'), 'settlement not escaped');
-assert(html.includes('1.5000 α') && !html.includes('0.0000'), 'alpha cell: ' + html);
+assert(html.includes('1.5000 \u200e\u05D0') && !html.includes('0.0000'), 'alpha cell: ' + html);
 assert(html.includes('>$0.5000</td>') && html.includes('>$0.75</td>') && html.includes('title="Interval ' + iso(1700000000000) + '"'), 'price cells: ' + html);
 assert((html.match(/<td class="text-right"><span class="text-gray">—<\/span><\/td>/g) || []).length === 6, 'null price cells must be dashes: ' + html);
 assert(els['pr-alpha-epochs'].textContent === '1' && els['pr-alpha-epochs-sub'].textContent === 'of 2 finalized', 'alpha epochs card');
-assert(els['pr-alpha-total'].textContent === '1.5000 α', 'alpha total card: ' + els['pr-alpha-total'].textContent);
+assert(els['pr-alpha-total'].textContent === '1.5000 \u200e\u05D0', 'alpha total card: ' + els['pr-alpha-total'].textContent);
 
 /* render: a live row says open, never finalized */
 D = {epochs: [{epoch: 13, points: 1, servedBytes: 5, finalized: 0}], served: {pending: null}, points: {total: 1, epochsFinalized: 0}};
@@ -191,7 +191,7 @@ D.epochs.unshift({epoch: 12, points: 2, shareBps: 50, alpha: 0.25, settlement: '
 renderPayoutReport();
 html = els['pr-table'].innerHTML;
 assert(!html.includes('finalizing') && (html.match(/>finalized</g) || []).length === 3, 'refresh did not redraw: ' + html);
-assert(html.includes('SETTLED_Z') && els['pr-alpha-total'].textContent === '1.7500 α', 'refreshed alpha total: ' + els['pr-alpha-total'].textContent);
+assert(html.includes('SETTLED_Z') && els['pr-alpha-total'].textContent === '1.7500 \u200e\u05D0', 'refreshed alpha total: ' + els['pr-alpha-total'].textContent);
 
 /* a tick that carries the same rows must not rebuild the table */
 const pr = els['pr-table'];

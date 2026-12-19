@@ -84,6 +84,9 @@ func pageInitialPaint(t *testing.T, page string) string {
 // an unresolved promise lets Node exit 0 with the last assertions unrun.
 func runNode(t *testing.T, node, harness string) string {
 	t.Helper()
+	if strings.Contains(harness, "SN25_SYMBOL") && !strings.Contains(harness, "const SN25_SYMBOL=") {
+		harness = sliceBetween(t, indexHTML, "const SN25_SYMBOL=", "\n") + "\n" + harness
+	}
 	script := filepath.Join(t.TempDir(), "page_logic.js")
 	if err := os.WriteFile(script, []byte(harness), 0o600); err != nil {
 		t.Fatalf("write harness: %v", err)

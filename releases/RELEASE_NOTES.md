@@ -1,6 +1,7 @@
 # Unreleased
 
-I added pending payout cards to Data Stats and Payout Report. They show the combined pending SN25 alpha and its value in your selected currency.
+- Pending payout cards on Data Stats and Payout Report show the combined pending SN25 alpha and its value in your selected currency. They appear only while a payment is waiting.
+- The SN25 alpha symbol is now the Hebrew aleph on every page.
 
 # v0.0.35
 
