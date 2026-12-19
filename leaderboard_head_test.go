@@ -17,8 +17,10 @@ func upstreamStub(t *testing.T, status int, body string) (*httptest.Server, *int
 	var hits int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&hits, 1)
-		if got := r.Header.Get("Authorization"); got != "Bearer "+testLeaderboardToken {
-			t.Errorf("upstream Authorization = %q, want bearer token", got)
+		// Public boards send no token. Personal and Data calls must send it.
+		public := r.URL.Path == "/sn/top" || r.URL.Path == "/stats/points-leaderboard"
+		if got := r.Header.Get("Authorization"); !public && got != "Bearer "+testLeaderboardToken {
+			t.Errorf("upstream Authorization = %q on %s, want bearer token", got, r.URL.Path)
 		}
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
