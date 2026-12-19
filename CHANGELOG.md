@@ -6,11 +6,12 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ### Added
 
-- Show pending SN25 alpha and its currency value on Data Stats and Payout Report.
+- Show combined pending SN25 alpha on Data Stats and Payout Report when the amount is positive, with its value in the selected currency when a price is available. Hide unreadable data and data more than 30 minutes old; Hide balances masks the amounts.
 
 ### Changed
 
-- Show the Hebrew aleph as the SN25 alpha symbol.
+- Show the Hebrew aleph (א) as the SN25 alpha symbol.
+- Move Legacy Payouts to the end of the sidebar.
 
 ## v0.0.35 - 2026-12-16
 

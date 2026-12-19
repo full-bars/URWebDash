@@ -1,7 +1,14 @@
 # Unreleased
 
-- Pending payout cards on Data Stats and Payout Report show the combined pending SN25 alpha and its value in your selected currency. They appear only while a payment is waiting.
-- The SN25 alpha symbol is now the Hebrew aleph on every page.
+I added pending payout cards and updated the dashboard navigation.
+
+- Data Stats and Payout Report show the combined pending SN25 alpha while the amount is positive. The cards show its value in your selected currency when a price is available. Hide balances masks both amounts. The cards disappear if the data is unreadable or more than 30 minutes old.
+- The SN25 alpha symbol is now the Hebrew aleph (א). Labels still say alpha.
+- Legacy Payouts is now the last item in the sidebar.
+
+### Upgrade notes
+
+- The pending cards use the existing URnetwork session. No separate setting is needed. Follow the install or update instructions above for your installation.
 
 # v0.0.35
 
