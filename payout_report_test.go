@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -391,4 +392,22 @@ for (const v of ['16157', '15406', '4442', '175.65', 'locked as conviction', 'Ca
   assert(!poolCsv.includes(v) && !poolJson.includes(v), 'exports must not carry pool figure ' + v);
 }
 `)
+}
+
+func TestIndexHTML_PayoutReportFitsWithoutScroll(t *testing.T) {
+	b, err := os.ReadFile("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(b)
+	for _, want := range []string{
+		`<table class="pr-fit">`,
+		`.pr-fit th{white-space:normal;`,
+		`#pr-table td:nth-child(2),#pr-table td:last-child{white-space:normal}`,
+		`.pr-fit .rw-pill{white-space:normal;`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html lacks %q", want)
+		}
+	}
 }

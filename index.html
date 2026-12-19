@@ -532,6 +532,11 @@ tbody tr:hover td{filter:brightness(1.08)}
 .text-right{text-align:right}
 .text-mono{font-family:var(--mono);font-size:12px}
 #pr-table td{white-space:nowrap}
+/* Payout Report: fit the page width so the table needs no sideways scroll. Headers and the Root column wrap, padding is tighter. */
+.pr-fit th,.pr-fit td{padding-left:8px;padding-right:8px}
+.pr-fit th{white-space:normal;vertical-align:bottom;line-height:1.25}
+#pr-table td:nth-child(2),#pr-table td:last-child{white-space:normal}
+.pr-fit .rw-pill{white-space:normal;border-radius:12px;text-align:center;line-height:1.25}
 #pr-table tr.miss td:first-child{border-left:3px solid #ef4444}
 .pr-root-sub{display:block;font-size:11px;color:var(--muted);margin-top:2px;font-weight:400;letter-spacing:0;text-transform:none}
 .webhook-warning{background:var(--panel);border:1px solid var(--accent2);color:var(--accent2);border-radius:var(--radius);padding:10px 12px;font-size:12px;line-height:1.5;margin:0 0 16px}
@@ -1298,7 +1303,7 @@ const SN25_SYMBOL="\u200e\u05D0"; // LRM keeps the symbol after numbers in left-
     <div class="toolbar"><span class="info" id="pr-info">&mdash;</span>
       <button class="btn" type="button" onclick="prDownload('csv')">&#11015; CSV</button>
       <button class="btn" type="button" onclick="prDownload('json')">&#11015; JSON</button></div>
-    <div class="table-wrap"><table>
+    <div class="table-wrap"><table class="pr-fit">
       <thead><tr><th>Epoch</th><th>Dates</th><th class="text-right">Points</th><th class="text-right">Share</th>
       <th class="text-right">Served</th><th class="text-right">Alpha</th><th class="text-right">Pool</th>
       <th class="text-right">Price when reported</th><th class="text-right">Value when reported</th>
