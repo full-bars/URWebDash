@@ -301,10 +301,11 @@ type servedPayload struct {
 	Block     *servedSample    `json:"block"`     // newest sample, nil before the first
 	Intervals []servedInterval `json:"intervals"` // newest last
 	Samples   int              `json:"samples"`
-	Last24h   *servedWindow    `json:"last24h"` // nil until a sample from a day ago in the same block exists
-	Total     *servedTotal     `json:"total"`   // everything the server has counted so far
-	Weeks     []servedWeek     `json:"weeks"`   // one entry per week, oldest first
-	Pending   *servedPending   `json:"pending"` // the closed epoch that is not finalized yet, nil otherwise
+	Last24h   *servedWindow    `json:"last24h"`  // nil until a sample from a day ago in the same block exists
+	Total     *servedTotal     `json:"total"`    // everything the server has counted so far
+	Weeks     []servedWeek     `json:"weeks"`    // one entry per week, oldest first
+	Pending   *servedPending   `json:"pending"`  // the closed epoch that is not finalized yet, nil otherwise
+	Unlisted  []servedPending  `json:"unlisted"` // older epochs the server sent bytes for that /account/epochs never listed, newest first
 }
 
 // servedPending is the epoch that has closed but that /account/epochs does not
@@ -386,6 +387,38 @@ func servedPendingEpoch(db *sql.DB, newest servedSample) (*servedPending, error)
 	}
 	p.StartMillis, p.EndMillis = start.Int64, end.Int64
 	return &p, nil
+}
+
+// servedUnlistedEpochs returns the epochs before the pending one that the server
+// sent running bytes for but that /account/epochs has not listed as finalized
+// (for example an epoch that missed its root and is paid with a later one). Each
+// carries the last running figure the server sent, so the bytes are provisional.
+// It returns nothing without a pending epoch to bound it.
+func servedUnlistedEpochs(db *sql.DB, newest servedSample, pending *servedPending) ([]servedPending, error) {
+	out := []servedPending{}
+	if pending == nil {
+		return out, nil
+	}
+	rows, err := db.Query(`SELECT s.epoch, s.epoch_bytes, COALESCE(s.epoch_as_of_millis, s.as_of_millis),
+		COALESCE(s.epoch_start_millis, 0), COALESCE(s.epoch_end_millis, 0)
+		FROM block_samples s
+		WHERE s.epoch IS NOT NULL AND s.epoch_bytes IS NOT NULL AND s.epoch < ? AND s.as_of_millis <= ?
+		AND s.as_of_millis = (SELECT MAX(as_of_millis) FROM block_samples
+			WHERE epoch = s.epoch AND epoch_bytes IS NOT NULL AND as_of_millis <= ?)
+		AND NOT EXISTS (SELECT 1 FROM epoch_stats e WHERE e.epoch = s.epoch AND e.finalized = 1)
+		ORDER BY s.epoch DESC LIMIT 12`, pending.Epoch, newest.AsOfMillis, newest.AsOfMillis)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p servedPending
+		if err := rows.Scan(&p.Epoch, &p.Bytes, &p.AsOfMillis, &p.StartMillis, &p.EndMillis); err != nil {
+			return out, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 // servedWeek is the bytes served in one Sunday-to-Sunday week.
@@ -791,6 +824,11 @@ func buildServedPayload(db *sql.DB) (servedPayload, error) {
 			return p, err
 		} else {
 			p.Pending = pe
+		}
+		if u, err := servedUnlistedEpochs(db, last, p.Pending); err != nil {
+			return p, err
+		} else {
+			p.Unlisted = u
 		}
 	}
 	p.Intervals = servedIntervals(samples)

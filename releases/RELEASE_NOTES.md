@@ -1,10 +1,14 @@
-# Unreleased
+# v0.0.36
 
-I added pending payout cards and updated the dashboard navigation.
+This release adds pending payout cards and keeps epochs that the coordinator does not list in the Payout Report.
 
+- The Payout Report has a Pool column. It shows the pool-wide funds added to each epoch. Hide balances does not mask it. Unknown figures show a dash. An addition that is announced but not confirmed shows as Scheduled.
 - Data Stats and Payout Report show the combined pending SN25 alpha while the amount is positive. The cards show its value in your selected currency when a price is available. Hide balances masks both amounts. The cards disappear if the data is unreadable or more than 30 minutes old.
+- The Payout Report table now fits the page width. Headers and the Root column wrap, so the sideways scrollbar is gone on a normal desktop window.
 - The SN25 alpha symbol is now the Hebrew aleph (א). Labels still say alpha.
 - Legacy Payouts is now the last item in the sidebar.
+- The finalizing epoch's row in the Payout Report shows the combined pending alpha in yellow. It covers all unpaid epochs and is not split by epoch.
+- The Payout Report keeps a row for an epoch that the coordinator does not list on its own. This happens when an epoch misses its root and is paid with a later root. The row shows the traffic the server last reported for that epoch, dashes for points, share and alpha, and "awaiting payout", and a note under the table says which root pays it.
 
 ### Upgrade notes
 

@@ -2,14 +2,18 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
-## Unreleased
+## v0.0.36 - 2026-12-18
 
 ### Added
 
 - Show combined pending SN25 alpha on Data Stats and Payout Report when the amount is positive, with its value in the selected currency when a price is available. Hide unreadable data and data more than 30 minutes old; Hide balances masks the amounts.
+- Add a Pool column to the Payout Report. It shows the pool-wide funds added to each epoch, from `pool_notices.json`. Hide balances does not mask it, and unknown figures show a dash. An addition that is announced but not confirmed shows as `Scheduled`, and a locked operator deposit is explained in the tooltip only.
 
 ### Changed
 
+- Show the combined pending alpha in yellow in the Alpha cell of the finalizing epoch's row in the Payout Report. The relay reports one amount for all unpaid epochs, so the row's tooltip says it is not split by epoch. Hide balances masks it, and it is hidden when unknown, zero or older than 30 minutes. Exports leave it out.
+- Keep a row in the Payout Report for an epoch that the root watch tracks but the coordinator's epoch list omits (for example an epoch that missed its root and is paid with a later root). Its served traffic shows the last running figure the server sent during that epoch (when the dashboard stored one); points, share and alpha show a dash until the coordinator reports them. Its status reads "awaiting payout", and a note under the table says which later root it rides on.
+- The Payout Report table fits the page width: headers and the Root column wrap and cell padding is tighter, so the sideways scrollbar no longer shows on a normal desktop window. A very narrow window still scrolls.
 - Show the Hebrew aleph (א) as the SN25 alpha symbol.
 - Move Legacy Payouts to the end of the sidebar.
 

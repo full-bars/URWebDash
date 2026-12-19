@@ -289,6 +289,14 @@ Discord alert state is persisted to `rootwatch_notified.json` in `URWEBDASH_HOME
 
 The Payout Report table also joins the shared `/api/rootwatch` data by epoch in a `Root` column after `Status` (marking missed rows with a red left edge and leaving unlisted epochs blank). Payout Report CSV and JSON exports append `root_status` and `root_due_block` at the end of each epoch record, leaving both empty when the watcher has no data for that epoch.
 
+The table also keeps a row for an epoch that the root watch tracks, or that the server sent running bytes for, but that the coordinator's `/account/epochs` does not list (for example an epoch that missed its root and is paid with a later root). The row shows the last running served figure the server sent for that epoch and its dates when the dashboard stored them. Points, share and alpha show a dash until the coordinator reports them, the status reads `awaiting payout`, and a note under the table says which later filed root pays it. Epochs outside the range of listed epochs get no such row.
+
+The Payout Report has a `Pool` column after `Alpha`. It shows the pool-wide funds added to each epoch's payout pool. This is public pool data, not your payout, so Hide balances does not mask it. A dash means the figure is unknown, never zero. When extra money was added to an epoch's pool, the cell shows the pool total (captured at close plus the confirmed addition) with a yellow `+ added` line under it. An addition the operator has announced but not confirmed shows as a yellow `Scheduled +X` line, and the total stays a dash until the capture figure is known. An operator's demand deposit is locked as conviction and is not added to the payout pool, so it appears only in the tooltip. The column is not part of the CSV or JSON exports.
+
+The Payout Report table fits the page width. Headers and the Root column wrap onto two lines, so the table needs no sideways scroll on a normal desktop window. A very narrow window still scrolls the table sideways.
+
+The figures come from `pool_notices.json` in the repo root. Each epoch lists the notice it came from. The file is embedded in the binary, so a change needs a rebuild. To update an epoch, copy its `capture_alpha`, `assignment_state`, `assigned_alpha` and `components` from the notice. The components must add up to `assigned_alpha`, within 0.02. `go test` checks this rule and the file format.
+
 ### Served bytes
 
 Provider payouts in USDC ended on 2026-11-13, so `unpaid_bytes_provided` is always 0.
@@ -335,7 +343,7 @@ says which time the traffic is counted through.
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/served` | Newest sample, up to 15 days of intervals (subject to a 5,000-sample cap), the total and the weekly series |
+| `GET /api/served` | Newest sample, up to 15 days of intervals (subject to a 5,000-sample cap), the total, the weekly series, the closed epoch that is not finalized yet (`pending`) and older epochs the coordinator never listed (`unlisted`, last running figure each) |
 | `GET /api/alert-sample` | The latest real interval, for the alert examples |
 | `GET`, `POST /api/timezone` | The zone alerts are written in. The page sets it |
 

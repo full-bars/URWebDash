@@ -532,6 +532,11 @@ tbody tr:hover td{filter:brightness(1.08)}
 .text-right{text-align:right}
 .text-mono{font-family:var(--mono);font-size:12px}
 #pr-table td{white-space:nowrap}
+/* Payout Report: fit the page width so the table needs no sideways scroll. Headers and the Root column wrap, padding is tighter. */
+.pr-fit th,.pr-fit td{padding-left:8px;padding-right:8px}
+.pr-fit th{white-space:normal;vertical-align:bottom;line-height:1.25}
+#pr-table td:nth-child(2),#pr-table td:last-child{white-space:normal}
+.pr-fit .rw-pill{white-space:normal;border-radius:12px;text-align:center;line-height:1.25}
 #pr-table tr.miss td:first-child{border-left:3px solid #ef4444}
 .pr-root-sub{display:block;font-size:11px;color:var(--muted);margin-top:2px;font-weight:400;letter-spacing:0;text-transform:none}
 .webhook-warning{background:var(--panel);border:1px solid var(--accent2);color:var(--accent2);border-radius:var(--radius);padding:10px 12px;font-size:12px;line-height:1.5;margin:0 0 16px}
@@ -1298,12 +1303,13 @@ const SN25_SYMBOL="\u200e\u05D0"; // LRM keeps the symbol after numbers in left-
     <div class="toolbar"><span class="info" id="pr-info">&mdash;</span>
       <button class="btn" type="button" onclick="prDownload('csv')">&#11015; CSV</button>
       <button class="btn" type="button" onclick="prDownload('json')">&#11015; JSON</button></div>
-    <div class="table-wrap"><table>
+    <div class="table-wrap"><table class="pr-fit">
       <thead><tr><th>Epoch</th><th>Dates</th><th class="text-right">Points</th><th class="text-right">Share</th>
-      <th class="text-right">Served</th><th class="text-right">Alpha</th>
+      <th class="text-right">Served</th><th class="text-right">Alpha</th><th class="text-right">Pool</th>
       <th class="text-right">Price when reported</th><th class="text-right">Value when reported</th>
       <th>Settlement</th><th>Status</th><th>Root</th></tr></thead>
       <tbody id="pr-table"></tbody></table></div>
+    <div class="sub" id="pr-gap-note" hidden></div>
     <div class="sub">Price is the alpha price at the end of the newest completed interval when the amount first appeared, not the exact on-chain payout price. Older epochs have no stored price, and neither has an epoch first seen when the newest stored interval ended more than two hours earlier.</div>
     <div class="chart-container pa-card">
       <div class="toolbar"><span class="chart-title">Price archive</span>
@@ -4790,7 +4796,39 @@ function prRows(D_,rw_){
     points:null, sharePct:null, servedBytes:num(p.servedBytes), alpha:null,
     price:null, priceIntervalMs:null, priceFetchedMs:null, value:null,
     settlement:null, status:'finalizing'}));
+  /* An epoch the root watch tracks, or the server sent running bytes for, but the
+     coordinator's epoch list omits, inside the range of listed epochs. Its row
+     keeps the last running served figure when there is one and leaves every
+     amount the coordinator has not reported empty, so the table has no silent gap. */
+  if(rows.length){
+    const lo=Math.min.apply(null,rows.map(r=>r.epoch)), hi=Math.max.apply(null,rows.map(r=>r.epoch));
+    const unl={}; (((D_&&D_.served&&D_.served.unlisted)||[])).forEach(u=>{ if(u&&typeof u.epoch==='number') unl[u.epoch]=u; });
+    const cand={}; Object.keys(rwMap).forEach(k=>{cand[k]=1;}); Object.keys(unl).forEach(k=>{cand[k]=1;});
+    Object.keys(cand).map(Number).sort((a,b)=>a-b).forEach(n=>{
+      if(n<lo||n>hi||rows.some(r=>r.epoch===n)) return;
+      const u=unl[n]||null;
+      const g=withRoot({epoch:n, startMillis:u&&u.startMillis>0?u.startMillis:null, endMillis:u&&u.endMillis>0?u.endMillis:null,
+        points:null, sharePct:null, servedBytes:u&&typeof u.bytes==='number'?u.bytes:null, alpha:null,
+        price:null, priceIntervalMs:null, priceFetchedMs:null, value:null, settlement:null, status:'awaiting payout'});
+      g.gap=true; rows.push(g);
+    });
+  }
   return rows.sort((a,b)=>b.epoch-a.epoch);
+}
+/* Plain-language note for the rows above: which epochs the coordinator does not
+   list, and which later filed root they ride on when the root watch says so. */
+function prGapNote(rows){
+  const gaps=rows.filter(r=>r.gap);
+  if(!gaps.length) return '';
+  return gaps.map(g=>{
+    const later=rows.filter(r=>r.epoch>g.epoch&&r.rootStatus==='committed').map(r=>r.epoch).sort((a,b)=>a-b)[0];
+    const head='Epoch '+g.epoch+' is not missing. The coordinator\u2019s epoch list does not show it as its own row, so its points, share and alpha appear as dashes here until the coordinator reports them. The served figure, when shown, is the last running total the server sent during that epoch. ';
+    if(g.rootStatus==='covered'||g.rootStatus==='missed'){
+      return head+'It did not get a root of its own'+(later!=null?', so its payout is paid together with the epoch '+later+' root':', so its payout is paid together with a later root')+
+        '. Its amounts are reported when that root finalizes and the coordinator updates.';
+    }
+    return head+'The root watch tracks it, but its payout state is not final yet.';
+  }).join(' ');
 }
 function prSummary(D_,rows){
   const withAlpha=rows.filter(r=>r.alpha!=null);
@@ -4876,14 +4914,61 @@ function prRootCell(r){
   }
   return '<span class="rw-pill rw-st-unknown">'+esc(st)+'</span>';
 }
+/* The combined pending alpha (the pending card's figure) is drawn once, in yellow, in the Alpha
+   cell of the newest finalizing epoch. The relay reports one cumulative amount across every
+   unpaid epoch, not a figure per epoch, so the title says so and the exports leave it out. */
+var prPendingEpoch=null;
+function prPendingAmount(){ return typeof pendingAmountNow==='function'?pendingAmountNow():null; }
+function prPendingCell(r){
+  const amt=prPendingAmount();
+  if(amt==null||r.alpha!=null||r.epoch!==prPendingEpoch) return null;
+  const hide=typeof hideBal!=='undefined'&&hideBal;
+  const sym=typeof PENDING_ALPHA_SYMBOL!=='undefined'?PENDING_ALPHA_SYMBOL:'א';
+  const txt=hide?'••••':'+'+prNum(amt,4)+' '+sym+' pending';
+  return '<span class="text-yellow" title="'+esc('Combined pending alpha across all unpaid epochs. The relay does not split it by epoch.')+'">'+esc(txt)+'</span>';
+}
+/* Pool: the pool-wide funds added to an epoch, from D.poolNotices. This is public pool data,
+   so the Hide balances switch does not mask it. An unknown figure is a dash, never a zero. */
+function prPoolEntry(r){
+  const pn=typeof D!=='undefined'&&D?D.poolNotices:null;
+  const list=pn&&Array.isArray(pn.epochs)?pn.epochs:[];
+  return list.find(e=>e.epoch===r.epoch)||null;
+}
+function prPoolCell(r){
+  const dash='<span class="text-gray">—</span>';
+  const e=prPoolEntry(r);
+  if(!e) return dash;
+  const confirmed=e.assignment_state==='confirmed';
+  const assigned=Number(e.assigned_alpha)||0;
+  if(e.capture_alpha==null){
+    if(e.assignment_state==='scheduled') return dash+'<div class="text-yellow">'+esc('Scheduled +'+prNum(assigned,2))+'</div>';
+    return dash;
+  }
+  const total=Number(e.capture_alpha)+(confirmed?assigned:0);
+  let html='<div>'+esc(prNum(total,2)+' '+SN25_SYMBOL)+'</div>';
+  if(confirmed&&assigned>0) html+='<div class="text-yellow">'+esc('+ added '+prNum(assigned,2))+'</div>';
+  return html;
+}
+function prPoolTitle(e){
+  const lines=['Pool-wide funds added to this epoch. This is not your payout.'];
+  if(e.capture_alpha!=null) lines.push('Captured at close: '+prNum(e.capture_alpha,2)+' '+SN25_SYMBOL);
+  const prefix=e.assignment_state==='scheduled'?'Scheduled, not confirmed: ':'';
+  (e.components||[]).forEach(c=>lines.push(prefix+'Added: '+c.kind+': '+prNum(c.alpha,2)+' '+SN25_SYMBOL));
+  if(e.locked_deposit_alpha) lines.push('Operator demand deposit: '+prNum(e.locked_deposit_alpha,2)+' '+SN25_SYMBOL+', locked as conviction, not added to the payout pool.');
+  if(e.note) lines.push(e.note);
+  return esc(lines.join('\n'));
+}
 function prRowHtml(r){
   const dash='<span class="text-gray">—</span>';
+  const pc=prPendingCell(r);
+  const pe=prPoolEntry(r);
   return '<tr'+(r.rootStatus==='missed'?' class="miss"':'')+'><td>'+esc(r.epoch)+'</td>'+
     '<td class="text-gray">'+prDates(r)+'</td>'+
     '<td class="text-right">'+(r.points==null?dash:prNum(r.points,2))+'</td>'+
     '<td class="text-right">'+(r.sharePct==null?dash:prNum(r.sharePct,2)+'%')+'</td>'+
     '<td class="text-right text-mono">'+(r.servedBytes==null?dash:svBytes(r.servedBytes))+'</td>'+
-    '<td class="text-right text-green">'+(r.alpha==null?dash:prNum(r.alpha,4)+' '+SN25_SYMBOL)+'</td>'+
+    '<td class="text-right text-green">'+(r.alpha==null?(pc||dash):prNum(r.alpha,4)+' '+SN25_SYMBOL)+'</td>'+
+    '<td class="text-right"'+(pe?' title="'+prPoolTitle(pe)+'"':'')+'>'+prPoolCell(r)+'</td>'+
     '<td class="text-right"'+(r.priceIntervalMs==null?'':' title="'+esc('Interval '+new Date(r.priceIntervalMs).toISOString())+'"')+'>'+
       (r.price==null?dash:'$'+prNum(r.price,4))+'</td>'+
     '<td class="text-right">'+(r.value==null?dash:'$'+prNum(r.value,2))+'</td>'+
@@ -4896,20 +4981,24 @@ function renderPayoutReport(){
   /* once painted, a closed section is repainted when it opens, not every tick */
   if(!pageVisible(tb)) return;
   const rows=prRows(D), s=prSummary(D,rows);
+  const fin=rows.find(r=>r.status==='finalizing'); prPendingEpoch=fin?fin.epoch:null;
   const set=(id,v)=>{ const el=document.getElementById(id); if(el) el.textContent=v; };
   set('pr-alpha-epochs',String(s.alphaEpochs));
   set('pr-alpha-epochs-sub','of '+s.epochs+' finalized');
   set('pr-alpha-total',s.alphaTotal==null?'—':prNum(s.alphaTotal,4)+' '+SN25_SYMBOL);
   set('pr-points',prNum(s.points,2));
   set('pr-info',rows.length?rows.length+' epochs, newest first':'No epochs reported yet.');
+  const gn=document.getElementById('pr-gap-note'); if(gn){ const t=prGapNote(rows); gn.textContent=t; gn.hidden=!t; }
   setHTML(tb, rows.length?rows.map(prRowHtml).join(''):
-    '<tr><td colspan="11" class="text-gray">No epochs reported yet.</td></tr>');
+    '<tr><td colspan="12" class="text-gray">No epochs reported yet.</td></tr>');
 }
 /* ---- end payout report ---- */
 const PENDING_ALPHA_SYMBOL='א';
 var pendingPayout=null, pendingPayoutAt=0, pendingPayoutAttempt=0, pendingPayoutLoading=false;
+/* the combined pending alpha, or null when it is unknown, zero or older than 30 minutes */
+function pendingAmountNow(){ return (pendingPayout&&pendingPayout>0&&Date.now()-pendingPayoutAt<=1800000)?pendingPayout:null; }
 function renderPendingCards(){
-  const valid=pendingPayout && Date.now()-pendingPayoutAt<=1800000 && pendingPayout>0;
+  const valid=pendingAmountNow()!=null;
   ['served-top','pr-cards'].forEach(id=>{
     const parent=document.getElementById(id); if(!parent) return;
     const old=parent.querySelector('.pending-payout-card'); if(old) old.remove();
@@ -4923,6 +5012,7 @@ function renderPendingCards(){
     card.querySelector('.value').textContent=amount; card.querySelector('.pending-value').textContent=value;
     parent.appendChild(card);
   });
+  if(typeof renderPayoutReport==='function') renderPayoutReport();
 }
 async function refreshPendingPayout(){
   const now=Date.now(); if(pendingPayoutLoading||now-pendingPayoutAttempt<300000) { renderPendingCards(); return; }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -22,6 +23,7 @@ func TestIndexHTML_PayoutReportWiring(t *testing.T) {
 		`onclick="prDownload('csv')"`,
 		`onclick="prDownload('json')"`,
 		`<th>Status</th><th>Root</th>`,
+		`<th class="text-right">Alpha</th><th class="text-right">Pool</th>`,
 	} {
 		if strings.Count(indexHTML, want) != 1 {
 			t.Errorf("index.html: want exactly one %q", want)
@@ -173,7 +175,10 @@ assert((html.match(/>finalized</g) || []).length === 2, 'want two finalized cell
 assert(html.includes('SETTLED, &quot;X&quot;') && !html.includes('SETTLED, "X"'), 'settlement not escaped');
 assert(html.includes('1.5000 \u200e\u05D0') && !html.includes('0.0000'), 'alpha cell: ' + html);
 assert(html.includes('>$0.5000</td>') && html.includes('>$0.75</td>') && html.includes('title="Interval ' + iso(1700000000000) + '"'), 'price cells: ' + html);
-assert((html.match(/<td class="text-right"><span class="text-gray">—<\/span><\/td>/g) || []).length === 6, 'null price cells must be dashes: ' + html);
+/* only the Price and Value columns (cells 7 and 8, after the Pool column): the Pool cell has its own dashes */
+const priceValueDashes = (html.match(/<tr>[\s\S]*?<\/tr>/g) || []).reduce((n, row) =>
+  n + (row.match(/<td[^>]*>[\s\S]*?<\/td>/g) || []).slice(7, 9).filter(c => c === '<td class="text-right"><span class="text-gray">—</span></td>').length, 0);
+assert(priceValueDashes === 4, 'null price and value cells must be dashes: ' + html);
 assert(els['pr-alpha-epochs'].textContent === '1' && els['pr-alpha-epochs-sub'].textContent === 'of 2 finalized', 'alpha epochs card');
 assert(els['pr-alpha-total'].textContent === '1.5000 \u200e\u05D0', 'alpha total card: ' + els['pr-alpha-total'].textContent);
 
@@ -213,7 +218,7 @@ assert(prWrites === 1 && prHtml.includes('SETTLED_13'), 'reopening the section d
 D = {epochs: [], served: {pending: null}, points: {}};
 renderPayoutReport();
 assert(els['pr-table'].innerHTML.includes('No epochs reported yet.') && els['pr-alpha-total'].textContent === '—' && els['pr-points'].textContent === '—', 'empty state');
-assert(els['pr-table'].innerHTML.includes('colspan="11"'), 'empty state colspan must match 11 columns: ' + els['pr-table'].innerHTML);
+assert(els['pr-table'].innerHTML.includes('colspan="12"'), 'empty state colspan must match 12 columns: ' + els['pr-table'].innerHTML);
 
 /* rootwatch join: Root column pills, red miss row, exports, and unlisted empty cells */
 const origFields = ['epoch','start','end','points','share_pct','served_bytes','alpha',
@@ -284,5 +289,125 @@ assert(trs[5].startsWith('<tr>') && !trs[5].includes('miss') && trs[5].includes(
 assert(trs[6].includes('rw-pill rw-st-committed">Filed</span>') && !trs[6].includes('pr-root-sub'), 'committed without commit_block: ' + trs[6]);
 /* epoch 2 unlisted -> empty Root cell, no pill */
 assert(trs[7].startsWith('<tr>') && trs[7].endsWith('>finalized</td><td></td></tr>'), 'unlisted epoch must have empty Root cell: ' + trs[7]);
+assert(!els['pr-gap-note'].textContent && els['pr-gap-note'].hidden === true, 'no gap: the note must be empty and hidden: ' + els['pr-gap-note'].textContent);
+
+/* an epoch the root watch tracks but the coordinator does not list keeps its row, with dashes and a plain explanation */
+D = {
+  served: {pending: null},
+  epochs: [
+    {epoch: 10, points: 100, shareBps: 70, alpha: 5, settlement: 'v2', servedBytes: 3000, finalized: 1},
+    {epoch: 8, points: 1204, shareBps: 62, alpha: 12.8, settlement: 'v2', servedBytes: 2000, finalized: 1},
+    {epoch: 7, points: 1150, shareBps: 60, alpha: 1.05, settlement: 'v2', servedBytes: 1800, finalized: 1}
+  ],
+  points: {total: 2454, epochsFinalized: 3}
+};
+rwData = {epochs: [
+  {epoch: 10, state: 'committed', due_block: 9752428, commit_block: 9751372},
+  {epoch: 9, state: 'covered', due_block: 9701228},
+  {epoch: 8, state: 'committed', due_block: 9651628, commit_block: 9650447},
+  {epoch: 7, state: 'covered', due_block: 9601228}
+]};
+D.served.unlisted = [{epoch: 9, bytes: 3620000000000, asOfMillis: 1700500000000, startMillis: 1700000000000, endMillis: 1700604800000}];
+const gapRows = prRows(D);
+assert(gapRows.map(r => r.epoch).join() === '10,9,8,7', 'gap row missing: ' + gapRows.map(r => r.epoch).join());
+assert(gapRows[1].servedBytes === 3620000000000 && gapRows[1].startMillis === 1700000000000, 'gap row keeps the last served figure: ' + JSON.stringify(gapRows[1]));
+assert(gapRows[1].gap === true && gapRows[1].points === null && gapRows[1].alpha === null && gapRows[1].status === 'awaiting payout', 'gap row values: ' + JSON.stringify(gapRows[1]));
+const gapRec = prRecord(gapRows[1]);
+assert(gapRec.alpha === null && gapRec.points === null && gapRec.served_bytes === 3620000000000 && gapRec.root_status === 'covered', 'gap export: ' + JSON.stringify(gapRec));
+renderPayoutReport();
+const gapTrs = els['pr-table'].innerHTML.match(/<tr[^>]*>.*?<\/tr>/g) || [];
+assert(gapTrs.length === 4 && gapTrs[1].includes('<td>9</td>') && gapTrs[1].includes('awaiting payout') && gapTrs[1].includes('Paid with a later root'), 'gap row html: ' + gapTrs[1]);
+const gapNote = els['pr-gap-note'].textContent;
+assert(els['pr-gap-note'].hidden === false && gapNote.includes('Epoch 9 is not missing') && gapNote.includes('together with the epoch 10 root'), 'gap note: ' + gapNote);
+assert(!gapNote.includes('Epoch 8') && !gapNote.includes('Epoch 7'), 'note must name only the unlisted epoch: ' + gapNote);
+/* the epochs outside the listed range never get a row */
+rwData.epochs.push({epoch: 11, state: 'window_open', due_block: 1, blocks_left: 900}, {epoch: 1, state: 'committed', due_block: 1});
+assert(prRows(D).map(r => r.epoch).join() === '10,9,8,7', 'epochs outside the range got a row');
+
+/* the combined pending alpha shows once, in yellow, in the finalizing epoch's Alpha cell */
+D = {
+  served: {pending: {epoch: 10, bytes: 3620000000000, startMillis: 1700000000000, endMillis: 1700604800000, asOfMillis: 1700604800000}},
+  epochs: [
+    {epoch: 8, points: 1204, shareBps: 62, alpha: 12.8, settlement: 'v2', servedBytes: 2000, finalized: 1},
+    {epoch: 7, points: 1150, shareBps: 60, alpha: 1.05, settlement: 'v2', servedBytes: 1800, finalized: 1}
+  ],
+  points: {total: 2354, epochsFinalized: 2}
+};
+rwData = null;
+const pendCell = () => (els['pr-table'].innerHTML.match(/<tr[^>]*>.*?<\/tr>/g) || [])[0];
+renderPayoutReport();
+assert(!pendCell().includes('pending</span>'), 'no pending amount before the relay answered: ' + pendCell());
+globalThis.pendingAmountNow = () => (globalThis.pendingPayout > 0 && Date.now() - globalThis.pendingPayoutAt <= 1800000) ? globalThis.pendingPayout : null;
+globalThis.pendingPayout = 549.4934; globalThis.pendingPayoutAt = Date.now();
+renderPayoutReport();
+assert(pendCell().includes('<td>10</td>') && pendCell().includes('class="text-yellow"') && pendCell().includes('+549.4934 א pending') && pendCell().includes('does not split it by epoch'), 'pending cell: ' + pendCell());
+assert((els['pr-table'].innerHTML.match(/pending<\/span>/g) || []).length === 1, 'pending amount must appear once');
+assert(!prCsv(prRows(D)).includes('549'), 'exports must not carry the combined pending amount');
+globalThis.hideBal = true; renderPayoutReport();
+assert(pendCell().includes('••••') && !pendCell().includes('549'), 'hide balances masks it: ' + pendCell());
+globalThis.hideBal = false; globalThis.pendingPayoutAt = Date.now() - 1800001; renderPayoutReport();
+assert(!pendCell().includes('pending</span>'), 'stale pending amount must be hidden: ' + pendCell());
+
+/* the Pool column: pool-wide funds per epoch from D.poolNotices, a dash when unknown */
+globalThis.hideBal = false; globalThis.pendingPayout = 0; globalThis.pendingPayoutAt = 0;
+D = {
+  served: {pending: null},
+  epochs: [
+    {epoch: 10, points: 50, shareBps: 10, alpha: 4, settlement: 'v2', servedBytes: 100, finalized: 1},
+    {epoch: 9, points: 60, shareBps: 11, alpha: 5, settlement: 'v2', servedBytes: 200, finalized: 1},
+    {epoch: 8, points: 1204, shareBps: 62, alpha: 12.8, settlement: 'v2', servedBytes: 2000, finalized: 1},
+    {epoch: 7, points: 1150, shareBps: 60, alpha: 1.05, settlement: 'v2', servedBytes: 1800, finalized: 1},
+    {epoch: 6, points: 900, shareBps: 50, alpha: 1.0, settlement: 'v2', servedBytes: 1500, finalized: 1}
+  ],
+  points: {total: 4000, epochsFinalized: 5},
+  poolNotices: {epochs: [
+    {epoch: 10, capture_alpha: null, assignment_state: 'scheduled', assigned_alpha: '4442.89', components: [
+      {kind: 'make-up for epoch 10', alpha: '3000'}, {kind: 'share', alpha: '725.60'}, {kind: 'epoch 8 share', alpha: '717.29'}], note: 'Scheduled by the operator.'},
+    {epoch: 9, capture_alpha: null, assignment_state: 'none', assigned_alpha: '0', components: [], locked_deposit_alpha: '3000', note: 'Epoch 9 note.'},
+    {epoch: 8, capture_alpha: '750.65', assignment_state: 'confirmed', assigned_alpha: '15406.57', components: [
+      {kind: 'make-up for epoch 7', alpha: '3000'}, {kind: 'epoch 3 funding', alpha: '4132.72'}], note: 'Epoch 8 note.'},
+    {epoch: 7, capture_alpha: '175.65', assignment_state: 'none', assigned_alpha: '0', components: [], note: ''}
+  ]}
+};
+renderPayoutReport();
+const poolRow = n => (els['pr-table'].innerHTML.match(/<tr[^>]*>[\s\S]*?<\/tr>/g) || []).find(t => t.includes('<td>' + n + '</td>')) || '';
+/* the Pool cell is the seventh cell, right after Alpha */
+const poolCellOf = n => (poolRow(n).match(/<td[^>]*>[\s\S]*?<\/td>/g) || [])[6] || '';
+assert((poolRow(8).match(/<td[^>]*>[\s\S]*?<\/td>/g) || []).length === 12, 'rows must have 12 cells: ' + poolRow(8));
+assert(poolCellOf(8).includes('16,157.22') && poolCellOf(8).includes('<div class="text-yellow">+ added 15,406.57</div>'), 'epoch 8 pool cell: ' + poolCellOf(8));
+assert(poolCellOf(8).includes('text-right') && poolCellOf(8).includes('Captured at close: 750.65'), 'epoch 8 pool cell tooltip: ' + poolCellOf(8));
+assert(poolCellOf(7).includes('175.65') && !poolCellOf(7).includes('text-yellow'), 'epoch 7 pool cell: ' + poolCellOf(7));
+assert(poolCellOf(9).includes('<span class="text-gray">—</span>') && !poolCellOf(9).includes('text-yellow') && poolCellOf(9).includes('locked as conviction'), 'epoch 9 pool cell: ' + poolCellOf(9));
+assert(poolCellOf(10).includes('<span class="text-gray">—</span>') && poolCellOf(10).includes('<div class="text-yellow">Scheduled +4,442.89</div>'), 'epoch 10 pool cell: ' + poolCellOf(10));
+assert(poolCellOf(10).includes('Scheduled, not confirmed: Added: make-up for epoch 10: 3,000.00'), 'scheduled tooltip prefix: ' + poolCellOf(10));
+assert(poolCellOf(6).includes('<span class="text-gray">—</span>') && !poolCellOf(6).includes('title='), 'epoch without an entry must be a bare dash: ' + poolCellOf(6));
+/* Hide balances does not mask the pool figures */
+const poolBefore = [8, 7, 9, 10].map(poolCellOf).join('|');
+globalThis.hideBal = true; renderPayoutReport();
+assert([8, 7, 9, 10].map(poolCellOf).join('|') === poolBefore, 'hide balances must not change the pool cells');
+globalThis.hideBal = false; renderPayoutReport();
+/* exports carry no pool figures */
+const poolCsv = prCsv(prRows(D)), poolJson = prJson(prRows(D));
+for (const v of ['16157', '15406', '4442', '175.65', 'locked as conviction', 'Captured at close']) {
+  assert(!poolCsv.includes(v) && !poolJson.includes(v), 'exports must not carry pool figure ' + v);
+}
 `)
+}
+
+func TestIndexHTML_PayoutReportFitsWithoutScroll(t *testing.T) {
+	b, err := os.ReadFile("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(b)
+	for _, want := range []string{
+		`<table class="pr-fit">`,
+		`.pr-fit th{white-space:normal;`,
+		`#pr-table td:nth-child(2),#pr-table td:last-child{white-space:normal}`,
+		`.pr-fit .rw-pill{white-space:normal;`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html lacks %q", want)
+		}
+	}
 }

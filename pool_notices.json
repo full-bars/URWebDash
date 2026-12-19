@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "chain_id": 964,
+  "pool_no_id": 1,
+  "note": "Pool-wide figures in alpha, copied from the operator's published notices. Each epoch carries its source date. Update by hand when a notice changes a figure.",
+  "epochs": [
+    {
+      "epoch": 7,
+      "source": "notice 2026-12-01 and 2026-12-05",
+      "capture_alpha": "175.65",
+      "assignment_state": "none",
+      "assigned_alpha": "0",
+      "components": [],
+      "paid_with_epoch": 8,
+      "note": "The normal demand deposit did not land. The operator's make-ups for epoch 7 went into epoch 8's pool."
+    },
+    {
+      "epoch": 8,
+      "source": "notice 2026-12-05",
+      "capture_alpha": "750.65",
+      "assignment_state": "confirmed",
+      "assigned_alpha": "15406.57",
+      "assigned_date": "2026-12-03",
+      "components": [
+        {"kind": "make-up for epoch 7's missed demand deposit", "alpha": "3000"},
+        {"kind": "make-up for epoch 8's missed demand deposit", "alpha": "3000"},
+        {"kind": "epoch 7's lost pool share", "alpha": "1292.29"},
+        {"kind": "epoch 3's recovered funding", "alpha": "4132.72"},
+        {"kind": "epoch 1's carried funding", "alpha": "3482.26"},
+        {"kind": "the rest of the vault's surplus", "alpha": "499.31"}
+      ],
+      "note": "Epoch 8's root pays epochs 7 and 8 together, 16,332.88 alpha in all."
+    },
+    {
+      "epoch": 9,
+      "source": "notice 2026-12-05 and 2026-12-11",
+      "capture_alpha": null,
+      "assignment_state": "none",
+      "assigned_alpha": "0",
+      "components": [],
+      "locked_deposit_alpha": "3000",
+      "note": "The operator's 3,000 alpha demand deposit landed on December 4. It is locked as conviction and is not added to the payout pool. Epoch 9's root missed its window, so epoch 10's root pays epochs 9 and 10 together."
+    },
+    {
+      "epoch": 10,
+      "source": "notice 2026-12-14, updated 2026-12-15",
+      "capture_alpha": null,
+      "assignment_state": "scheduled",
+      "assigned_alpha": "4442.89",
+      "assigned_date": "2026-12-15",
+      "components": [
+        {"kind": "make-up for epoch 10's missed demand deposit", "alpha": "3000"},
+        {"kind": "the pool's estimated share while it had no weight", "alpha": "725.60"},
+        {"kind": "epoch 8's lost share", "alpha": "717.29"}
+      ],
+      "note": "Scheduled by the operator. Not confirmed on the chain by this dashboard."
+    }
+  ]
+}

@@ -47,6 +47,8 @@ var contractUnread = []struct {
 		"sample bookkeeping carried for other consumers; the intervals already say it"},
 	{[]string{"fdvUsd"},
 		"reported market depth, not rendered on the page"},
+	{[]string{"schema", "chain_id", "pool_no_id", "paid_with_epoch", "assigned_date"},
+		"pool notices record for the operator's files; the Payout Report reads the amounts and states, not these"},
 	{[]string{"unclaimed"},
 		"the themes print a dash until the coordinator reports a claim"},
 	{[]string{"priceUsd"},

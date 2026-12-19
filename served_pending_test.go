@@ -398,3 +398,57 @@ func TestServedPendingBoundByPayloadEpochNotBlockEpoch(t *testing.T) {
 		t.Fatalf("pending = %+v, want closed epoch 12, never the open epoch 13", p.Pending)
 	}
 }
+
+func TestServedUnlistedEpochsKeepsLastRunningFigure(t *testing.T) {
+	db := servedTestDB(t)
+	cur := func(epoch, bytes int64, asOf time.Time) *servedEpochWire {
+		return &servedEpochWire{Epoch: epoch, StartMillis: pendStart - int64(12-epoch)*7*86400000, EndMillis: pendStart - int64(11-epoch)*7*86400000,
+			ServedByteCount: bytes, AsOfMillis: asOf.UnixMilli()}
+	}
+	blk := func(n, epoch, bytes int64, asOf time.Time) servedBlockWire {
+		return servedBlockWire{BlockNumber: n, StartMillis: 1_000, EndMillis: 2_000, ServedByteCount: bytes, AsOfMillis: asOf.UnixMilli(), Epoch: epoch}
+	}
+	/* epoch 11 never finalizes in the listing: two readings, the later one wins.
+	   epoch 10 is finalized and must not come back as unlisted. */
+	for _, s := range []struct {
+		epoch, bytes int64
+		at           time.Time
+	}{
+		{10, 4 * gb, pendT0.Add(-30 * 24 * time.Hour)},
+		{11, 5 * gb, pendT0.Add(-9 * 24 * time.Hour)},
+		{11, 9 * gb, pendT0.Add(-8 * 24 * time.Hour)},
+	} {
+		if _, err := storeServedSample(db, blk(5, s.epoch, s.bytes, s.at), cur(s.epoch, s.bytes, s.at), s.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedClosedEpoch(t, db)
+	if _, err := db.Exec(`INSERT INTO epoch_stats (epoch, points, share_bps, alpha_rao, settlement, start_millis, end_millis, finalized, served_bytes, updated_at)
+		VALUES (10, 1, 1, NULL, 'v2', 0, 0, 1, ?, 'x')`, 4*gb); err != nil {
+		t.Fatal(err)
+	}
+	p, err := buildServedPayload(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Pending == nil || p.Pending.Epoch != 12 {
+		t.Fatalf("pending = %+v, want epoch 12", p.Pending)
+	}
+	if len(p.Unlisted) != 1 || p.Unlisted[0].Epoch != 11 || p.Unlisted[0].Bytes != 9*gb {
+		t.Fatalf("unlisted = %+v, want epoch 11 with its last figure 9 GB", p.Unlisted)
+	}
+	if p.Unlisted[0].EndMillis <= p.Unlisted[0].StartMillis {
+		t.Fatalf("unlisted dates not kept: %+v", p.Unlisted[0])
+	}
+}
+
+func TestServedUnlistedIsEmptyWithoutPending(t *testing.T) {
+	db := servedTestDB(t)
+	p, err := buildServedPayload(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Unlisted != nil && len(p.Unlisted) != 0 {
+		t.Fatalf("unlisted = %+v, want none", p.Unlisted)
+	}
+}
