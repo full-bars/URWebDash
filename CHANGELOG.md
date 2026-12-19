@@ -2,6 +2,18 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
+## Unreleased
+
+### Added
+
+- Add a `poolFunding` block to `GET /api/rootwatch`. It holds the head block of the poll, the read time in Unix milliseconds, and for each of the newest 16 funded epochs of the pool the cumulative funding and the amount added, as decimal rao strings. The chain read comes from `fundedThrough` and `pools` on the settlement vault v2.
+
+### Changed
+
+- The Pool column shows the chain total, the difference of `fundedThrough` between an epoch and the one before. `pool_notices.json` now adds the breakdown only: the confirmed assignment, the Scheduled line, notes and the locked deposit.
+- When the chain total and the notice total differ by more than 0.02 alpha, the cell keeps the chain total and its tooltip gives the difference.
+- A chain read older than 10 minutes shows its age in the Pool cell. Unknown values still show a dash.
+
 ## v0.0.36 - 2026-12-19
 
 ### Added

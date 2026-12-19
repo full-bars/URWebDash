@@ -1,3 +1,12 @@
+# Unreleased
+
+The Pool column now reads the pool's funding from the settlement vault. The total no longer depends on a hand-kept file.
+
+- The Pool total comes from the chain. The dashboard reads the funding of the newest 16 funded epochs in each poll. An unknown value shows a dash, never zero.
+- `pool_notices.json` now adds the breakdown only: the confirmed assignment, the Scheduled line, notes and the locked deposit.
+- When the chain total and the notice total differ by more than 0.02 alpha, the chain total is shown. The tooltip gives the difference.
+- A chain read older than 10 minutes shows its age.
+
 # v0.0.36
 
 This release adds a Leaderboard page and a UID badge for head-tier networks. It also adds pending payout cards and keeps epochs that the coordinator does not list in the Payout Report.

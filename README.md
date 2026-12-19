@@ -274,6 +274,8 @@ would only repeat the same request.
 
 URWebDash polls the Bittensor EVM (chain 964) settlement vault v2 (`0xe4865eb1bebdf5c6a10c9d37f3ccdd59aee8f20c`, provider pool `noId` 1) every 60 seconds and exposes the latest cached state at `GET /api/rootwatch`. It tracks the current open epoch and the last four closed epochs. Epoch states are decided from vault `eth_call` state reads (`rootCount`, `roots`, `pending`, and `lastFundedEpoch`) with fallback across the `ROOTWATCH_RPC` list; `eth_getLogs` is fetched best-effort only to add capture, commit, and finalize block detail and never blocks a state decision.
 
+The same poll also reads the pool's funding. It calls `pools(uint256)` for `firstEpoch`, then `fundedThrough(uint256,uint256)` at `latest` for `noId` 1 and each of the newest 16 funded epochs (one extra read for the epoch before the window, unless the window starts at `firstEpoch`). Epochs before `firstEpoch` are not read. The result is the `poolFunding` block: the head block of the poll, the read time in Unix milliseconds, and per epoch the cumulative snapshot and the amount added. Amounts are decimal rao strings (1 alpha = 1e9 rao), with `addedAlpha` as a 4-decimal alpha string for display. A failed read or a negative difference gives `null` for that value, never zero. A poll with no successful funding read keeps the previous block, marked `stale`.
+
 Operator note on root states:
 
 | State | Meaning | Dashboard and Discord behavior |
@@ -291,11 +293,11 @@ The Payout Report table also joins the shared `/api/rootwatch` data by epoch in 
 
 The table also keeps a row for an epoch that the root watch tracks, or that the server sent running bytes for, but that the coordinator's `/account/epochs` does not list (for example an epoch that missed its root and is paid with a later root). The row shows the last running served figure the server sent for that epoch and its dates when the dashboard stored them. Points, share and alpha show a dash until the coordinator reports them, the status reads `awaiting payout`, and a note under the table says which later filed root pays it. Epochs outside the range of listed epochs get no such row.
 
-The Payout Report has a `Pool` column after `Alpha`. It shows the pool-wide funds added to each epoch's payout pool. This is public pool data, not your payout, so Hide balances does not mask it. A dash means the figure is unknown, never zero. When extra money was added to an epoch's pool, the cell shows the pool total (captured at close plus the confirmed addition) with a yellow `+ added` line under it. An addition the operator has announced but not confirmed shows as a yellow `Scheduled +X` line, and the total stays a dash until the capture figure is known. An operator's demand deposit is locked as conviction and is not added to the payout pool, so it appears only in the tooltip. The column is not part of the CSV or JSON exports.
+The Payout Report has a `Pool` column after `Alpha`. It shows the pool-wide funds added to each epoch's payout pool. This is public pool data, not your payout, so Hide balances does not mask it. A dash means the figure is unknown, never zero. The total is the chain figure: the funding added to the epoch, read from the settlement vault (see the rootwatch section above). The tooltip starts with the vault block of that read. When the notice has a confirmed addition, the cell also shows a yellow `+ added` line under the total. An addition the operator has announced but not confirmed shows as a yellow `Scheduled +X` line. It is not on chain until it runs, so it is not in the total. An operator's demand deposit is locked as conviction and is not added to the payout pool, so it appears only in the tooltip. When the chain total and the notice total (captured at close plus the confirmed addition) differ by more than 0.02 alpha, the cell keeps the chain total and the tooltip gives the difference. A chain read older than 10 minutes shows `chain read N min ago` in the cell. With no chain figure for an epoch, the cell shows the notice total, and the tooltip says the figure is from the operator's notices. The column is not part of the CSV or JSON exports.
 
 The Payout Report table fits the page width. Headers and the Root column wrap onto two lines, so the table needs no sideways scroll on a normal desktop window. A very narrow window still scrolls the table sideways.
 
-The figures come from `pool_notices.json` in the repo root. Each epoch lists the notice it came from. The file is embedded in the binary, so a change needs a rebuild. To update an epoch, copy its `capture_alpha`, `assignment_state`, `assigned_alpha` and `components` from the notice. The components must add up to `assigned_alpha`, within 0.02. `go test` checks this rule and the file format.
+The breakdown comes from `pool_notices.json` in the repo root. Each epoch lists the notice it came from. The file no longer sets the total. It supplies the notice total for the mismatch check and the fallback when there is no chain figure, and the breakdown lines. The file is embedded in the binary, so a change needs a rebuild. To update an epoch, copy its `capture_alpha`, `assignment_state`, `assigned_alpha` and `components` from the notice. The components must add up to `assigned_alpha`, within 0.02. `go test` checks this rule and the file format.
 
 ### Served bytes
 
@@ -389,7 +391,7 @@ Each endpoint caches the upstream answer for five minutes. Add `refresh=1` to fe
 | `GET /api/reliability` | Latest saved reliability window and the saved history for `days=15`, `30`, `60` or `90`, with the time of the last save |
 | `GET /api/trade-flow` | Stored trade-mix snapshots for the rolling pool windows |
 | `GET /api/sources-status` | Stored status and latency for each configured RPC endpoint and REST provider |
-| `GET /api/rootwatch` | Cached SN25 payout root status for the current epoch and last four closed epochs |
+| `GET /api/rootwatch` | Cached SN25 payout root status for the current epoch and last four closed epochs, and the pool's chain funding (`poolFunding`) |
 | `GET /api/pending-payout` | Account-scoped pending payout data from the URnetwork relay; returns an error if the response is incomplete or unreadable |
 | `GET /api/webhook-style` | Active webhook notification layout |
 | `POST /api/webhook-style` | Persist a new webhook notification layout |
