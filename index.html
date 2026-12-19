@@ -628,6 +628,36 @@ text-transform:uppercase;padding:5px 14px;border-radius:999px;cursor:pointer;fon
 .hidebal{font:inherit;font-size:10.5px;letter-spacing:.04em;text-transform:uppercase;background:transparent;color:var(--muted);
   border:1px solid var(--line);border-radius:999px;padding:4px 9px;cursor:pointer;margin-right:8px}
 .hidebal:hover{color:var(--text);border-color:var(--accent)}
+/* leaderboard page */
+.lb-tabs{display:flex;gap:6px;overflow-x:auto;margin:10px 0 14px;padding-bottom:2px}
+.lb-tab{font:inherit;font-size:12px;background:transparent;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:4px 12px;cursor:pointer;white-space:nowrap}
+.lb-tab[aria-selected="true"]{color:var(--accent);border-color:var(--accent)}
+.lb-tab:focus-visible,.lb-btn:focus-visible,.lb-chart:focus-visible,.lb-field select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.lb-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.lb-field{font-size:12px;color:var(--muted)}
+.lb-field select{font:inherit;background:transparent;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:2px 6px;margin-left:4px}
+.lb-btn{font:inherit;font-size:10.5px;letter-spacing:.04em;text-transform:uppercase;background:transparent;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:3px 8px;cursor:pointer}
+.lb-btn:hover{color:var(--text);border-color:var(--accent)}
+.lb-chip{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;white-space:nowrap;color:var(--text)}
+.lb-chip-likely{color:var(--accent);border-color:var(--accent)}
+.lb-chip-borderline{border-style:dashed}
+.lb-chip-unlikely{color:var(--muted)}
+.lb-chip-na{color:var(--muted);font-style:italic}
+.lb-up{color:var(--accent)}
+.lb-down,.lb-flat{color:var(--muted)}
+.lb-dim td{opacity:.5}
+.lb-icon{cursor:help}
+.lb-state{color:var(--muted);font-size:12px;margin:8px 0}
+.lb-stale{color:var(--muted);font-style:italic}
+.lb-uid{display:inline-block;margin-left:8px;font-size:11px;line-height:1.4;padding:1px 8px;border:1px solid var(--accent);color:var(--accent);border-radius:999px;vertical-align:middle;white-space:nowrap}
+.lb-uid[hidden]{display:none}
+.lb-chart{width:100%;height:auto;display:block;max-height:220px}
+.lb-head-line{stroke:var(--muted);stroke-dasharray:4 4;stroke-width:1}
+.lb-rank-line{stroke:var(--accent);stroke-width:2}
+.lb-last{fill:var(--accent)}
+.lb-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.lb-own .card{min-width:0}
+@media (max-width:640px){.lb-tab{font-size:11px;padding:4px 9px}}
 .hidebal[data-hidden="1"]{color:var(--accent);border-color:var(--accent)}
 /* the balance pair gets its own line so it cannot break mid-figure */
 #theme-mount [data-ep-bal]{white-space:normal;overflow:visible;height:auto}
@@ -902,6 +932,7 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
   <div class="nav-links">
     <a href="#" data-section="wallet" class="active" onclick="return go('wallet')">&#128202; Data Stats</a>
     <a href="#" data-section="bittensor" onclick="return go('bittensor')">&#9935; Bittensor Stats</a>
+    <a href="#" data-section="leaderboard" onclick="return go('leaderboard')">&#127942; Leaderboard<span class="new" data-since="2026-12-18" hidden>new</span></a>
     <a href="#" data-section="payouts" onclick="return go('payouts')">&#129534; Payout Report</a>
     <a href="#" data-section="markets" onclick="return go('markets')">&#128200; Markets</a>
     <a href="#" data-section="mainnet" onclick="return go('mainnet')">&#128226; Mainnet Notices<span class="new" data-since="2026-12-15" hidden>new</span></a>
@@ -947,7 +978,7 @@ const SN25_SYMBOL="\u200e\u05D0"; // LRM keeps the symbol after numbers in left-
     <div class="header">
       <div><h2>&#128202; Data Statistics</h2>
       <p>Data your network served, as the server reports it. The figures run behind live traffic.</p>
-      <div class="sub">Network: <span id="net-name">&mdash;</span> &middot; Counted through: <span id="last-updated">&mdash;</span></div></div>
+      <div class="sub">Network: <span id="net-name">&mdash;</span><span class="lb-uid" id="net-uid" hidden></span> &middot; Counted through: <span id="last-updated">&mdash;</span></div></div>
       <div class="right"><span class="note" id="header-rows-note" style="margin:0">&mdash;</span></div>
     </div>
     <div class="cards" id="served-top" data-srvd-slot="top"></div>
@@ -1043,7 +1074,7 @@ const SN25_SYMBOL="\u200e\u05D0"; // LRM keeps the symbol after numbers in left-
     </div>
     <div class="hero-sim" id="hero-sim">
       <canvas id="hero-canvas"></canvas>
-      <div class="hero-net"><span class="k">network</span><span class="v" id="hero-net-name">—</span></div>
+      <div class="hero-net"><span class="k">network</span><span class="v" id="hero-net-name">—</span><span class="lb-uid" id="hero-uid" hidden></span></div>
     </div>
     <div class="theme-meta" id="theme-meta"></div>
     <div class="theme-wrap" id="theme-mount"></div>
@@ -1286,6 +1317,20 @@ const SN25_SYMBOL="\u200e\u05D0"; // LRM keeps the symbol after numbers in left-
         <li>History begins when this dashboard stored its first snapshot. The pool reports only the current windows, so no older history exists.</li>
       </ul>
     </div>
+  </div>
+
+  <div id="section-leaderboard" class="section">
+    <div class="header">
+      <div><h2>&#127942; Leaderboard</h2>
+      <p>Public rankings from the URNetwork coordinator. Your own rows use this dashboard's network.</p>
+      <div class="sub">Source: URNetwork coordinator API, cached up to five minutes. Each result shows when it was fetched.</div></div>
+    </div>
+    <div class="lb-tabs" role="tablist" aria-label="Leaderboard views">
+      <button type="button" role="tab" class="lb-tab active" data-tab="protocol" aria-selected="true" onclick="lbTab('protocol')">Protocol</button>
+      <button type="button" role="tab" class="lb-tab" data-tab="points" aria-selected="false" onclick="lbTab('points')">Points</button>
+      <button type="button" role="tab" class="lb-tab" data-tab="data" aria-selected="false" onclick="lbTab('data')">Data</button>
+    </div>
+    <div id="lb-body"></div>
   </div>
 
   <div id="section-payouts" class="section">
@@ -2597,7 +2642,7 @@ function go(name){
   const el=document.getElementById('section-'+name); if(el) el.classList.add('active');
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active', a.dataset.section===name));
   window.scrollTo(0,0);
-  const label={wallet:'Data Stats',payout:'Legacy Payouts',bittensor:'Bittensor Stats',payouts:'Payout Report',markets:'Markets',sources:'Sources',outages:'Outages',mainnet:'Mainnet Notices',webhook:'Webhook'}[name]||'';
+  const label={wallet:'Data Stats',payout:'Legacy Payouts',bittensor:'Bittensor Stats',payouts:'Payout Report',leaderboard:'Leaderboard',markets:'Markets',sources:'Sources',outages:'Outages',mainnet:'Mainnet Notices',webhook:'Webhook'}[name]||'';
   const pn=document.getElementById('page-name'); if(pn) pn.textContent=label;
   /* the data table pages over the whole store, so it loads when the section is
      first opened rather than on every page load */
@@ -2614,6 +2659,7 @@ function go(name){
     if(!painted && typeof svFill==='function') svFill();
   }
   if(name==='payouts' && typeof paLoad==='function') paLoad();
+  if(name==='leaderboard' && typeof lbOpen==='function') lbOpen();
   if(name==='markets' && typeof mkOpen==='function') mkOpen();
   if(name==='markets' && typeof taoOpen==='function') taoOpen();
   if(name==='outages'||name==='mainnet') remoteOpen(name);
@@ -4748,6 +4794,309 @@ function svFill(){
   if(S&&S.block) window.__srvdPrevAsOf=S.block.asOfMillis;
 }
 
+
+/* ---- leaderboard helpers ---- */
+const LB_STATUS_LABELS=['Estimate','Likely','Borderline','Unlikely'];
+const LB_HEAD_REFRESH_MS=10*60*1000, LB_HEAD_KEEP_MS=30*60*1000;
+const LB_UID_TIP='Registered UID of this network. The server reports it as in the head tier.';
+function lbChip(row){
+  if(!row||row.measurable===false) return {text:'Not measurable',cls:'lb-chip-na'};
+  const text=LB_STATUS_LABELS.indexOf(row.label)>=0?row.label:'Estimate';
+  return {text:text,cls:'lb-chip-'+text.toLowerCase()};
+}
+function lbNum(v,digits){ return typeof v==='number'&&isFinite(v)?v.toFixed(digits==null?2:digits):'-'; }
+function lbSigned(v,digits){
+  if(typeof v!=='number'||!isFinite(v)) return '-';
+  const s=Math.abs(v).toFixed(digits==null?2:digits);
+  return v>0?'+'+s:v<0?'-'+s:s;
+}
+function lbTrend(v){
+  if(typeof v!=='number'||!isFinite(v)) return {arrow:'-',text:'-',cls:'lb-flat'};
+  if(v>0) return {arrow:'\u25B2',text:lbSigned(v,0),cls:'lb-up'};
+  if(v<0) return {arrow:'\u25BC',text:lbSigned(v,0),cls:'lb-down'};
+  return {arrow:'\u25CF',text:'0',cls:'lb-flat'};
+}
+function lbRankText(v){ return typeof v==='number'&&isFinite(v)?String(v):'-'; }
+function lbName(row){ return row&&row.name?String(row.name):'Unnamed network'; }
+function lbPointsName(row){ return row&&row.network_name?String(row.network_name):'Anonymous network'; }
+function lbMask(text,hidden){ return hidden?'\u2022\u2022\u2022\u2022':text; }
+function lbBadgeText(head){ return 'UID '+head.uid; }
+/* the badge shows only for a bound network that the server puts in the head tier.
+   UID 0 is a real UID, so only a missing or non-number UID hides the badge */
+function lbBadgeVisible(head){
+  return !!head&&head.bound===true&&head.in_head===true&&typeof head.uid==='number'&&isFinite(head.uid);
+}
+/* x is the observation index, so a missing day adds no point and no gap is invented */
+function lbChartPoints(history,headSeats,w,h,pad){
+  pad=pad==null?12:pad;
+  const rows=(Array.isArray(history)?history:[])
+    .filter(function(p){return p&&typeof p.day==='string'&&typeof p.rank==='number'&&isFinite(p.rank);})
+    .sort(function(a,b){return a.day<b.day?-1:a.day>b.day?1:0;});
+  const seats=typeof headSeats==='number'&&headSeats>0?headSeats:null;
+  const top=rows.reduce(function(m,p){return Math.max(m,p.rank);},seats||1);
+  const n=rows.length;
+  const xAt=function(i){return n<=1?w/2:pad+i*(w-2*pad)/(n-1);};
+  const yAt=function(r){return top<=1?pad:pad+(r-1)*(h-2*pad)/(top-1);};
+  return {
+    points:rows.map(function(p,i){return {x:xAt(i),y:yAt(p.rank),day:p.day,rank:p.rank,score:typeof p.score==='number'?p.score:null};}),
+    headY:seats?yAt(seats):null,
+    top:top
+  };
+}
+function lbChartLabel(c,seats){
+  const last=c.points[c.points.length-1];
+  return 'Rank history with '+c.points.length+' observations. Latest rank '+last.rank+(seats?' of '+seats+' head seats':'')+'. Rank 1 is the top.';
+}
+function lbChartSvg(c,seats,w,h){
+  const last=c.points[c.points.length-1];
+  let s='<svg class="lb-chart" id="lb-chart" tabindex="0" viewBox="0 0 '+w+' '+h+'" role="img" aria-describedby="lb-readout" aria-label="'+esc(lbChartLabel(c,seats))+'">';
+  if(c.headY!=null) s+='<line class="lb-head-line" x1="0" y1="'+c.headY.toFixed(1)+'" x2="'+w+'" y2="'+c.headY.toFixed(1)+'"/>';
+  s+='<polyline class="lb-rank-line" fill="none" points="'+c.points.map(function(p){return p.x.toFixed(1)+','+p.y.toFixed(1);}).join(' ')+'"/>';
+  s+='<circle class="lb-last" cx="'+last.x.toFixed(1)+'" cy="'+last.y.toFixed(1)+'" r="4"/>';
+  return s+'</svg>';
+}
+function lbProtocolRow(row){
+  const chip=lbChip(row), tr=lbTrend(row.trend), dim=row.measurable===false;
+  const icon=dim?' <span class="lb-icon" title="Not measurable yet" aria-label="not measurable yet">\u23F1</span>':'';
+  return '<tr class="'+(dim?'lb-dim':'')+'"><td>'+esc(lbRankText(row.position))+'</td><td>'+esc(lbName(row))+icon+'</td>'+
+    '<td class="text-right">'+esc(lbNum(row.projected_score))+'</td><td class="text-right">'+esc(lbSigned(row.margin,2))+'</td>'+
+    '<td><span class="'+tr.cls+'">'+tr.arrow+' '+esc(tr.text)+'</span></td>'+
+    '<td><span class="lb-chip '+chip.cls+'">'+esc(chip.text)+'</span></td></tr>';
+}
+function lbPointsRow(row){
+  return '<tr><td>'+esc(lbRankText(row.position))+'</td><td>'+esc(lbPointsName(row))+'</td>'+
+    '<td class="text-right">'+esc(lbNum(row.total_points,0))+'</td><td class="text-right">'+esc(lbNum(row.blocks_with_points,0))+'</td>'+
+    '<td class="text-right">'+esc(lbNum(row.streak,0))+'</td></tr>';
+}
+function lbDataRow(row,i){
+  return '<tr><td>'+(i+1)+'</td><td>'+esc(row.network_name?row.network_name:'Unnamed network')+'</td>'+
+    '<td class="text-right">'+esc(lbNum(row.net_mib_count,1))+'</td></tr>';
+}
+function lbAgeMinutes(iso,now){
+  const t=Date.parse(iso);
+  return isFinite(t)?Math.max(0,Math.round((now-t)/60000)):null;
+}
+/* ---- end leaderboard helpers ---- */
+
+/* ---- leaderboard page ---- */
+const lbState={
+  protocol:{rows:[],next:null,snapshot:null,status:'idle',at:0,seq:0,loading:false},
+  points:{rows:[],next:null,snapshot:null,status:'idle',at:0,seq:0,loading:false},
+  data:{rows:[],next:null,snapshot:null,status:'idle',at:0,seq:0,loading:false},
+  me:{data:null,status:'idle',at:0,seq:0}
+};
+let lbTabName='protocol', lbFilterVal='all', lbSortVal='points', lbHeadGood=null;
+let lbChartPts=[], lbChartIndex=0;
+
+async function lbGet(path){
+  try{
+    const r=await fetch('/api/leaderboard/'+path,{cache:'no-store',credentials:'same-origin'});
+    if(r.status===401) return {status:'auth'};
+    if(r.status===429) return {status:'limited'};
+    if(!r.ok) return {status:'unavailable'};
+    return {status:'ok',data:await r.json()};
+  }catch(_){ return {status:'unavailable'}; }
+}
+function lbReset(tab){
+  const st=lbState[tab];
+  st.rows=[]; st.next=null; st.status='idle'; st.at=0;
+}
+async function lbLoad(tab,more,refresh){
+  const st=lbState[tab], seq=++st.seq;
+  const q=[];
+  if(tab==='protocol') q.push('filter='+encodeURIComponent(lbFilterVal));
+  if(tab==='points') q.push('sort='+encodeURIComponent(lbSortVal));
+  if(more&&st.next) q.push('cursor='+encodeURIComponent(st.next));
+  if(refresh) q.push('refresh=1');
+  const base=tab==='protocol'?'protocol':tab;
+  st.loading=true; lbRender();
+  const res=await lbGet(base+(q.length?'?'+q.join('&'):''));
+  if(seq!==st.seq) return;
+  st.loading=false;
+  if(res.status==='ok'){
+    const d=res.data;
+    const fresh=tab==='data'?(d.earners||[]):(d.rows||[]);
+    st.rows=more?st.rows.concat(fresh):fresh;
+    st.next=tab==='protocol'?(d.next||null):tab==='points'?(d.next_cursor||null):null;
+    st.snapshot=d.snapshot||null;
+    st.at=Date.now();
+    st.status='ok';
+  } else {
+    st.status=res.status;
+  }
+  lbRender();
+}
+async function lbLoadMe(refresh){
+  const st=lbState.me, seq=++st.seq;
+  const res=await lbGet('protocol/me'+(refresh?'?refresh=1':''));
+  if(seq!==st.seq) return;
+  if(res.status==='ok'){ st.data=res.data; st.at=Date.now(); }
+  st.status=res.status;
+  if(lbTabName==='protocol') lbRender();
+}
+function lbTab(name){
+  if(['protocol','points','data'].indexOf(name)<0) return;
+  lbTabName=name;
+  lbOpen();
+}
+function lbOpen(){
+  if(lbTabName==='protocol'&&lbState.me.status==='idle') lbLoadMe(false);
+  if(lbState[lbTabName].status==='idle') lbLoad(lbTabName,false,false);
+  lbRender();
+}
+function lbSetFilter(v){ lbFilterVal=v; lbReset('protocol'); lbLoad('protocol',false,false); }
+function lbSetSort(v){ lbSortVal=v; lbReset('points'); lbLoad('points',false,false); }
+function lbRefresh(){
+  if(lbTabName==='protocol') lbLoadMe(true);
+  lbLoad(lbTabName,false,true);
+}
+
+function lbNotice(st){
+  const msg={
+    auth:'The dashboard token was not accepted. Personal and Data results are unavailable.',
+    unavailable:'The coordinator did not answer. Try again later.',
+    limited:'A refresh ran less than a minute ago. Try again shortly.'
+  }[st.status];
+  if(!msg) return '';
+  const kept=st.at?' Showing the result from '+new Date(st.at).toLocaleString()+'.':'';
+  return '<p class="lb-state" role="alert">'+esc(msg+kept)+'</p>';
+}
+function lbSnapshotLine(snap,now){
+  if(!snap||!snap.computed_at) return '';
+  const age=lbAgeMinutes(snap.computed_at,now);
+  const stale=snap.stale===true||(age!=null&&age>30);
+  return '<div class="sub'+(stale?' lb-stale':'')+'">Snapshot from '+esc(new Date(snap.computed_at).toLocaleString())+
+    (age!=null?' ('+age+' min ago)':'')+(stale?', stale':'')+'</div>';
+}
+function lbHeadLines(){
+  const head=lbBadgeHead(Date.now());
+  if(!head) return '<div class="sub">Registration check: not loaded.</div>';
+  return '<div class="sub">Head tier: '+(head.in_head===true?'yes':'no')+'</div>'+
+    '<div class="sub">Bound: '+(head.bound===true?'yes':'no')+'</div>'+
+    '<div class="sub">UID: '+(typeof head.uid==='number'?esc(String(head.uid)):'none')+'</div>';
+}
+function lbPrefixes(row){
+  const p=row&&row.prefixes;
+  if(!p||typeof p!=='object') return '';
+  return Object.keys(p).map(function(k){return '<div class="sub">'+esc(k)+': '+esc(String(p[k]))+'</div>';}).join('');
+}
+function lbOwnHtml(){
+  const me=lbState.me, now=Date.now();
+  const hidden=typeof hideBal!=='undefined'&&hideBal;
+  const row=me.data&&me.data.me?me.data.me.row:null;
+  let h='<div class="cards lb-own"><div class="card"><div class="label">Your network</div>';
+  if(me.status==='auth') h+='<div class="sub">Personal status is unavailable: the dashboard token was not accepted.</div>';
+  else if(me.status==='unavailable'||me.status==='limited') h+='<div class="sub">Personal status did not load. Try again later.</div>';
+  if(!me.data) h+='<div class="sub">Loading</div>';
+  else if(!row) h+='<div class="sub">Not on the list yet.</div>';
+  else {
+    const chip=lbChip(row);
+    h+='<div class="value white">'+esc(lbMask(lbRankText(row.position),hidden))+'</div><div class="sub">Position</div>'+
+      '<div class="sub">Score <b>'+esc(lbMask(lbNum(row.solo_score),hidden))+'</b></div>'+
+      '<div class="sub"><span class="lb-chip '+chip.cls+'">'+esc(chip.text)+'</span></div>'+lbPrefixes(row);
+  }
+  if(me.data) h+=lbSnapshotLine(me.data.snapshot,now);
+  h+=lbHeadLines()+'</div></div>';
+  if(me.data&&me.data.me&&Array.isArray(me.data.me.history)) h+=lbChartPanel(me.data.me.history,me.data.snapshot?me.data.snapshot.head_seats:null);
+  return h;
+}
+function lbChartPanel(history,seats){
+  const c=lbChartPoints(history,seats,600,180,12);
+  if(!c.points.length) return '<div class="card"><div class="label">Rank, last 90 days</div><div class="sub">No history yet.</div></div>';
+  lbChartPts=c.points; lbChartIndex=c.points.length-1;
+  return '<div class="card"><div class="label">Rank, last 90 days</div>'+
+    '<div id="lb-chart-wrap">'+lbChartSvg(c,seats,600,180)+'</div>'+
+    '<div id="lb-readout" class="sub" aria-live="polite"></div>'+
+    '<p class="lb-sr">'+esc(lbChartLabel(c,seats))+'</p>'+
+    '<div class="sub">Rank 1 is the top. The dashed line marks the head seats. Days without data are not drawn.</div></div>';
+}
+function lbBindChart(){
+  const svg=document.getElementById('lb-chart');
+  const n=lbChartPts.length;
+  if(!svg||!n) return;
+  const show=function(i){
+    lbChartIndex=Math.max(0,Math.min(n-1,i));
+    const p=lbChartPts[lbChartIndex];
+    const out=document.getElementById('lb-readout');
+    if(out) out.textContent=p.day+': rank '+p.rank+(p.score!=null?', score '+p.score.toFixed(2):'');
+  };
+  svg.addEventListener('pointermove',function(e){
+    const r=svg.getBoundingClientRect();
+    if(r.width>0) show(Math.round((e.clientX-r.left)/r.width*(n-1)));
+  });
+  svg.addEventListener('keydown',function(e){
+    if(e.key==='ArrowRight'||e.key==='ArrowLeft'){ e.preventDefault(); show(lbChartIndex+(e.key==='ArrowRight'?1:-1)); }
+  });
+  show(lbChartIndex);
+}
+function lbFilterHtml(){
+  const opts=[['all','All'],['claimed','Claimed'],['unclaimed','Unclaimed']];
+  return '<label class="lb-field">Show<select id="lb-filter" onchange="lbSetFilter(this.value)">'+
+    opts.map(function(o){return '<option value="'+o[0]+'"'+(o[0]===lbFilterVal?' selected':'')+'>'+o[1]+'</option>';}).join('')+'</select></label>';
+}
+function lbSortHtml(){
+  const opts=[['points','Points'],['blocks','Blocks'],['streak','Streak']];
+  return '<label class="lb-field">Sort by<select id="lb-sort" onchange="lbSetSort(this.value)">'+
+    opts.map(function(o){return '<option value="'+o[0]+'"'+(o[0]===lbSortVal?' selected':'')+'>'+o[1]+'</option>';}).join('')+'</select></label>';
+}
+function lbBody(){
+  const tab=lbTabName, st=lbState[tab];
+  let h=tab==='protocol'?lbOwnHtml():'';
+  h+='<div class="lb-controls">'+(tab==='protocol'?lbFilterHtml():tab==='points'?lbSortHtml():'')+
+    '<button type="button" class="lb-btn" onclick="lbRefresh()">Refresh</button></div>';
+  h+=lbNotice(st);
+  if(st.rows.length){
+    if(tab==='protocol') h+='<div class="table-wrap"><table class="pr-fit lb-table"><thead><tr><th>#</th><th>Network</th><th class="text-right">Score</th><th class="text-right">Margin</th><th>Trend</th><th>Status</th></tr></thead><tbody>'+st.rows.map(lbProtocolRow).join('')+'</tbody></table></div>';
+    else if(tab==='points') h+='<div class="table-wrap"><table class="pr-fit lb-table"><thead><tr><th>#</th><th>Network</th><th class="text-right">Points</th><th class="text-right">Blocks</th><th class="text-right">Streak</th></tr></thead><tbody>'+st.rows.map(lbPointsRow).join('')+'</tbody></table></div>';
+    else h+='<p class="lb-state">Figures are MiB served. The list has up to 100 public networks and no paging.</p><div class="table-wrap"><table class="pr-fit lb-table"><thead><tr><th>#</th><th>Network</th><th class="text-right">MiB served</th></tr></thead><tbody>'+st.rows.map(lbDataRow).join('')+'</tbody></table></div>';
+  } else if(st.status==='ok') h+='<p class="lb-state">No rows yet.</p>';
+  else if(st.status==='idle'||st.loading) h+='<p class="lb-state" role="status">Loading</p>';
+  if(st.next) h+='<button type="button" class="lb-btn" onclick="lbLoad(\''+tab+'\',true,false)">Load more</button>';
+  return h;
+}
+function lbRender(){
+  const body=document.getElementById('lb-body');
+  if(!body) return;
+  body.innerHTML=lbBody();
+  document.querySelectorAll('.lb-tab').forEach(function(b){
+    const on=b.dataset.tab===lbTabName;
+    b.setAttribute('aria-selected',on?'true':'false');
+    b.classList.toggle('active',on);
+  });
+  lbBindChart();
+}
+
+/* the hero and the Data Statistics header show the UID badge. It refreshes on its own and keeps
+   the last good answer for 30 minutes after a failed refresh. A 401 drops it at once. */
+async function lbBadgeRefresh(){
+  const res=await lbGet('head');
+  if(res.status==='ok') lbHeadGood={at:Date.now(),head:res.data};
+  else if(res.status==='auth') lbHeadGood=null;
+  lbBadgePaint();
+  if(lbTabName==='protocol'&&document.getElementById('section-leaderboard')&&document.getElementById('section-leaderboard').classList.contains('active')) lbRender();
+}
+function lbBadgeHead(now){
+  if(!lbHeadGood||now-lbHeadGood.at>LB_HEAD_KEEP_MS) return null;
+  return lbHeadGood.head;
+}
+function lbBadgePaint(){
+  const head=lbBadgeHead(Date.now()), show=lbBadgeVisible(head);
+  ['hero-uid','net-uid'].forEach(function(id){
+    const el=document.getElementById(id);
+    if(!el) return;
+    el.hidden=!show;
+    el.textContent=show?lbBadgeText(head):'';
+    el.title=show?LB_UID_TIP:'';
+  });
+}
+function lbBadgeStart(){
+  if(typeof fetch!=='function') return;
+  lbBadgeRefresh();
+  setInterval(lbBadgeRefresh,LB_HEAD_REFRESH_MS);
+  setInterval(lbBadgePaint,60*1000);
+}
+lbBadgeStart();
+/* ---- end leaderboard page ---- */
 
 /* ---- payout report ---- */
 /* One row per epoch, newest first. A row is marked finalized only when the
