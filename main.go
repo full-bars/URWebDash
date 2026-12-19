@@ -1218,6 +1218,7 @@ func serveHTTP(port string) {
 	leaderboard := newLeaderboardClient(coordBaseURL, token)
 	mux.HandleFunc("/api/leaderboard/protocol", leaderboard.handler("protocol"))
 	mux.HandleFunc("/api/leaderboard/protocol/me", leaderboard.handler("me"))
+	mux.HandleFunc("/api/leaderboard/head", leaderboard.handler("head"))
 	mux.HandleFunc("/api/leaderboard/points", leaderboard.handler("points"))
 	mux.HandleFunc("/api/leaderboard/data", leaderboard.handler("data"))
 	mux.HandleFunc("/api/timezone", handleTimezone)

@@ -141,6 +141,23 @@ func (c *leaderboardClient) request(kind, method, path string, body []byte, auth
 		}
 		data.Earners = publicLeaderboardEarners(data.Earners)
 		raw, err = json.Marshal(data)
+	} else if kind == "head" {
+		// Only these fields reach the browser. Source and error content are dropped.
+		// UID and rank are pointers, so a missing value stays null and UID 0 stays 0.
+		var head struct {
+			InHead       *bool    `json:"in_head"`
+			Eligible     bool     `json:"eligible"`
+			Measurable   bool     `json:"measurable"`
+			Bound        *bool    `json:"bound"`
+			UID          *int64   `json:"uid"`
+			Rank         *int64   `json:"rank"`
+			RankEstimate *float64 `json:"rank_estimate"`
+			ClaimPrompt  string   `json:"claim_prompt"`
+		}
+		if json.Unmarshal(raw, &head) != nil || head.InHead == nil || head.Bound == nil {
+			return nil, http.StatusBadGateway
+		}
+		raw, err = json.Marshal(head)
 	} else if kind == "protocol" || kind == "points" {
 		if _, ok := obj["rows"].([]any); !ok {
 			return nil, http.StatusBadGateway
@@ -187,6 +204,8 @@ func (c *leaderboardClient) handler(kind string) http.HandlerFunc {
 			method, path = http.MethodGet, "/sn/top?"+values.Encode()
 		case "me":
 			method, path, auth = http.MethodGet, "/sn/top/me", true
+		case "head":
+			method, path, auth = http.MethodGet, "/sn/head", true
 		case "points":
 			sort := q.Get("sort")
 			if sort == "" {
