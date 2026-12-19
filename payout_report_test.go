@@ -302,11 +302,13 @@ rwData = {epochs: [
   {epoch: 8, state: 'committed', due_block: 9651628, commit_block: 9650447},
   {epoch: 7, state: 'covered', due_block: 9601228}
 ]};
+D.served.unlisted = [{epoch: 9, bytes: 3620000000000, asOfMillis: 1700500000000, startMillis: 1700000000000, endMillis: 1700604800000}];
 const gapRows = prRows(D);
 assert(gapRows.map(r => r.epoch).join() === '10,9,8,7', 'gap row missing: ' + gapRows.map(r => r.epoch).join());
+assert(gapRows[1].servedBytes === 3620000000000 && gapRows[1].startMillis === 1700000000000, 'gap row keeps the last served figure: ' + JSON.stringify(gapRows[1]));
 assert(gapRows[1].gap === true && gapRows[1].points === null && gapRows[1].alpha === null && gapRows[1].status === 'awaiting payout', 'gap row values: ' + JSON.stringify(gapRows[1]));
 const gapRec = prRecord(gapRows[1]);
-assert(gapRec.alpha === null && gapRec.points === null && gapRec.root_status === 'covered', 'gap export: ' + JSON.stringify(gapRec));
+assert(gapRec.alpha === null && gapRec.points === null && gapRec.served_bytes === 3620000000000 && gapRec.root_status === 'covered', 'gap export: ' + JSON.stringify(gapRec));
 renderPayoutReport();
 const gapTrs = els['pr-table'].innerHTML.match(/<tr[^>]*>.*?<\/tr>/g) || [];
 assert(gapTrs.length === 4 && gapTrs[1].includes('<td>9</td>') && gapTrs[1].includes('awaiting payout') && gapTrs[1].includes('Paid with a later root'), 'gap row html: ' + gapTrs[1]);

@@ -4791,14 +4791,19 @@ function prRows(D_,rw_){
     points:null, sharePct:null, servedBytes:num(p.servedBytes), alpha:null,
     price:null, priceIntervalMs:null, priceFetchedMs:null, value:null,
     settlement:null, status:'finalizing'}));
-  /* An epoch the root watch tracks but the coordinator's epoch list omits, inside
-     the range of listed epochs. Its row is shown with every amount empty (the
-     coordinator has not reported it) so the table has no silent gap. */
+  /* An epoch the root watch tracks, or the server sent running bytes for, but the
+     coordinator's epoch list omits, inside the range of listed epochs. Its row
+     keeps the last running served figure when there is one and leaves every
+     amount the coordinator has not reported empty, so the table has no silent gap. */
   if(rows.length){
     const lo=Math.min.apply(null,rows.map(r=>r.epoch)), hi=Math.max.apply(null,rows.map(r=>r.epoch));
-    Object.keys(rwMap).map(Number).sort((a,b)=>a-b).forEach(n=>{
+    const unl={}; (((D_&&D_.served&&D_.served.unlisted)||[])).forEach(u=>{ if(u&&typeof u.epoch==='number') unl[u.epoch]=u; });
+    const cand={}; Object.keys(rwMap).forEach(k=>{cand[k]=1;}); Object.keys(unl).forEach(k=>{cand[k]=1;});
+    Object.keys(cand).map(Number).sort((a,b)=>a-b).forEach(n=>{
       if(n<lo||n>hi||rows.some(r=>r.epoch===n)) return;
-      const g=withRoot({epoch:n, startMillis:null, endMillis:null, points:null, sharePct:null, servedBytes:null, alpha:null,
+      const u=unl[n]||null;
+      const g=withRoot({epoch:n, startMillis:u&&u.startMillis>0?u.startMillis:null, endMillis:u&&u.endMillis>0?u.endMillis:null,
+        points:null, sharePct:null, servedBytes:u&&typeof u.bytes==='number'?u.bytes:null, alpha:null,
         price:null, priceIntervalMs:null, priceFetchedMs:null, value:null, settlement:null, status:'awaiting payout'});
       g.gap=true; rows.push(g);
     });
@@ -4812,7 +4817,7 @@ function prGapNote(rows){
   if(!gaps.length) return '';
   return gaps.map(g=>{
     const later=rows.filter(r=>r.epoch>g.epoch&&r.rootStatus==='committed').map(r=>r.epoch).sort((a,b)=>a-b)[0];
-    const head='Epoch '+g.epoch+' is not missing. The coordinator\u2019s epoch list does not show it as its own row, so its points, share, served data and alpha appear as dashes here. ';
+    const head='Epoch '+g.epoch+' is not missing. The coordinator\u2019s epoch list does not show it as its own row, so its points, share and alpha appear as dashes here until the coordinator reports them. The served figure, when shown, is the last running total the server sent during that epoch. ';
     if(g.rootStatus==='covered'||g.rootStatus==='missed'){
       return head+'It did not get a root of its own'+(later!=null?', so its payout is paid together with the epoch '+later+' root':', so its payout is paid together with a later root')+
         '. Its amounts are reported when that root finalizes and the coordinator updates.';
