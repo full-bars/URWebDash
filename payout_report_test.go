@@ -391,6 +391,60 @@ const poolCsv = prCsv(prRows(D)), poolJson = prJson(prRows(D));
 for (const v of ['16157', '15406', '4442', '175.65', 'locked as conviction', 'Captured at close']) {
   assert(!poolCsv.includes(v) && !poolJson.includes(v), 'exports must not carry pool figure ' + v);
 }
+/* the chain figure wins as the total; the notice keeps its breakdown */
+const chainFund = (ep, extra) => ({epochs: ep, source: 'chain', block: 9650999, readAt: Date.now(), ...(extra || {})});
+const chainRows = [
+  {epoch: 8, cumulative: '17582870000000', added: '16157220000000', addedAlpha: '16157.2200'},
+  {epoch: 7, cumulative: '1425650000000', added: '175650000000', addedAlpha: '175.6500'},
+  {epoch: 10, cumulative: '1', added: '100000000000', addedAlpha: '100.0000'},
+  {epoch: 9, cumulative: '2', added: null, addedAlpha: null},
+  {epoch: 6, cumulative: '3', added: '1500000000', addedAlpha: '1.5000'}
+];
+rwData = {epochs: [], poolFunding: chainFund(chainRows)};
+renderPayoutReport();
+assert(poolCellOf(8).includes('16,157.22') && poolCellOf(8).includes('<div class="text-yellow">+ added 15,406.57</div>'), 'chain total with the notice breakdown: ' + poolCellOf(8));
+assert(poolCellOf(8).includes('From the settlement vault, read at block 9650999') && !poolCellOf(8).includes('differs'), 'chain tooltip source line: ' + poolCellOf(8));
+assert(poolCellOf(8).includes('Captured at close: 750.65'), 'notice tooltip keeps the capture line: ' + poolCellOf(8));
+assert(!poolCellOf(8).includes('chain read') , 'a fresh chain read has no age label: ' + poolCellOf(8));
+assert(poolCellOf(7).includes('175.65') && !poolCellOf(7).includes('text-yellow'), 'chain figure for epoch 7: ' + poolCellOf(7));
+assert(poolCellOf(10).includes('100.00') && poolCellOf(10).includes('<div class="text-yellow">Scheduled +4,442.89</div>'), 'chain total keeps the scheduled line: ' + poolCellOf(10));
+assert(poolCellOf(10).includes('Scheduled, not confirmed: Added: make-up for epoch 10: 3,000.00'), 'scheduled tooltip stays: ' + poolCellOf(10));
+assert(poolCellOf(9).includes('<span class="text-gray">—</span>') && poolCellOf(9).includes('locked as conviction') && poolCellOf(9).includes('From the operator&#39;s notices'), 'null added falls back to the notice: ' + poolCellOf(9));
+assert(poolCellOf(6).includes('1.50') && poolCellOf(6).includes('From the settlement vault') && !poolCellOf(6).includes('Captured at close'), 'chain-only epoch: ' + poolCellOf(6));
+assert(poolCellOf(8).includes('text-right') && poolCellOf(8).includes('<div>'), 'chain cell keeps the cell layout: ' + poolCellOf(8));
+/* a chain figure that differs from the notice total keeps the chain figure and says so */
+rwData = {epochs: [], poolFunding: chainFund([{epoch: 8, cumulative: '1', added: '16200000000000', addedAlpha: '16200.0000'}])};
+renderPayoutReport();
+assert(poolCellOf(8).includes('16,200.00') && !poolCellOf(8).includes('16,157.22'), 'mismatch shows the chain total: ' + poolCellOf(8));
+assert(poolCellOf(8).includes('The chain read differs from the notice by 42.78'), 'mismatch tooltip line: ' + poolCellOf(8));
+/* within 0.02 alpha there is no mismatch line */
+rwData = {epochs: [], poolFunding: chainFund([{epoch: 8, cumulative: '1', added: '16157210000000', addedAlpha: '16157.2100'}])};
+renderPayoutReport();
+assert(!poolCellOf(8).includes('differs'), 'a difference within 0.02 is not shown: ' + poolCellOf(8));
+/* a chain read older than 10 minutes is labelled and still shown */
+rwData = {epochs: [], poolFunding: chainFund([{epoch: 8, cumulative: '1', added: '16157220000000', addedAlpha: '16157.2200'}], {readAt: Date.now() - 14 * 60000})};
+renderPayoutReport();
+assert(poolCellOf(8).includes('16,157.22') && poolCellOf(8).includes('chain read 14 min ago'), 'stale chain read labelled: ' + poolCellOf(8));
+rwData = {epochs: [], poolFunding: chainFund([{epoch: 8, cumulative: '1', added: '16157220000000', addedAlpha: '16157.2200'}], {stale: true})};
+renderPayoutReport();
+assert(poolCellOf(8).includes('chain read 0 min ago') && poolCellOf(8).includes('chain read 0 min ago</'), 'server-stale block is labelled: ' + poolCellOf(8));
+/* no chain block: the notice-only cells are unchanged */
+rwData = null;
+renderPayoutReport();
+assert(poolCellOf(8).includes('16,157.22') && !poolCellOf(8).includes('settlement vault') && poolCellOf(8).includes('From the operator&#39;s notices'), 'no chain block keeps the notice: ' + poolCellOf(8));
+/* Hide balances does not change the chain cells */
+rwData = {epochs: [], poolFunding: chainFund(chainRows)};
+renderPayoutReport();
+const chainBefore = [8, 7, 9, 10, 6].map(poolCellOf).join('|');
+globalThis.hideBal = true; renderPayoutReport();
+assert([8, 7, 9, 10, 6].map(poolCellOf).join('|') === chainBefore, 'hide balances must not change the chain cells');
+globalThis.hideBal = false; renderPayoutReport();
+/* exports carry no chain figures either */
+const chainCsv = prCsv(prRows(D)), chainJson = prJson(prRows(D));
+for (const v of ['16157', '16,157', '15406', '175.65', '4442', '1.50', 'settlement vault', 'chain read']) {
+  assert(!chainCsv.includes(v) && !chainJson.includes(v), 'exports must not carry chain figure ' + v);
+}
+rwData = null;
 `)
 }
 

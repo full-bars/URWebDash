@@ -5037,9 +5037,31 @@ function prPoolEntry(r){
   const list=pn&&Array.isArray(pn.epochs)?pn.epochs:[];
   return list.find(e=>e.epoch===r.epoch)||null;
 }
+/* The chain figure: the funding added to an epoch, read from the settlement vault
+   (/api/rootwatch poolFunding). Null when the block has no added value for the epoch. */
+function prChainFunding(epoch){
+  const pf=typeof rwData!=='undefined'&&rwData?rwData.poolFunding:null;
+  if(!pf||!Array.isArray(pf.epochs)) return null;
+  const row=pf.epochs.find(x=>x.epoch===epoch);
+  if(!row||row.added==null||row.addedAlpha==null) return null;
+  return {alpha:Number(row.addedAlpha),block:pf.block,readAt:pf.readAt,stale:!!pf.stale};
+}
+/* The chain read is labelled when it is older than 10 minutes or the server kept it stale. */
+function prChainAgeMin(ch){
+  if(!ch||typeof ch.readAt!=='number') return null;
+  const mins=Math.floor((Date.now()-ch.readAt)/(60*1e3));
+  return (ch.stale||mins>10)?Math.max(0,mins):null;
+}
+/* The notice's own total (capture plus confirmed assignment), or null when unknown. */
+function prNoticeTotal(e){
+  if(!e||e.capture_alpha==null) return null;
+  return Number(e.capture_alpha)+(e.assignment_state==='confirmed'?Number(e.assigned_alpha)||0:0);
+}
 function prPoolCell(r){
   const dash='<span class="text-gray">—</span>';
   const e=prPoolEntry(r);
+  const ch=prChainFunding(r.epoch);
+  if(ch) return prPoolChainCell(e,ch);
   if(!e) return dash;
   const confirmed=e.assignment_state==='confirmed';
   const assigned=Number(e.assigned_alpha)||0;
@@ -5052,26 +5074,47 @@ function prPoolCell(r){
   if(confirmed&&assigned>0) html+='<div class="text-yellow">'+esc('+ added '+prNum(assigned,2))+'</div>';
   return html;
 }
-function prPoolTitle(e){
-  const lines=['Pool-wide funds added to this epoch. This is not your payout.'];
-  if(e.capture_alpha!=null) lines.push('Captured at close: '+prNum(e.capture_alpha,2)+' '+SN25_SYMBOL);
-  const prefix=e.assignment_state==='scheduled'?'Scheduled, not confirmed: ':'';
-  (e.components||[]).forEach(c=>lines.push(prefix+'Added: '+c.kind+': '+prNum(c.alpha,2)+' '+SN25_SYMBOL));
-  if(e.locked_deposit_alpha) lines.push('Operator demand deposit: '+prNum(e.locked_deposit_alpha,2)+' '+SN25_SYMBOL+', locked as conviction, not added to the payout pool.');
-  if(e.note) lines.push(e.note);
+/* The chain total wins. The notice keeps its breakdown: a confirmed assignment, the
+   Scheduled line (not on chain until executed), notes and the locked deposit. */
+function prPoolChainCell(e,ch){
+  let html='<div>'+esc(prNum(ch.alpha,2)+' '+SN25_SYMBOL)+'</div>';
+  if(e&&e.assignment_state==='confirmed'&&Number(e.assigned_alpha)>0) html+='<div class="text-yellow">'+esc('+ added '+prNum(Number(e.assigned_alpha),2))+'</div>';
+  if(e&&e.assignment_state==='scheduled') html+='<div class="text-yellow">'+esc('Scheduled +'+prNum(Number(e.assigned_alpha)||0,2))+'</div>';
+  const mins=prChainAgeMin(ch);
+  if(mins!=null) html+='<div class="text-gray">'+esc('chain read '+mins+' min ago')+'</div>';
+  return html;
+}
+function prPoolTitle(e,ch){
+  const lines=[ch?'From the settlement vault, read at block '+ch.block:"From the operator's notices"];
+  const mins=prChainAgeMin(ch);
+  if(mins!=null) lines.push('chain read '+mins+' min ago');
+  lines.push('Pool-wide funds added to this epoch. This is not your payout.');
+  const total=prNoticeTotal(e);
+  if(ch&&total!=null&&Math.abs(ch.alpha-total)>0.02) lines.push('The chain read differs from the notice by '+prNum(Math.abs(ch.alpha-total),2)+' '+SN25_SYMBOL);
+  if(e){
+    if(e.capture_alpha!=null) lines.push('Captured at close: '+prNum(e.capture_alpha,2)+' '+SN25_SYMBOL);
+    const prefix=e.assignment_state==='scheduled'?'Scheduled, not confirmed: ':'';
+    (e.components||[]).forEach(c=>lines.push(prefix+'Added: '+c.kind+': '+prNum(c.alpha,2)+' '+SN25_SYMBOL));
+    if(e.locked_deposit_alpha) lines.push('Operator demand deposit: '+prNum(e.locked_deposit_alpha,2)+' '+SN25_SYMBOL+', locked as conviction, not added to the payout pool.');
+    if(e.note) lines.push(e.note);
+  }
   return esc(lines.join('\n'));
+}
+function prPoolTitleAttr(r){
+  const e=prPoolEntry(r);
+  const ch=prChainFunding(r.epoch);
+  return (e||ch)?' title="'+prPoolTitle(e,ch)+'"':'';
 }
 function prRowHtml(r){
   const dash='<span class="text-gray">—</span>';
   const pc=prPendingCell(r);
-  const pe=prPoolEntry(r);
   return '<tr'+(r.rootStatus==='missed'?' class="miss"':'')+'><td>'+esc(r.epoch)+'</td>'+
     '<td class="text-gray">'+prDates(r)+'</td>'+
     '<td class="text-right">'+(r.points==null?dash:prNum(r.points,2))+'</td>'+
     '<td class="text-right">'+(r.sharePct==null?dash:prNum(r.sharePct,2)+'%')+'</td>'+
     '<td class="text-right text-mono">'+(r.servedBytes==null?dash:svBytes(r.servedBytes))+'</td>'+
     '<td class="text-right text-green">'+(r.alpha==null?(pc||dash):prNum(r.alpha,4)+' '+SN25_SYMBOL)+'</td>'+
-    '<td class="text-right"'+(pe?' title="'+prPoolTitle(pe)+'"':'')+'>'+prPoolCell(r)+'</td>'+
+    '<td class="text-right"'+prPoolTitleAttr(r)+'>'+prPoolCell(r)+'</td>'+
     '<td class="text-right"'+(r.priceIntervalMs==null?'':' title="'+esc('Interval '+new Date(r.priceIntervalMs).toISOString())+'"')+'>'+
       (r.price==null?dash:'$'+prNum(r.price,4))+'</td>'+
     '<td class="text-right">'+(r.value==null?dash:'$'+prNum(r.value,2))+'</td>'+
