@@ -635,7 +635,6 @@ text-transform:uppercase;padding:5px 14px;border-radius:999px;cursor:pointer;fon
 .lb-tab:focus-visible,.lb-btn:focus-visible,.lb-chart:focus-visible,.lb-field select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .lb-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
 .lb-field{font-size:12px;color:var(--muted)}
-.lb-field select{font:inherit;background:transparent;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:2px 6px;margin-left:4px}
 .lb-btn{font:inherit;font-size:10.5px;letter-spacing:.04em;text-transform:uppercase;background:transparent;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:3px 8px;cursor:pointer}
 .lb-btn:hover{color:var(--text);border-color:var(--accent)}
 .lb-chip{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;white-space:nowrap;color:var(--text)}
@@ -651,7 +650,42 @@ text-transform:uppercase;padding:5px 14px;border-radius:999px;cursor:pointer;fon
 .lb-stale{color:var(--muted);font-style:italic}
 .lb-uid{display:inline-block;margin-left:8px;font-size:11px;line-height:1.4;padding:1px 8px;border:1px solid var(--accent);color:var(--accent);border-radius:999px;vertical-align:middle;white-space:nowrap}
 .lb-uid[hidden]{display:none}
-.lb-chart{width:100%;height:auto;display:block;max-height:220px}
+.lb-chart{width:100%;height:auto;display:block;touch-action:pan-y}
+.lb-axis{fill:var(--muted);font-size:12px}
+.lb-head-label{fill:var(--accent3);font-size:12px;font-weight:700}
+.lb-head-text{fill:var(--accent3)}
+.lb-cursor{stroke:var(--muted);stroke-width:1}
+.lb-pick{fill:var(--head)}
+.lb-card{padding:16px 18px}
+.lb-card-head{display:flex;align-items:center;gap:8px;margin:2px 0 6px;font-size:15px}
+.lb-big{display:flex;align-items:center;gap:12px;margin:4px 0 8px}
+.lb-bigpos{font-size:34px;font-weight:700;color:var(--head);line-height:1}
+.lb-bigsub{display:flex;flex-direction:column;font-size:12px;color:var(--muted)}
+.lb-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:4px 0 10px;font-size:13px}
+.lb-white{color:var(--head)}
+.lb-warn{margin-top:8px;font-size:12.5px;color:var(--accent2)}
+.lb-claim{margin-top:8px;font-size:12.5px;color:var(--accent3)}
+.lb-chartbox{margin:10px 0 12px}
+.lb-charthead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px}
+.lb-charttitle{font-size:12px;color:var(--muted)}
+.lb-readout{font-size:12px;color:var(--head)}
+.lb-hint{color:var(--faint)}
+.lb-explain{margin:14px 2px;font-size:12.5px;color:var(--muted);line-height:1.5}
+.lb-list{border-top:1px solid var(--line);margin-top:8px}
+.lb-row{display:flex;align-items:center;gap:8px;min-height:48px;padding:0 16px;border-bottom:1px solid var(--line)}
+.lb-row.lb-above{background:rgba(99,139,252,.06)}
+.lb-row.lb-me{background:rgba(99,139,252,.18)}
+.lb-row.lb-me .lb-rpos,.lb-row.lb-me .lb-rn{color:var(--accent2);font-weight:800}
+.lb-rpos{width:56px;flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
+.lb-rname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--head)}
+.lb-rn.lb-muted{color:var(--muted)}
+.lb-uidchip{flex:none;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;background:rgba(99,139,252,.22);color:var(--accent3)}
+.lb-rscore{flex:none;min-width:84px;text-align:right;color:var(--head);font-variant-numeric:tabular-nums}
+.lb-line{display:flex;align-items:center;gap:8px;height:36px;padding:0 16px;color:var(--accent3);font-size:12px}
+.lb-dash{flex:1;border-top:2px dashed var(--accent3)}
+.lb-dash-s{flex:none;width:12px}
+.lb-pills{display:inline-flex;gap:6px}
+.lb-pills .lb-tab{margin:0}
 .lb-head-line{stroke:var(--muted);stroke-dasharray:4 4;stroke-width:1}
 .lb-rank-line{stroke:var(--accent);stroke-width:2}
 .lb-last{fill:var(--accent)}
@@ -5073,41 +5107,105 @@ function lbBadgeVisible(head){
   return !!head&&head.bound===true&&head.in_head===true&&typeof head.uid==='number'&&isFinite(head.uid);
 }
 /* x is the observation index, so a missing day adds no point and no gap is invented */
+/* same scale as the mobile app: the head seats join the ranks, with a tenth of the span as padding */
+function lbChartScale(ranks){
+  const best=Math.min.apply(null,ranks), worst=Math.max.apply(null,ranks);
+  const pad=Math.max(1,(worst-best)/10);
+  return {top:Math.max(1,best-pad),bottom:worst+pad};
+}
+function lbDay(day){
+  const d=new Date(day+'T00:00:00Z');
+  return isNaN(d.getTime())?String(day):d.toLocaleDateString(undefined,{month:'short',day:'numeric',timeZone:'UTC'});
+}
+/* x is the observation index, so a missing day adds no point and no gap is invented.
+   The plot leaves room for the rank labels on the left and the dates underneath. */
 function lbChartPoints(history,headSeats,w,h,pad){
-  pad=pad==null?12:pad;
+  pad=pad==null?10:pad;
   const rows=(Array.isArray(history)?history:[])
     .filter(function(p){return p&&typeof p.day==='string'&&typeof p.rank==='number'&&isFinite(p.rank);})
     .sort(function(a,b){return a.day<b.day?-1:a.day>b.day?1:0;});
   const seats=typeof headSeats==='number'&&headSeats>0?headSeats:null;
-  const top=rows.reduce(function(m,p){return Math.max(m,p.rank);},seats||1);
-  const n=rows.length;
-  const xAt=function(i){return n<=1?w/2:pad+i*(w-2*pad)/(n-1);};
-  const yAt=function(r){return top<=1?pad:pad+(r-1)*(h-2*pad)/(top-1);};
+  const left=44, bottom=h-pad-18, n=rows.length;
+  const sc=lbChartScale(rows.map(function(p){return p.rank;}).concat(seats?[seats]:[]));
+  const xAt=function(i){return n<=1?(left+w-pad)/2:left+i*(w-pad-left)/(n-1);};
+  const yAt=function(r){return pad+(r-sc.top)/(sc.bottom-sc.top)*(bottom-pad);};
   return {
     points:rows.map(function(p,i){return {x:xAt(i),y:yAt(p.rank),day:p.day,rank:p.rank,score:typeof p.score==='number'?p.score:null};}),
-    headY:seats?yAt(seats):null,
-    top:top
+    headY:seats?yAt(seats):null, seats:seats, top:sc.top, bottom:sc.bottom, left:left, plotBottom:bottom, w:w, h:h, pad:pad
   };
 }
-function lbChartLabel(c,seats){
+function lbChartLabel(c){
   const last=c.points[c.points.length-1];
-  return 'Rank history with '+c.points.length+' observations. Latest rank '+last.rank+(seats?' of '+seats+' head seats':'')+'. Rank 1 is the top.';
+  return 'Projected rank over 90 days, now '+last.rank+(c.seats?'. The Top '+c.seats+' line is at rank '+c.seats:'')+'. Rank 1 is the top.';
 }
-function lbChartSvg(c,seats,w,h){
-  const last=c.points[c.points.length-1];
-  let s='<svg class="lb-chart" id="lb-chart" tabindex="0" viewBox="0 0 '+w+' '+h+'" role="img" aria-describedby="lb-readout" aria-label="'+esc(lbChartLabel(c,seats))+'">';
-  if(c.headY!=null) s+='<line class="lb-head-line" x1="0" y1="'+c.headY.toFixed(1)+'" x2="'+w+'" y2="'+c.headY.toFixed(1)+'"/>';
+function lbChartSvg(c){
+  const last=c.points[c.points.length-1], first=c.points[0];
+  const bestRank=Math.min.apply(null,c.points.map(function(p){return p.rank;}));
+  const worstRank=Math.max.apply(null,c.points.map(function(p){return p.rank;}));
+  const yOf=function(r){return c.pad+(r-c.top)/(c.bottom-c.top)*(c.plotBottom-c.pad);};
+  let s='<svg class="lb-chart" id="lb-chart" tabindex="0" viewBox="0 0 '+c.w+' '+c.h+'" role="img" aria-describedby="lb-readout" aria-label="'+esc(lbChartLabel(c))+'">';
+  /* rank labels: the best and the worst rank drawn, so the height means something */
+  /* two labels only when they do not touch; otherwise the latest rank alone */
+  if(Math.abs(yOf(bestRank)-yOf(worstRank))>=16){
+    s+='<text class="lb-axis" x="'+(c.left-8)+'" y="'+(yOf(bestRank)+4).toFixed(1)+'" text-anchor="end">#'+bestRank+'</text>';
+    s+='<text class="lb-axis" x="'+(c.left-8)+'" y="'+(yOf(worstRank)+4).toFixed(1)+'" text-anchor="end">#'+worstRank+'</text>';
+  } else {
+    s+='<text class="lb-axis" x="'+(c.left-8)+'" y="'+(last.y+4).toFixed(1)+'" text-anchor="end">#'+last.rank+'</text>';
+  }
+  if(c.headY!=null){
+    s+='<line class="lb-head-line" x1="'+c.left+'" y1="'+c.headY.toFixed(1)+'" x2="'+(c.w-c.pad)+'" y2="'+c.headY.toFixed(1)+'"/>';
+    s+='<text class="lb-axis lb-head-text" x="'+(c.left-8)+'" y="'+(c.headY+4).toFixed(1)+'" text-anchor="end">#'+c.seats+'</text>';
+    s+='<text class="lb-head-label" x="'+(c.w-c.pad)+'" y="'+(c.headY-6).toFixed(1)+'" text-anchor="end">Top '+c.seats+' line</text>';
+  }
   s+='<polyline class="lb-rank-line" fill="none" points="'+c.points.map(function(p){return p.x.toFixed(1)+','+p.y.toFixed(1);}).join(' ')+'"/>';
+  s+='<line class="lb-cursor" id="lb-cursor" x1="0" y1="'+c.pad+'" x2="0" y2="'+c.plotBottom+'" visibility="hidden"/><circle class="lb-pick" id="lb-pick" r="5" cx="0" cy="0" visibility="hidden"/>';
   s+='<circle class="lb-last" cx="'+last.x.toFixed(1)+'" cy="'+last.y.toFixed(1)+'" r="4"/>';
+  /* the first and the last date sit under the plot */
+  s+='<text class="lb-axis" x="'+first.x.toFixed(1)+'" y="'+(c.h-4)+'" text-anchor="start">'+esc(lbDay(first.day))+'</text>';
+  if(c.points.length>1) s+='<text class="lb-axis" x="'+last.x.toFixed(1)+'" y="'+(c.h-4)+'" text-anchor="end">'+esc(lbDay(last.day))+'</text>';
   return s+'</svg>';
 }
-function lbProtocolRow(row){
-  const chip=lbChip(row), tr=lbTrend(row.trend), dim=row.measurable===false;
-  const icon=dim?' <span class="lb-icon" title="Not measurable yet" aria-label="not measurable yet">\u23F1</span>':'';
-  return '<tr class="'+(dim?'lb-dim':'')+'"><td>'+esc(lbRankText(row.position))+'</td><td>'+esc(lbName(row))+icon+'</td>'+
-    '<td class="text-right">'+esc(lbNum(row.projected_score))+'</td><td class="text-right">'+esc(lbSigned(row.margin,2))+'</td>'+
-    '<td><span class="'+tr.cls+'">'+tr.arrow+' '+esc(tr.text)+'</span></td>'+
-    '<td><span class="lb-chip '+chip.cls+'">'+esc(chip.text)+'</span></td></tr>';
+function lbPercent(f){
+  const size=Math.abs(f), under=size>0&&size*100<0.95;
+  return (size*100).toFixed(under?1:0).replace(/\.0$/,'')+'%';
+}
+function lbMarginText(m){
+  if(typeof m!=='number'||!isFinite(m)) return '';
+  return lbPercent(m)+(m>=0?' above':' below')+' the Top 200 line';
+}
+function lbTrendText(t){
+  if(typeof t!=='number'||!isFinite(t)||t===0) return null;
+  return t>0?'up '+t+' since the last update':'down '+(-t)+' since the last update';
+}
+const LB_NOT_MEASURABLE={
+  not_in_cohort:"Your devices aren't measured by the validator yet.",
+  not_providing:'Turn on providing to be ranked.',
+  shared_egress:'Your devices share an IP with another network.'
+};
+/* one ranked row, as in the mobile app: position, name, chips, UID badge, trend arrow and score.
+   ctx carries the snapshot's head seats, ranked total and the Top 200 line score. */
+function lbProtocolRow(row,ctx){
+  ctx=ctx||{};
+  const tr=lbTrend(row.trend), dim=row.measurable===false, me=row.is_me===true;
+  const seats=ctx.headSeats>0?ctx.headSeats:0;
+  const above=seats>0&&row.position<=seats;
+  const fleets=Array.isArray(row.fleets)?row.fleets:[];
+  const uid=fleets.length?Math.min.apply(null,fleets.map(function(f){return f.uid;})):null;
+  const named=row.name&&String(row.name).trim()!=='';
+  const name=named?String(row.name):(uid!=null?'UID '+uid:'Anonymous');
+  const chip=me?lbChip(row):null;
+  let h='<div class="lb-row'+(me?' lb-me':above?' lb-above':'')+(dim?' lb-dim':'')+'">'+
+    '<span class="lb-rpos">#'+esc(lbRankText(row.position))+'</span>'+
+    '<span class="lb-rname">'+(row.tag?'<span class="lb-tag">'+esc(row.tag)+'</span> ':'')+
+      '<span class="lb-rn'+(named||me?'':' lb-muted')+'">'+esc(name)+'</span>'+
+      (chip?' <span class="lb-chip '+chip.cls+'">'+esc(chip.text)+'</span>':'')+'</span>'+
+    (uid!=null?'<span class="lb-uidchip">UID '+esc(String(uid))+'</span>':'')+
+    (dim?'<span class="lb-icon" title="Not measurable yet" aria-label="not measurable yet">\u23F1</span>':'')+
+    '<span class="lb-rscore"><span class="'+tr.cls+'" title="'+esc(lbTrendText(row.trend)||'no change')+'">'+tr.arrow+'</span> '+esc(lbNum(row.projected_score,1))+'</span></div>';
+  if(seats>0&&row.position===seats&&seats<(ctx.totalRanked||0)){
+    h+='<div class="lb-line"><span class="lb-dash"></span><b>Top '+seats+' line \u00B7 score '+esc(lbNum(ctx.lineScore,1))+'</b><span class="lb-dash lb-dash-s"></span></div>';
+  }
+  return h;
 }
 function lbPointsRow(row){
   return '<tr><td>'+esc(lbRankText(row.position))+'</td><td>'+esc(lbPointsName(row))+'</td>'+
@@ -5132,7 +5230,7 @@ const lbState={
   me:{data:null,status:'idle',at:0,seq:0}
 };
 let lbTabName='protocol', lbFilterVal='all', lbSortVal='points', lbHeadGood=null;
-let lbChartPts=[], lbChartIndex=0;
+let lbChartPts=[], lbChartIndex=0, lbChartGeom=null;
 
 async function lbGet(path){
   try{
@@ -5217,82 +5315,102 @@ function lbSnapshotLine(snap,now){
 function lbHeadLines(){
   const head=lbBadgeHead(Date.now());
   if(!head) return '<div class="sub">Registration check: not loaded.</div>';
-  return '<div class="sub">Head tier: '+(head.in_head===true?'yes':'no')+'</div>'+
-    '<div class="sub">Bound: '+(head.bound===true?'yes':'no')+'</div>'+
-    '<div class="sub">UID: '+(typeof head.uid==='number'?esc(String(head.uid)):'none')+'</div>';
+  return '<div class="sub">Registration check: head tier '+(head.in_head===true?'yes':'no')+
+    ', bound '+(head.bound===true?'yes':'no')+', UID '+(typeof head.uid==='number'?esc(String(head.uid)):'none')+'</div>';
 }
-function lbPrefixes(row){
-  const p=row&&row.prefixes;
-  if(!p||typeof p!=='object') return '';
-  return Object.keys(p).map(function(k){return '<div class="sub">'+esc(k)+': '+esc(String(p[k]))+'</div>';}).join('');
-}
+
 function lbOwnHtml(){
   const me=lbState.me, now=Date.now();
   const hidden=typeof hideBal!=='undefined'&&hideBal;
-  const row=me.data&&me.data.me?me.data.me.row:null;
-  let h='<div class="cards lb-own"><div class="card"><div class="label">Your network</div>';
+  const m=me.data&&me.data.me?me.data.me:null, row=m?m.row:null, snap=me.data?me.data.snapshot:null;
+  let h='<div class="card lb-card"><div class="label">Your network</div>';
   if(me.status==='auth') h+='<div class="sub">Personal status is unavailable: the dashboard token was not accepted.</div>';
   else if(me.status==='unavailable'||me.status==='limited') h+='<div class="sub">Personal status did not load. Try again later.</div>';
   if(!me.data) h+='<div class="sub">Loading</div>';
   else if(!row) h+='<div class="sub">Not on the list yet.</div>';
   else {
-    const chip=lbChip(row);
-    h+='<div class="value white">'+esc(lbMask(lbRankText(row.position),hidden))+'</div><div class="sub">Position</div>'+
-      '<div class="sub">Score <b>'+esc(lbMask(lbNum(row.solo_score),hidden))+'</b></div>'+
-      '<div class="sub"><span class="lb-chip '+chip.cls+'">'+esc(chip.text)+'</span></div>'+lbPrefixes(row);
+    const head=lbBadgeHead(now), chip=lbChip(row), tr=lbTrendText(row.trend);
+    const reason=LB_NOT_MEASURABLE[m.not_measurable_reason]||(row.measurable===false?'Your devices are not measured yet.':'');
+    const own=typeof D!=='undefined'&&D&&D.networkName?String(D.networkName):'';
+    const anon=row.name&&String(row.name).trim()!==''?String(row.name):(own||'Anonymous');
+    h+='<div class="lb-card-head"><b>'+esc(lbMask(anon,hidden))+'</b>'+(lbBadgeVisible(head)?'<span class="lb-uidchip">'+esc(lbBadgeText(head))+'</span>':'')+'</div>'+
+      '<div class="lb-big"><span class="lb-bigpos">'+esc(lbMask('#'+lbRankText(row.position),hidden))+'</span>'+
+      '<span class="lb-bigsub"><span>projected</span>'+(snap&&snap.total_ranked>0?'<span>of '+esc(String(snap.total_ranked))+' ranked networks</span>':'')+'</span></div>'+
+      '<div class="lb-chips"><span class="lb-chip '+chip.cls+'">'+esc(chip.text)+'</span>'+
+      (lbMarginText(row.margin)?'<span class="lb-white">'+esc(lbMarginText(row.margin))+'</span>':'')+
+      (tr?'<span class="'+(row.trend>0?'lb-up':'lb-down')+'">'+(row.trend>0?'\u25B2':'\u25BC')+' '+esc(tr)+'</span>':'')+'</div>';
+    if(Array.isArray(m.history)) h+=lbChartPanel(m.history,snap?snap.head_seats:null);
+    h+='<div class="sub">Distinct IP prefixes: '+esc(String(m.distinct_prefixes!=null?m.distinct_prefixes:'-'))+
+      '. Shared with other networks: '+esc(String(m.shared_prefixes!=null?m.shared_prefixes:'-'))+
+      '. If you claimed alone today: '+esc(lbMask(lbNum(m.solo_score,1),hidden))+'.</div>';
+    if(reason) h+='<div class="lb-warn">'+esc(reason)+'</div>';
+    if(row.claim_prompt===true) h+='<div class="lb-claim">You\'re projected in the top 200. A claimed fleet that ranks 201 or lower earns nothing.</div>';
   }
-  if(me.data) h+=lbSnapshotLine(me.data.snapshot,now);
-  h+=lbHeadLines()+'</div></div>';
-  if(me.data&&me.data.me&&Array.isArray(me.data.me.history)) h+=lbChartPanel(me.data.me.history,me.data.snapshot?me.data.snapshot.head_seats:null);
+  if(me.data) h+=lbSnapshotLine(snap,now);
+  h+=lbHeadLines()+'</div>';
   return h;
 }
 function lbChartPanel(history,seats){
-  const c=lbChartPoints(history,seats,600,180,12);
-  if(!c.points.length) return '<div class="card"><div class="label">Rank, last 90 days</div><div class="sub">No history yet.</div></div>';
-  lbChartPts=c.points; lbChartIndex=c.points.length-1;
-  return '<div class="card"><div class="label">Rank, last 90 days</div>'+
-    '<div id="lb-chart-wrap">'+lbChartSvg(c,seats,600,180)+'</div>'+
-    '<div id="lb-readout" class="sub" aria-live="polite"></div>'+
-    '<p class="lb-sr">'+esc(lbChartLabel(c,seats))+'</p>'+
-    '<div class="sub">Rank 1 is the top. The dashed line marks the head seats. Days without data are not drawn.</div></div>';
+  const c=lbChartPoints(history,seats,1100,150,10);
+  if(!c.points.length) return '<div class="lb-chartbox"><div class="lb-charttitle">Projected rank, last 90 days</div><div class="sub">No history yet.</div></div>';
+  lbChartPts=c.points; lbChartIndex=c.points.length-1; lbChartGeom=c;
+  return '<div class="lb-chartbox"><div class="lb-charthead"><span class="lb-charttitle">Projected rank, last 90 days</span>'+
+    '<span id="lb-readout" class="lb-readout" aria-live="polite"><span class="lb-hint">Point at the chart for a day</span></span></div>'+
+    '<div id="lb-chart-wrap">'+lbChartSvg(c)+'</div>'+
+    '<p class="lb-sr">'+esc(lbChartLabel(c))+'</p></div>';
 }
 function lbBindChart(){
   const svg=document.getElementById('lb-chart');
   const n=lbChartPts.length;
-  if(!svg||!n) return;
+  if(!svg||!n||!lbChartGeom) return;
+  const g=lbChartGeom;
+  const legend=document.getElementById('lb-readout')?document.getElementById('lb-readout').innerHTML:'';
   const show=function(i){
     lbChartIndex=Math.max(0,Math.min(n-1,i));
     const p=lbChartPts[lbChartIndex];
-    const out=document.getElementById('lb-readout');
-    if(out) out.textContent=p.day+': rank '+p.rank+(p.score!=null?', score '+p.score.toFixed(2):'');
+    const out=document.getElementById('lb-readout'), cur=document.getElementById('lb-cursor'), dot=document.getElementById('lb-pick');
+    if(out) out.innerHTML='<b>#'+esc(String(p.rank))+' \u00B7 '+esc(lbDay(p.day))+'</b>'+(p.score!=null?' \u00B7 score '+esc(p.score.toFixed(1)):'');
+    if(cur){ cur.setAttribute('x1',p.x.toFixed(1)); cur.setAttribute('x2',p.x.toFixed(1)); cur.setAttribute('visibility','visible'); }
+    if(dot){ dot.setAttribute('cx',p.x.toFixed(1)); dot.setAttribute('cy',p.y.toFixed(1)); dot.setAttribute('visibility','visible'); }
   };
-  svg.addEventListener('pointermove',function(e){
+  const reset=function(){
+    const out=document.getElementById('lb-readout'), cur=document.getElementById('lb-cursor'), dot=document.getElementById('lb-pick');
+    if(out) out.innerHTML=legend;
+    if(cur) cur.setAttribute('visibility','hidden');
+    if(dot) dot.setAttribute('visibility','hidden');
+  };
+  const at=function(clientX){
     const r=svg.getBoundingClientRect();
-    if(r.width>0) show(Math.round((e.clientX-r.left)/r.width*(n-1)));
-  });
+    if(r.width<=0) return;
+    const x=(clientX-r.left)/r.width*g.w;
+    show(Math.round((x-g.left)/(g.w-g.pad-g.left)*(n-1)));
+  };
+  svg.addEventListener('pointermove',function(e){at(e.clientX);});
+  svg.addEventListener('pointerdown',function(e){at(e.clientX);});
+  svg.addEventListener('pointerleave',reset);
   svg.addEventListener('keydown',function(e){
     if(e.key==='ArrowRight'||e.key==='ArrowLeft'){ e.preventDefault(); show(lbChartIndex+(e.key==='ArrowRight'?1:-1)); }
+    if(e.key==='Escape') reset();
   });
-  show(lbChartIndex);
 }
-function lbFilterHtml(){
-  const opts=[['all','All'],['claimed','Claimed'],['unclaimed','Unclaimed']];
-  return '<label class="lb-field">Show<select id="lb-filter" onchange="lbSetFilter(this.value)">'+
-    opts.map(function(o){return '<option value="'+o[0]+'"'+(o[0]===lbFilterVal?' selected':'')+'>'+o[1]+'</option>';}).join('')+'</select></label>';
+function lbPills(id,opts,cur,fn){
+  return '<div class="lb-pills" role="group" id="'+id+'">'+opts.map(function(o){
+    return '<button type="button" class="lb-tab" aria-pressed="'+(o[0]===cur)+'" aria-selected="'+(o[0]===cur)+'" onclick="'+fn+'(\''+o[0]+'\')">'+o[1]+'</button>';
+  }).join('')+'</div>';
 }
-function lbSortHtml(){
-  const opts=[['points','Points'],['blocks','Blocks'],['streak','Streak']];
-  return '<label class="lb-field">Sort by<select id="lb-sort" onchange="lbSetSort(this.value)">'+
-    opts.map(function(o){return '<option value="'+o[0]+'"'+(o[0]===lbSortVal?' selected':'')+'>'+o[1]+'</option>';}).join('')+'</select></label>';
-}
+function lbFilterHtml(){ return lbPills('lb-filter',[['all','All'],['claimed','Claimed'],['unclaimed','Unclaimed']],lbFilterVal,'lbSetFilter'); }
+function lbSortHtml(){ return lbPills('lb-sort',[['points','Points'],['blocks','Blocks'],['streak','Streak']],lbSortVal,'lbSetSort'); }
 function lbBody(){
   const tab=lbTabName, st=lbState[tab];
-  let h=tab==='protocol'?lbOwnHtml():'';
+  let h=tab==='protocol'?lbOwnHtml()+'<p class="lb-explain">Ranked the way the SN25 validator picks its Top 200: by how many distinct IP prefixes your devices provide from, with shared prefixes split between the networks on them. Updated about every 72 minutes. These are projections until you claim.</p>':'';
   h+='<div class="lb-controls">'+(tab==='protocol'?lbFilterHtml():tab==='points'?lbSortHtml():'')+
     '<button type="button" class="lb-btn" onclick="lbRefresh()">Refresh</button></div>';
   h+=lbNotice(st);
   if(st.rows.length){
-    if(tab==='protocol') h+='<div class="table-wrap"><table class="pr-fit lb-table"><thead><tr><th>#</th><th>Network</th><th class="text-right">Score</th><th class="text-right">Margin</th><th>Trend</th><th>Status</th></tr></thead><tbody>'+st.rows.map(lbProtocolRow).join('')+'</tbody></table></div>';
+    if(tab==='protocol'){
+      const sn=st.snapshot||{}, ctx={headSeats:sn.head_seats,totalRanked:sn.total_ranked,lineScore:sn.projected_cutoff};
+      h+='<div class="lb-list">'+st.rows.map(function(r){return lbProtocolRow(r,ctx);}).join('')+'</div>';
+    }
     else if(tab==='points') h+='<div class="table-wrap"><table class="pr-fit lb-table"><thead><tr><th>#</th><th>Network</th><th class="text-right">Points</th><th class="text-right">Blocks</th><th class="text-right">Streak</th></tr></thead><tbody>'+st.rows.map(lbPointsRow).join('')+'</tbody></table></div>';
     else h+='<p class="lb-state">Figures are MiB served. The list has up to 100 public networks and no paging.</p><div class="table-wrap"><table class="pr-fit lb-table"><thead><tr><th>#</th><th>Network</th><th class="text-right">MiB served</th></tr></thead><tbody>'+st.rows.map(lbDataRow).join('')+'</tbody></table></div>';
   } else if(st.status==='ok') h+='<p class="lb-state">No rows yet.</p>';

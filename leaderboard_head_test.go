@@ -47,13 +47,13 @@ func decodeHead(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 }
 
 func TestLeaderboardHeadHappyPath(t *testing.T) {
-	srv, _ := upstreamStub(t, http.StatusOK, `{"in_head":true,"eligible":true,"measurable":true,"bound":true,"uid":7,"rank":12,"rank_estimate":11.5,"claim_prompt":"claim now","source":"chain-internal","error":null}`)
+	srv, _ := upstreamStub(t, http.StatusOK, `{"in_head":true,"eligible":true,"measurable":true,"bound":true,"uid":7,"rank":12,"rank_estimate":11.5,"claim_prompt":true,"source":"chain-internal","error":null}`)
 	rec := getHead(t, srv.URL)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	out := decodeHead(t, rec)
-	want := map[string]any{"in_head": true, "eligible": true, "measurable": true, "bound": true, "uid": float64(7), "rank": float64(12), "rank_estimate": 11.5, "claim_prompt": "claim now"}
+	want := map[string]any{"in_head": true, "eligible": true, "measurable": true, "bound": true, "uid": float64(7), "rank": float64(12), "rank_estimate": 11.5, "claim_prompt": true}
 	for k, v := range want {
 		if out[k] != v {
 			t.Errorf("%s = %v, want %v", k, out[k], v)
@@ -68,7 +68,7 @@ func TestLeaderboardHeadHappyPath(t *testing.T) {
 }
 
 func TestLeaderboardHeadKeepsUIDZero(t *testing.T) {
-	srv, _ := upstreamStub(t, http.StatusOK, `{"in_head":true,"eligible":false,"measurable":true,"bound":true,"uid":0,"rank":3,"claim_prompt":""}`)
+	srv, _ := upstreamStub(t, http.StatusOK, `{"in_head":true,"eligible":false,"measurable":true,"bound":true,"uid":0,"rank":3,"claim_prompt":false}`)
 	out := decodeHead(t, getHead(t, srv.URL))
 	uid, ok := out["uid"]
 	if !ok || uid != float64(0) {
@@ -77,7 +77,7 @@ func TestLeaderboardHeadKeepsUIDZero(t *testing.T) {
 }
 
 func TestLeaderboardHeadMissingUIDIsNull(t *testing.T) {
-	srv, _ := upstreamStub(t, http.StatusOK, `{"in_head":false,"eligible":false,"measurable":false,"bound":false,"claim_prompt":""}`)
+	srv, _ := upstreamStub(t, http.StatusOK, `{"in_head":false,"eligible":false,"measurable":false,"bound":false,"claim_prompt":false}`)
 	out := decodeHead(t, getHead(t, srv.URL))
 	if v, ok := out["uid"]; !ok || v != nil {
 		t.Fatalf("uid = %v (present %v), want null", v, ok)
@@ -126,7 +126,7 @@ func TestLeaderboardHeadUpstreamUnauthorized(t *testing.T) {
 }
 
 func TestLeaderboardHeadTokenNeverInResponse(t *testing.T) {
-	srv, _ := upstreamStub(t, http.StatusOK, `{"in_head":true,"bound":true,"uid":7,"source":"tok-SECRET-123","claim_prompt":"claim now"}`)
+	srv, _ := upstreamStub(t, http.StatusOK, `{"in_head":true,"bound":true,"uid":7,"source":"tok-SECRET-123","claim_prompt":true}`)
 	rec := getHead(t, srv.URL)
 	if strings.Contains(rec.Body.String(), testLeaderboardToken) {
 		t.Fatalf("token leaked into body: %s", rec.Body.String())

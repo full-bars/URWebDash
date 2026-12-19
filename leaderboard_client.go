@@ -156,7 +156,7 @@ func (c *leaderboardClient) request(kind, method, path string, body []byte, auth
 			UID          *int64   `json:"uid"`
 			Rank         *int64   `json:"rank"`
 			RankEstimate *float64 `json:"rank_estimate"`
-			ClaimPrompt  string   `json:"claim_prompt"`
+			ClaimPrompt  bool     `json:"claim_prompt"`
 		}
 		if json.Unmarshal(raw, &head) != nil || head.InHead == nil || head.Bound == nil {
 			return nil, http.StatusBadGateway

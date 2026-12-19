@@ -46,8 +46,11 @@ func TestIndexHTML_LeaderboardWiring(t *testing.T) {
 	if strings.Contains(code, "token") && strings.Contains(code, "Authorization") {
 		t.Error("the browser code must never build an Authorization header")
 	}
-	if strings.Count(code, `<table class="pr-fit lb-table">`) != 3 {
-		t.Error("each leaderboard table must use the pr-fit class so headers wrap without a sideways scrollbar")
+	if strings.Count(code, `<table class="pr-fit lb-table">`) != 2 {
+		t.Error("the Points and Data tables must use the pr-fit class so headers wrap without a sideways scrollbar")
+	}
+	if strings.Contains(code, "<select") {
+		t.Error("the leaderboard uses pill buttons, not a select whose list the theme cannot colour")
 	}
 }
 
@@ -94,21 +97,44 @@ assert(lbBadgeVisible(null) === false, 'no answer hides');
 /* Hide balances masks the personal figure, and the mask is plain */
 assert(lbMask('12', true) === '\u2022\u2022\u2022\u2022' && lbMask('12', false) === '12', 'mask');
 
-/* chart: points follow date order whatever the input order, and a missing day adds no point */
+/* chart: points follow date order whatever the input order, and a missing day adds no point.
+   The scale is the app's: head seats join the ranks and a tenth of the span pads each end. */
 const c = lbChartPoints([{day:'2026-12-03',rank:9,score:1},{day:'2026-12-01',rank:4,score:2},{day:'2026-12-02',rank:null},{day:'2026-12-02',rank:6}], 5, 600, 180, 12);
 assert(c.points.map(p => p.day).join() === '2026-12-01,2026-12-02,2026-12-03', 'chart order ' + c.points.map(p => p.day));
 assert(c.points.length === 3, 'null rank dropped');
-assert(c.points[0].rank === 4 && Math.abs(c.points[0].y - 70.5) < 1e-9, 'rank 4 y ' + c.points[0].y);
-assert(c.points[0].x === 12 && c.points[2].x === 588, 'even spacing');
-assert(Math.abs(c.headY - 90) < 1e-9, 'head seat line at rank 5');
+assert(c.top === 3 && c.bottom === 10, 'app scale ' + c.top + ' ' + c.bottom);
+assert(Math.abs(c.points[0].y - (12 + (1/7) * (c.plotBottom - 12))) < 1e-9, 'rank 4 y ' + c.points[0].y);
+assert(c.points[0].x === c.left && c.points[2].x === 588, 'even spacing from the axis to the right edge');
+assert(Math.abs(c.headY - (12 + (2/7) * (c.plotBottom - 12))) < 1e-9, 'head seat line at rank 5');
 assert(c.points[1].y < c.points[2].y, 'rank 1 is the top, higher rank is lower on screen');
 assert(lbChartPoints([], null, 600, 180).points.length === 0, 'empty history');
-assert(lbChartPoints([{day:'2026-12-01',rank:1}], null, 600, 180).points[0].x === 300, 'single point centred');
-
+assert(lbChartPoints([{day:'2026-12-01',rank:1}], null, 600, 180).points[0].x === 317, 'single point centred in the plot');
+/* the svg carries the labels: title text, both ranks, the head line name, the first and last date */
+const svg = lbChartSvg(c);
+assert(svg.includes('>#4<') && svg.includes('>#9<'), 'best and worst rank labelled');
+const flat = lbChartSvg(lbChartPoints([{day:'2026-12-01',rank:14},{day:'2026-12-02',rank:15},{day:'2026-12-03',rank:15}], 200, 1100, 150, 10));
+assert(!flat.includes('>#14<') && flat.includes('>#15<'), 'a flat line gets one rank label, not two that overlap');
+assert(svg.includes('>Top 5 line<') && svg.includes('>#5<'), 'head line named and ranked');
+assert(svg.includes('>Dec 1<') && svg.includes('>Dec 3<'), 'first and last date labelled: ' + svg);
+const panel = lbChartPanel([{day:'2026-12-01',rank:4},{day:'2026-12-02',rank:6}], 5);
+assert(panel.includes('Projected rank, last 90 days') && panel.includes('id="lb-readout"'), 'chart title and readout');
+/* the card wording follows the app */
+assert(lbMarginText(0.12) === '12% above the Top 200 line' && lbMarginText(-0.08) === '8% below the Top 200 line', 'margin text');
+assert(lbMarginText(0.004) === '0.4% above the Top 200 line', 'a small margin never reads 0%');
+assert(lbTrendText(9) === 'up 9 since the last update' && lbTrendText(-2) === 'down 2 since the last update' && lbTrendText(0) === null, 'trend text');
+/* rows: own row, uid chip from the claimed fleet, line after the last head seat */
+const ctx = {headSeats: 2, totalRanked: 5, lineScore: 41.25};
+const mine = lbProtocolRow({position:2,name:'me',projected_score:41.25,trend:1,label:'Likely',measurable:true,is_me:true,fleets:[{uid:81},{uid:77}]}, ctx);
+assert(mine.includes('lb-me') && mine.includes('lb-chip-likely') && mine.includes('UID 77') && mine.includes('#2'), 'own row ' + mine);
+assert(mine.includes('Top 2 line') && mine.includes('score 41.3'), 'line after the last head seat');
+const other = lbProtocolRow({position:3,name:'',projected_score:40,trend:0,measurable:true}, ctx);
+assert(!other.includes('Top 2 line') && other.includes('Anonymous') && !other.includes('lb-above'), 'rows below the line');
+assert(lbProtocolRow({position:1,name:'x',measurable:true}, ctx).includes('lb-above'), 'head rows tinted');
+assert(lbProtocolRow({position:4,name:'',fleets:[{uid:5}],measurable:true}, ctx).includes('UID 5'), 'anonymous claimed network is named by uid');
 /* names are escaped, and an absent name gets the anonymous label */
 const html = lbProtocolRow({position:1,name:'<img src=x onerror=alert(1)>',projected_score:1,margin:-2,trend:1,label:'Likely',measurable:true});
 assert(!html.includes('<img') && html.includes('&lt;img'), 'name escaped: ' + html);
-assert(html.includes('lb-chip-likely') && html.includes('+1'), 'row chip and trend');
+assert(html.includes('up 1 since the last update'), 'row trend');
 const dim = lbProtocolRow({position:2,name:'b',measurable:false});
 assert(dim.includes('lb-dim') && dim.includes('Not measurable yet'), 'dimmed unmeasurable row');
 assert(lbPointsName({anonymous:true}) === 'Anonymous network' && lbPointsName({network_name:'Alpha'}) === 'Alpha', 'points names');
