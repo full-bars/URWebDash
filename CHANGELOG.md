@@ -2,6 +2,14 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
+## Unreleased
+
+### Added
+
+- Add a Leaderboard page with Protocol, Points and Data tabs. Protocol shows projected rank, margin, trend and status for each network. It also shows your own status and a 90-day rank chart. Points shows points, blocks and streak rankings. Data lists public earners by MiB served.
+- Show a `UID <n>` badge after the network name in the hero and the Data Statistics header. The badge shows only when the server reports the network as bound and in the head tier. Hide balances does not mask it.
+- Add `GET /api/leaderboard/head`, which returns the head-tier and binding status. The dashboard token stays on the server.
+
 ## v0.0.36 - 2026-12-18
 
 ### Added

@@ -1,3 +1,14 @@
+# Unreleased
+
+This update adds a Leaderboard page and a UID badge for head-tier networks.
+
+- The Leaderboard page has three tabs: Protocol, Points and Data. Each tab loads when you open it.
+- Protocol shows each network's projected score, margin, trend and status. It also shows your own status and a 90-day rank chart.
+- Points shows the points, blocks and streak rankings. A name appears only when the network opted in.
+- Data lists public earners by MiB served.
+- A `UID <n>` badge shows after the network name when the server reports the network as bound and in the head tier. A UID of 0 shows as `UID 0`. Hide balances does not mask the badge.
+- Private network names are dropped on the server. The dashboard token never reaches the browser.
+
 # v0.0.36
 
 This release adds pending payout cards and keeps epochs that the coordinator does not list in the Payout Report.

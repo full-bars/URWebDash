@@ -350,6 +350,32 @@ says which time the traffic is counted through.
 Rows recorded at the old 15 minute default stay as they are. `urwebdash cleanup` is a manual
 command that deletes only today's rows that sit on neither the configured grid nor the 15 minute grid.
 
+### Leaderboard
+
+The Leaderboard page has three tabs. Each tab loads when you open it.
+
+- **Protocol** lists networks by projected score, with the margin to the head-seat line, the trend and a status: Estimate, Likely, Borderline, Unlikely or Not measurable. It also shows your own position, the snapshot age and a 90-day rank chart.
+- **Points** lists points, blocks and streak rankings. A name appears only when the network opted in.
+- **Data** lists public earners by MiB served. The list has no paging.
+
+The `UID <n>` badge after the network name shows when the server reports the network as bound and in the head tier. A UID of 0 shows as `UID 0`. An unbound projection never shows a badge. Hide balances does not mask the badge.
+
+Privacy rules:
+
+- The server drops private network names before the page receives them.
+- The dashboard token stays on the server. The browser never receives it. The server refuses an upstream reply that echoes the token.
+- The leaderboard endpoints only read. They never change a network's leaderboard settings.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/leaderboard/protocol` | Public head-tier rows. Takes `filter` (`all`, `claimed` or `unclaimed`) and `cursor`. |
+| `GET /api/leaderboard/protocol/me` | Your row, the snapshot and up to 90 days of history. Needs the dashboard token. |
+| `GET /api/leaderboard/points` | Public points rows. Takes `sort` (`points`, `blocks` or `streak`), `cursor` and `limit` (1 to 200). |
+| `GET /api/leaderboard/data` | Public earners, filtered on the server. Needs the dashboard token. |
+| `GET /api/leaderboard/head` | Head-tier and binding status, and the UID when bound. Needs the dashboard token. |
+
+Each endpoint caches the upstream answer for five minutes. Add `refresh=1` to fetch again. A second refresh within a minute returns `429`.
+
 ### Dashboard data endpoints
 
 | Endpoint | Returns |
