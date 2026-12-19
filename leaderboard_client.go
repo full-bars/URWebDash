@@ -146,7 +146,7 @@ func (c *leaderboardClient) request(kind, method, path string, body []byte, auth
 		data.Earners = publicLeaderboardEarners(data.Earners)
 		raw, err = json.Marshal(data)
 	} else if kind == "head" {
-		// Only these fields reach the browser. Source and error content are dropped.
+		// Only these fields reach the browser. Hotkey, source and error content are dropped.
 		// UID and rank are pointers, so a missing value stays null and UID 0 stays 0.
 		var head struct {
 			InHead       *bool    `json:"in_head"`
@@ -157,6 +157,11 @@ func (c *leaderboardClient) request(kind, method, path string, body []byte, auth
 			Rank         *int64   `json:"rank"`
 			RankEstimate *float64 `json:"rank_estimate"`
 			ClaimPrompt  bool     `json:"claim_prompt"`
+			Score        *float64 `json:"score"`
+			Floor        *float64 `json:"floor"`
+			Cutoff       *int64   `json:"cutoff"`
+			Epoch        *uint64  `json:"epoch"`
+			Reason       string   `json:"not_measurable_reason"`
 		}
 		if json.Unmarshal(raw, &head) != nil || head.InHead == nil || head.Bound == nil {
 			return nil, http.StatusBadGateway

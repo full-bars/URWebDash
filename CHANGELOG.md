@@ -9,6 +9,13 @@ All notable changes. Format loosely follows Keep a Changelog.
 - Add a Leaderboard page with Protocol, Points and Data tabs. Protocol shows projected rank, margin, trend and status for each network. It also shows your own status and a 90-day rank chart. Points shows points, blocks and streak rankings. Data lists public earners by MiB served.
 - Show a `UID <n>` badge after the network name in the hero and the Data Statistics header. The badge shows only when the server reports the network as bound and in the head tier. Hide balances does not mask it.
 - Add `GET /api/leaderboard/head`, which returns the head-tier and binding status. The dashboard token stays on the server.
+- Add a Head tier status card to the Protocol tab: top-200 standing, estimated rank, score and the last network's score inside, measurability and its reason, eligibility, binding and UID, and the settlement epoch.
+- Lay the Protocol tab out like the mobile app: a standing card with a labelled rank chart and ranked rows with the Top 200 line.
+
+### Fixed
+
+- Fix the head endpoint answering 502 for every real answer, so the UID badge never showed. The server sends `claim_prompt` as a boolean.
+- Show data served in GB and TB, and group digits, on the Leaderboard page.
 
 ## v0.0.36 - 2026-12-18
 

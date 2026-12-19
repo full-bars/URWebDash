@@ -657,6 +657,14 @@ text-transform:uppercase;padding:5px 14px;border-radius:999px;cursor:pointer;fon
 .lb-cursor{stroke:var(--muted);stroke-width:1}
 .lb-pick{fill:var(--head)}
 .lb-card{padding:16px 18px}
+.lb-head{margin-top:12px}
+.lb-hrow{display:flex;gap:12px;padding:7px 0;border-top:1px solid var(--line);font-size:13px}
+.lb-hrow:first-of-type{border-top:0}
+.lb-hlabel{flex:none;width:190px;color:var(--muted)}
+.lb-hvalue{color:var(--head);min-width:0}
+.lb-yes{color:var(--accent2)}
+.lb-hnote{margin-top:10px;line-height:1.5}
+@media (max-width:640px){.lb-hrow{flex-direction:column;gap:2px}.lb-hlabel{width:auto}}
 .lb-card-head{display:flex;align-items:center;gap:8px;margin:2px 0 6px;font-size:15px}
 .lb-big{display:flex;align-items:center;gap:12px;margin:4px 0 8px}
 .lb-bigpos{font-size:34px;font-weight:700;color:var(--head);line-height:1}
@@ -5326,13 +5334,39 @@ function lbSnapshotLine(snap,now){
   return '<div class="sub'+(stale?' lb-stale':'')+'">Snapshot from '+esc(new Date(snap.computed_at).toLocaleString())+
     (age!=null?' ('+age+' min ago)':'')+(stale?', stale':'')+'</div>';
 }
-function lbHeadLines(){
-  const head=lbBadgeHead(Date.now());
-  if(!head) return '<div class="sub">Registration check: not loaded.</div>';
-  return '<div class="sub">Registration check: head tier '+(head.in_head===true?'yes':'no')+
-    ', bound '+(head.bound===true?'yes':'no')+', UID '+(typeof head.uid==='number'?esc(String(head.uid)):'none')+'</div>';
+function lbHeadRow(label,value){
+  return '<div class="lb-hrow"><span class="lb-hlabel">'+esc(label)+'</span><span class="lb-hvalue">'+value+'</span></div>';
 }
-
+/* everything GET /sn/head reports about this network, in plain words. The caller masks the personal figures. */
+function lbHeadRows(head,hidden){
+  const yes='<b class="lb-yes">Yes</b>', no='<b>No</b>';
+  const seats=typeof head.cutoff==='number'&&head.cutoff>0?head.cutoff:200;
+  const rows=[];
+  rows.push(lbHeadRow('Head tier',head.in_head===true?'<b class="lb-yes">Inside the top '+esc(String(seats))+'</b>':'<b>Outside the top '+esc(String(seats))+'</b>'));
+  rows.push(lbHeadRow('Estimated rank',typeof head.rank_estimate==='number'&&head.rank_estimate>0?'<b>'+esc(lbMask('#'+lbNum(head.rank_estimate,0),hidden))+'</b> of '+esc(String(seats))+' seats':'No score yet'));
+  if(typeof head.score==='number'){
+    const f=typeof head.floor==='number'&&head.floor>0?' The last network inside scores '+esc(lbNum(head.floor,1))+'.':' Fewer than '+esc(String(seats))+' networks have a score yet.';
+    rows.push(lbHeadRow('Score','<b>'+esc(lbMask(lbNum(head.score,1),hidden))+'</b>.'+f));
+  }
+  const reason=LB_NOT_MEASURABLE[head.not_measurable_reason]||'';
+  rows.push(lbHeadRow('Measured by the validator',head.measurable===true?yes:no+(reason?' \u2014 '+esc(reason):'')));
+  rows.push(lbHeadRow('Eligible for a spot',head.eligible===true?yes:no+' (needs the head tier and a measurable network)'));
+  if(head.bound===true){
+    rows.push(lbHeadRow('Claimed','<b class="lb-yes">Bound</b>'+(typeof head.uid==='number'?' to UID <b>'+esc(String(head.uid))+'</b>':'')+(typeof head.rank==='number'&&head.rank>0?', rank <b>#'+esc(String(head.rank))+'</b>':'')));
+  } else {
+    rows.push(lbHeadRow('Claimed',no+(head.claim_prompt===true?'. A spot is open for you: claim it in the app.':'')));
+  }
+  if(typeof head.epoch==='number') rows.push(lbHeadRow('Settlement epoch',esc(String(head.epoch))));
+  return rows.join('');
+}
+function lbHeadHtml(){
+  const hidden=typeof hideBal!=='undefined'&&hideBal;
+  const head=lbBadgeHead(Date.now());
+  let h='<div class="card lb-card lb-head"><div class="label">Head tier status</div>';
+  if(!head) return h+'<div class="sub">Not loaded. The coordinator answers this only for a token it accepts as a network.</div></div>';
+  return h+lbHeadRows(head,hidden)+
+    '<div class="sub lb-hnote">The top 200 networks by the server\'s estimate of distinct IP prefixes, split between networks that share them, from a snapshot of about 10 minutes. A network takes a spot only while the validator can measure it. Whether it is bound comes from the server and can lag a recent claim.</div></div>';
+}
 function lbOwnHtml(){
   const me=lbState.me, now=Date.now();
   const hidden=typeof hideBal!=='undefined'&&hideBal;
@@ -5361,7 +5395,7 @@ function lbOwnHtml(){
     if(row.claim_prompt===true) h+='<div class="lb-claim">You\'re projected in the top 200. A claimed fleet that ranks 201 or lower earns nothing.</div>';
   }
   if(me.data) h+=lbSnapshotLine(snap,now);
-  h+=lbHeadLines()+'</div>';
+  h+='</div>';
   return h;
 }
 function lbChartPanel(history,seats){
@@ -5416,7 +5450,7 @@ function lbFilterHtml(){ return lbPills('lb-filter',[['all','All'],['claimed','C
 function lbSortHtml(){ return lbPills('lb-sort',[['points','Points'],['blocks','Blocks'],['streak','Streak']],lbSortVal,'lbSetSort'); }
 function lbBody(){
   const tab=lbTabName, st=lbState[tab];
-  let h=tab==='protocol'?lbOwnHtml()+'<p class="lb-explain">Ranked the way the SN25 validator picks its Top 200: by how many distinct IP prefixes your devices provide from, with shared prefixes split between the networks on them. Updated about every 72 minutes. These are projections until you claim.</p>':'';
+  let h=tab==='protocol'?lbOwnHtml()+lbHeadHtml()+'<p class="lb-explain">Ranked the way the SN25 validator picks its Top 200: by how many distinct IP prefixes your devices provide from, with shared prefixes split between the networks on them. Updated about every 72 minutes. These are projections until you claim.</p>':'';
   h+='<div class="lb-controls">'+(tab==='protocol'?lbFilterHtml():tab==='points'?lbSortHtml():'')+
     '<button type="button" class="lb-btn" onclick="lbRefresh()">Refresh</button></div>';
   h+=lbNotice(st);

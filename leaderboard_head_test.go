@@ -47,13 +47,13 @@ func decodeHead(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 }
 
 func TestLeaderboardHeadHappyPath(t *testing.T) {
-	srv, _ := upstreamStub(t, http.StatusOK, `{"in_head":true,"eligible":true,"measurable":true,"bound":true,"uid":7,"rank":12,"rank_estimate":11.5,"claim_prompt":true,"source":"chain-internal","error":null}`)
+	srv, _ := upstreamStub(t, http.StatusOK, `{"in_head":true,"eligible":true,"measurable":true,"bound":true,"uid":7,"rank":12,"rank_estimate":11.5,"claim_prompt":true,"score":233.5,"floor":41.25,"cutoff":200,"epoch":11,"not_measurable_reason":"","hotkey":"5Secret","source":"chain-internal","error":null}`)
 	rec := getHead(t, srv.URL)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	out := decodeHead(t, rec)
-	want := map[string]any{"in_head": true, "eligible": true, "measurable": true, "bound": true, "uid": float64(7), "rank": float64(12), "rank_estimate": 11.5, "claim_prompt": true}
+	want := map[string]any{"in_head": true, "eligible": true, "measurable": true, "bound": true, "uid": float64(7), "rank": float64(12), "rank_estimate": 11.5, "claim_prompt": true, "score": 233.5, "floor": 41.25, "cutoff": float64(200), "epoch": float64(11), "not_measurable_reason": ""}
 	for k, v := range want {
 		if out[k] != v {
 			t.Errorf("%s = %v, want %v", k, out[k], v)

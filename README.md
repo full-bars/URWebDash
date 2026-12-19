@@ -354,9 +354,9 @@ command that deletes only today's rows that sit on neither the configured grid n
 
 The Leaderboard page has three tabs. Each tab loads when you open it.
 
-- **Protocol** lists networks by projected score, with the margin to the head-seat line, the trend and a status: Estimate, Likely, Borderline, Unlikely or Not measurable. It also shows your own position, the snapshot age and a 90-day rank chart.
+- **Protocol** lists networks by projected score, with the margin to the head-seat line, the trend and a status: Estimate, Likely, Borderline, Unlikely or Not measurable. It also shows your own standing card, the snapshot age and a labelled 90-day rank chart, laid out like the mobile app. A **Head tier status** card lists what the server reports about your network: whether it is inside the top 200, its estimated rank and score, the score of the last network inside, whether the validator can measure it, whether it is eligible for a spot, its binding and UID, and the settlement epoch. Hide balances masks the rank and score.
 - **Points** lists points, blocks and streak rankings. A name appears only when the network opted in.
-- **Data** lists public earners by MiB served. The list has no paging.
+- **Data** lists public earners by data served, in the dashboard's GB and TB units. The list has no paging.
 
 The `UID <n>` badge after the network name shows when the server reports the network as bound and in the head tier. A UID of 0 shows as `UID 0`. An unbound projection never shows a badge. Hide balances does not mask the badge.
 

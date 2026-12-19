@@ -139,6 +139,15 @@ const dim = lbProtocolRow({position:2,name:'b',measurable:false});
 assert(dim.includes('lb-dim') && dim.includes('Not measurable yet'), 'dimmed unmeasurable row');
 assert(lbPointsName({anonymous:true}) === 'Anonymous network' && lbPointsName({network_name:'Alpha'}) === 'Alpha', 'points names');
 assert(lbDataRow({network_name:'<b>x</b>',net_mib_count:2.5},0).includes('&lt;b&gt;'), 'data name escaped');
+/* head tier card: what /sn/head reports, in words; the personal figures mask under Hide balances */
+const hr = lbHeadRows({in_head:true,eligible:true,measurable:true,bound:true,uid:61,rank:12,rank_estimate:17,score:233.5,floor:41.25,cutoff:200,epoch:11,claim_prompt:false}, false);
+assert(hr.includes('Inside the top 200') && hr.includes('#17') && hr.includes('233.5') && hr.includes('41.3') , 'head rows ' + hr);
+assert(hr.includes('Bound') && hr.includes('UID <b>61</b>') && hr.includes('rank <b>#12</b>') && hr.includes('Settlement epoch'), 'bound row');
+const hm = lbHeadRows({in_head:true,eligible:true,measurable:true,bound:true,uid:61,rank_estimate:17,score:233.5,cutoff:200}, true);
+assert(!hm.includes('233.5') && !hm.includes('#17'), 'score and rank masked under hide balances');
+const hn = lbHeadRows({in_head:true,eligible:false,measurable:false,bound:false,claim_prompt:true,rank_estimate:15,score:9,floor:0,cutoff:200,not_measurable_reason:'not_in_cohort'}, false);
+assert(hn.includes('measured by the validator yet') && hn.includes('Fewer than 200 networks') && hn.includes('A spot is open for you'), 'unmeasured and unbound row ' + hn);
+assert(lbHeadRows({in_head:false,measurable:true,eligible:false,rank_estimate:0}, false).includes('No score yet'), 'no score');
 /* data is shown in the dashboard's decimal units, from the coordinator's MiB */
 assert(lbData(35693324) === '37.43 TB', 'tib-scale ' + lbData(35693324));
 assert(lbData(1666125) === '1.75 TB' && lbData(793482.1) === '832.03 GB', 'tb and gb ' + lbData(1666125) + ' ' + lbData(793482.1));
