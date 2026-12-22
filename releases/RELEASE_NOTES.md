@@ -1,3 +1,18 @@
+# v0.0.38
+
+This release fixes payout figures, alerts, page refresh and setup problems that a code review found.
+
+- A canceled payment shows as Canceled and no longer counts as pending money. An unknown amount shows a dash, not $0.00.
+- Payout alerts are now sent on their own. A failed send is tried again, up to five times.
+- The Webhook page has one threshold box. Choosing a message style only previews it until you press "Use this style".
+- A stalled or failed read no longer freezes the dashboard or passes old payout figures as current.
+- A manual start stops both processes when one of them exits.
+- Installed services run the binary that installed them. The installer removes its temporary files.
+
+### Upgrade notes
+
+- Payout alerts come from the poller (`urwebdash run`). If you run only the dashboard, you get no payout alerts.
+
 # v0.0.37
 
 This release makes the Pool column show the full funding of each epoch. It reads the figure from the settlement vault, so it no longer depends on a hand-kept file.

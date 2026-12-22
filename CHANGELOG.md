@@ -2,7 +2,7 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
-## Unreleased
+## v0.0.38 - 2026-12-22
 
 ### Fixed
 
@@ -19,12 +19,11 @@ All notable changes. Format loosely follows Keep a Changelog.
 - Installed services run the binary that installed them.
 - The installer removes its temporary files.
 - The startup message shows the real port.
+- A manual payout refresh no longer sends an alert that the poller also sends.
 
-## Unreleased
+### Changed
 
-### Fixed
-
-- Remove installer staging files before starting setup.
+- CI runs the shell scripts and installer tests under dash.
 
 ## v0.0.37 - 2026-12-22
 
