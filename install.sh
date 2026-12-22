@@ -43,4 +43,6 @@ if [ -e "$LEGACY" ]; then
 fi
 
 # Configuration runs as your user; only the optional systemd step needs sudo.
+rm -rf "$TMP"
+trap - EXIT
 exec "$INSTALL_DIR/$BIN_NAME" setup

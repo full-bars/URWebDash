@@ -2,6 +2,12 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
+## Unreleased
+
+### Fixed
+
+- Remove installer staging files before starting setup.
+
 ## v0.0.37 - 2026-12-22
 
 ### Added
