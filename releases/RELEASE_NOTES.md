@@ -1,11 +1,16 @@
-# Unreleased
+# v0.0.37
 
-The Pool column now reads the pool's funding from the settlement vault. The total no longer depends on a hand-kept file.
+This release makes the Pool column show the full funding of each epoch. It reads the figure from the settlement vault, so it no longer depends on a hand-kept file.
 
-- The Pool total comes from the chain. The dashboard reads the funding of the newest 16 funded epochs in each poll. An unknown value shows a dash, never zero.
-- `pool_notices.json` now adds the breakdown only: the confirmed assignment, the Scheduled line, notes and the locked deposit.
-- When the chain total and the notice total differ by more than 0.02 alpha, the chain total is shown. The tooltip gives the difference.
-- A chain read older than 10 minutes shows its age.
+- Epoch 10 shows 5,274.51 alpha. Version 0.0.36 showed only "Scheduled +4,442.89", because the captured 831.62 alpha was not in its file.
+- A line "includes X" shows the part of the total that the operator added.
+- All vault reads of one poll use the same block. A backup RPC node that is behind cannot change a figure.
+- The funding reads stop after 15 seconds, so they cannot hold back a root alert.
+- With the logs unavailable, an epoch with deferred emission is not reported as a missed root.
+
+### Upgrade notes
+
+- No settings or data changes are needed.
 
 # v0.0.36
 

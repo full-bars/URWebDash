@@ -374,7 +374,7 @@ const poolRow = n => (els['pr-table'].innerHTML.match(/<tr[^>]*>[\s\S]*?<\/tr>/g
 /* the Pool cell is the seventh cell, right after Alpha */
 const poolCellOf = n => (poolRow(n).match(/<td[^>]*>[\s\S]*?<\/td>/g) || [])[6] || '';
 assert((poolRow(8).match(/<td[^>]*>[\s\S]*?<\/td>/g) || []).length === 12, 'rows must have 12 cells: ' + poolRow(8));
-assert(poolCellOf(8).includes('16,157.22') && poolCellOf(8).includes('<div class="text-yellow">+ added 15,406.57</div>'), 'epoch 8 pool cell: ' + poolCellOf(8));
+assert(poolCellOf(8).includes('16,157.22') && poolCellOf(8).includes('<div class="text-yellow">includes 15,406.57</div>'), 'epoch 8 pool cell: ' + poolCellOf(8));
 assert(poolCellOf(8).includes('text-right') && poolCellOf(8).includes('Captured at close: 750.65'), 'epoch 8 pool cell tooltip: ' + poolCellOf(8));
 assert(poolCellOf(7).includes('175.65') && !poolCellOf(7).includes('text-yellow'), 'epoch 7 pool cell: ' + poolCellOf(7));
 assert(poolCellOf(9).includes('<span class="text-gray">—</span>') && !poolCellOf(9).includes('text-yellow') && poolCellOf(9).includes('locked as conviction'), 'epoch 9 pool cell: ' + poolCellOf(9));
@@ -402,7 +402,7 @@ const chainRows = [
 ];
 rwData = {epochs: [], poolFunding: chainFund(chainRows)};
 renderPayoutReport();
-assert(poolCellOf(8).includes('16,157.22') && poolCellOf(8).includes('<div class="text-yellow">+ added 15,406.57</div>'), 'chain total with the notice breakdown: ' + poolCellOf(8));
+assert(poolCellOf(8).includes('16,157.22') && poolCellOf(8).includes('<div class="text-yellow">includes 15,406.57</div>'), 'chain total with the notice breakdown: ' + poolCellOf(8));
 assert(poolCellOf(8).includes('From the settlement vault, read at block 9650999') && !poolCellOf(8).includes('differs'), 'chain tooltip source line: ' + poolCellOf(8));
 assert(poolCellOf(8).includes('Captured at close: 750.65'), 'notice tooltip keeps the capture line: ' + poolCellOf(8));
 assert(!poolCellOf(8).includes('chain read') , 'a fresh chain read has no age label: ' + poolCellOf(8));

@@ -43,9 +43,9 @@
     },
     {
       "epoch": 10,
-      "source": "notice 2026-12-14, updated 2026-12-15",
-      "capture_alpha": null,
-      "assignment_state": "scheduled",
+      "source": "notice 2026-12-14, updated 2026-12-15; vault events",
+      "capture_alpha": "831.62",
+      "assignment_state": "confirmed",
       "assigned_alpha": "4442.89",
       "assigned_date": "2026-12-15",
       "components": [
@@ -53,7 +53,7 @@
         {"kind": "the pool's estimated share while it had no weight", "alpha": "725.60"},
         {"kind": "epoch 8's lost share", "alpha": "717.29"}
       ],
-      "note": "Scheduled by the operator. Not confirmed on the chain by this dashboard."
+      "note": "The assignment (block 9,748,882) and the capture (block 9,751,231) are on the chain."
     }
   ]
 }

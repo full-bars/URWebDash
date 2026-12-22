@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math/big"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 type fundingCall struct {
 	data  string
 	epoch uint64
+	block string
 }
 
 // fundingFixture answers fundedThrough and pools calls. Other selectors go to
@@ -97,7 +99,11 @@ func (f *fundingFixture) wrap(base http.HandlerFunc) http.HandlerFunc {
 		data := calldataBody(call.Data)
 		switch {
 		case strings.HasPrefix(data, selectorBody(rootwatchSelectorFundedThru)):
-			f.serveFundedThrough(w, req.ID, data)
+			var block string
+			if len(req.Params) > 1 {
+				_ = json.Unmarshal(req.Params[1], &block)
+			}
+			f.serveFundedThrough(w, req.ID, data, block)
 		case strings.HasPrefix(data, selectorBody(rootwatchSelectorPools)):
 			f.servePools(w, req.ID)
 		default:
@@ -106,7 +112,7 @@ func (f *fundingFixture) wrap(base http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (f *fundingFixture) serveFundedThrough(w http.ResponseWriter, id json.RawMessage, data string) {
+func (f *fundingFixture) serveFundedThrough(w http.ResponseWriter, id json.RawMessage, data, block string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	// Calldata body: 4-byte selector, then noId word, then epoch word.
@@ -120,7 +126,7 @@ func (f *fundingFixture) serveFundedThrough(w http.ResponseWriter, id json.RawMe
 		return
 	}
 	epoch := epochBig.Uint64()
-	f.calls = append(f.calls, fundingCall{data: "0x" + data, epoch: epoch})
+	f.calls = append(f.calls, fundingCall{data: "0x" + data, epoch: epoch, block: block})
 	if f.allFail || f.failEpoch[epoch] {
 		writeFundingError(w, id)
 		return
@@ -347,7 +353,8 @@ func TestPoolFundingNegativeDifferenceIsNull(t *testing.T) {
 		t.Fatal("poolFunding missing")
 	}
 	wantRow(t, fundingRow(t, pf, 5), "50", "-", "-")
-	wantRow(t, fundingRow(t, pf, 6), "80", "30", "0.0000")
+	// 80 is below the 100 already read, so it is no baseline and has none.
+	wantRow(t, fundingRow(t, pf, 6), "80", "-", "-")
 }
 
 func TestPoolFundingBigValuesStayExact(t *testing.T) {
@@ -494,4 +501,35 @@ func TestRaoToAlpha4Rounding(t *testing.T) {
 			t.Errorf("raoToAlpha4(%d) = %q, want %q", rao, got, want)
 		}
 	}
+}
+
+// Every funding read names the head block, so a lagging fallback cannot answer
+// with an older state.
+func TestPoolFundingReadsArePinnedToOneBlock(t *testing.T) {
+	h := newFundingHarness(t, 4, 6)
+	h.setCum(map[uint64]uint64{4: 100, 5: 150, 6: 180})
+	if h.poll().PoolFunding == nil {
+		t.Fatal("poolFunding missing")
+	}
+	want := fmt.Sprintf("0x%x", h.rpc.headBlock)
+	h.fx.mu.Lock()
+	defer h.fx.mu.Unlock()
+	for _, c := range h.fx.calls {
+		if c.block != want {
+			t.Errorf("epoch %d read at block %q, want %q", c.epoch, c.block, want)
+		}
+	}
+}
+
+// A settled figure already read survives a later failed read.
+func TestPoolFundingKeepsKnownRowWhenAReadFails(t *testing.T) {
+	h := newFundingHarness(t, 4, 6)
+	h.setCum(map[uint64]uint64{4: 100, 5: 150, 6: 180})
+	h.poll()
+	h.fx.mu.Lock()
+	h.fx.failEpoch[5] = true
+	h.fx.mu.Unlock()
+	pf := h.poll().PoolFunding
+	wantRow(t, fundingRow(t, pf, 5), "150", "50", "0.0000")
+	wantRow(t, fundingRow(t, pf, 6), "180", "30", "0.0000")
 }

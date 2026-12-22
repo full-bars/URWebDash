@@ -2,7 +2,7 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
-## Unreleased
+## v0.0.37 - 2026-12-22
 
 ### Added
 
@@ -13,6 +13,13 @@ All notable changes. Format loosely follows Keep a Changelog.
 - The Pool column shows the chain total, the difference of `fundedThrough` between an epoch and the one before. `pool_notices.json` now adds the breakdown only: the confirmed assignment, the Scheduled line, notes and the locked deposit.
 - When the chain total and the notice total differ by more than 0.02 alpha, the cell keeps the chain total and its tooltip gives the difference.
 - A chain read older than 10 minutes shows its age in the Pool cell. Unknown values still show a dash.
+
+### Fixed (review)
+
+- Every pool funding read of a poll names the same block, and a total lower than an earlier one is never used as a baseline. A lagging fallback node could show a running total as one epoch's funding.
+- Epoch 10's notice now records the capture and the confirmed assignment, so it no longer reads as a payment still to come.
+- Pool funding reads stop after 15 seconds, so they cannot hold back a root alert, and a figure already read survives a failed read.
+- With the logs unavailable, an epoch whose emission was deferred is not alerted as a missed root.
 
 ## v0.0.36 - 2026-12-19
 

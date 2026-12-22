@@ -5071,14 +5071,14 @@ function prPoolCell(r){
   }
   const total=Number(e.capture_alpha)+(confirmed?assigned:0);
   let html='<div>'+esc(prNum(total,2)+' '+SN25_SYMBOL)+'</div>';
-  if(confirmed&&assigned>0) html+='<div class="text-yellow">'+esc('+ added '+prNum(assigned,2))+'</div>';
+  if(confirmed&&assigned>0) html+='<div class="text-yellow">'+esc('includes '+prNum(assigned,2))+'</div>';
   return html;
 }
 /* The chain total wins. The notice keeps its breakdown: a confirmed assignment, the
    Scheduled line (not on chain until executed), notes and the locked deposit. */
 function prPoolChainCell(e,ch){
   let html='<div>'+esc(prNum(ch.alpha,2)+' '+SN25_SYMBOL)+'</div>';
-  if(e&&e.assignment_state==='confirmed'&&Number(e.assigned_alpha)>0) html+='<div class="text-yellow">'+esc('+ added '+prNum(Number(e.assigned_alpha),2))+'</div>';
+  if(e&&e.assignment_state==='confirmed'&&Number(e.assigned_alpha)>0) html+='<div class="text-yellow">'+esc('includes '+prNum(Number(e.assigned_alpha),2))+'</div>';
   if(e&&e.assignment_state==='scheduled') html+='<div class="text-yellow">'+esc('Scheduled +'+prNum(Number(e.assigned_alpha)||0,2))+'</div>';
   const mins=prChainAgeMin(ch);
   if(mins!=null) html+='<div class="text-gray">'+esc('chain read '+mins+' min ago')+'</div>';
