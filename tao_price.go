@@ -2982,6 +2982,7 @@ func (f *taoGapFiller) kick(tf string, now time.Time, force bool) bool {
 			f.running[tf] = false
 			f.mu.Unlock()
 		}()
+		defer logPanic("tao price fill")
 		f.fill(tf)
 	}()
 	return true
@@ -2993,7 +2994,7 @@ slots in the background using the capability-ranked source orchestrator.
 Already-covered closed slots make zero REST calls; failover has zero sleep.
 */
 func startTaoPriceWarmer(db *sql.DB) {
-	go func() {
+	go keepRunning("tao price", func() {
 		client := &http.Client{Timeout: 15 * time.Second}
 		for {
 			sources := defaultTaoHistorySources(os.Getenv)
@@ -3004,7 +3005,7 @@ func startTaoPriceWarmer(db *sql.DB) {
 			}
 			time.Sleep(5 * time.Minute)
 		}
-	}()
+	})
 }
 
 /* ---------- TAO in-memory live tail --------------------------------------- */

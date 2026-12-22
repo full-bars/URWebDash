@@ -281,7 +281,7 @@ func writeTokenFile(path, tok string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, []byte(strings.TrimSpace(tok)), 0600); err != nil {
+	if err := writeFileAtomic(path, []byte(strings.TrimSpace(tok)), 0600); err != nil {
 		return err
 	}
 	cachedJWT = "" // force re-read on next use
@@ -324,7 +324,7 @@ func setupWebhookTo(out io.Writer, ask func(string) string) bool {
 		saveFailed("webhook", whPath, err)
 		return false
 	}
-	if err := os.WriteFile(whPath, []byte(url), 0600); err != nil {
+	if err := writeFileAtomic(whPath, []byte(url), 0600); err != nil {
 		saveFailed("webhook", whPath, err)
 		return false
 	}
@@ -334,7 +334,7 @@ func setupWebhookTo(out io.Writer, ask func(string) string) bool {
 	if th != "" {
 		if _, err := parseSize(th); err == nil {
 			thPath := filepath.Join(dir, "spike_threshold")
-			if err := os.WriteFile(thPath, []byte(th), 0600); err != nil {
+			if err := writeFileAtomic(thPath, []byte(th), 0600); err != nil {
 				saveFailed("spike threshold", thPath, err)
 				return false
 			}

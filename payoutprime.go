@@ -166,7 +166,7 @@ func startPayoutPrimer(token string, announce bool) {
 	if token == "" {
 		return
 	}
-	go func() {
+	go keepRunning("payout refresh", func() {
 		pass := func() {
 			if _, err := primePayoutCache(token); err != nil {
 				fmt.Printf("[payout] prime failed: %v\n", err)
@@ -182,7 +182,7 @@ func startPayoutPrimer(token string, announce bool) {
 		for range ticker.C {
 			pass()
 		}
-	}()
+	})
 }
 
 // primePayoutCacheAsync asks for a refresh without blocking a render: a cold
@@ -198,6 +198,7 @@ func primePayoutCacheAsync(token string) {
 		return
 	}
 	go func() {
+		defer logPanic("payout prime")
 		if _, err := primePayoutCache(token); err != nil {
 			fmt.Printf("[payout] prime failed: %v\n", err)
 		}

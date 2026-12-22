@@ -83,7 +83,7 @@ func fetchSNWallet(token string) (*snWalletEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+bearerToken(token))
 	start := time.Now()
 	client := &http.Client{Timeout: 20 * time.Second}
 	resp, err := client.Do(req)
@@ -104,6 +104,7 @@ func fetchSNWallet(token string) (*snWalletEntry, error) {
 	var out snWalletResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
 		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
+		upstreamFailed("snwallet")
 		return nil, err
 	}
 	sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, nil, time.Now())
@@ -133,6 +134,12 @@ func fetchSNWallet(token string) (*snWalletEntry, error) {
 		rec = best
 	}
 	if rec == nil || rec.ColdkeySS58 == "" {
+		/* remember the answer for the same short window as a failure: an account
+		   without a wallet otherwise costs a request on every page refresh */
+		snWalletCache.mu.Lock()
+		snWalletCache.rec = nil
+		snWalletCache.mu.Unlock()
+		upstreamFailed("snwallet")
 		return nil, fmt.Errorf("no coldkey on the account")
 	}
 	cp := *rec

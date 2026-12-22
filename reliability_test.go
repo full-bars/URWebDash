@@ -357,7 +357,7 @@ func TestReliabilityIsWiredIntoPollerAndServe(t *testing.T) {
 	}
 	s := string(src)
 	run := s[strings.Index(s, "func runPolling()"):strings.Index(s, "func importJSON(")]
-	if !strings.Contains(run, "go runReliabilityPoller(db, token)") {
+	if !strings.Contains(run, "func() { runReliabilityPoller(db, token) }") {
 		t.Error("runPolling must start the reliability poller")
 	}
 	serve := s[strings.Index(s, "func serveHTTP("):strings.Index(s, "func handleWalletStats(")]

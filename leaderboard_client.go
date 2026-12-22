@@ -102,12 +102,13 @@ func (c *leaderboardClient) request(kind, method, path string, body []byte, auth
 	if auth && c.token == "" {
 		return nil, http.StatusUnauthorized
 	}
+	token := bearerToken(c.token)
 	req, err := http.NewRequest(method, c.base+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, http.StatusBadGateway
 	}
 	if auth {
-		req.Header.Set("Authorization", "Bearer "+c.token)
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/json")
@@ -128,7 +129,7 @@ func (c *leaderboardClient) request(kind, method, path string, body []byte, auth
 		return nil, http.StatusBadGateway
 	}
 	// The body is relayed as is for some kinds, so an upstream that echoes the token fails closed.
-	if c.token != "" && bytes.Contains(raw, []byte(c.token)) {
+	if token != "" && bytes.Contains(raw, []byte(token)) {
 		return nil, http.StatusBadGateway
 	}
 	var obj map[string]any

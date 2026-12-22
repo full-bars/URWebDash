@@ -559,6 +559,7 @@ func readJWT() (string, error) {
 		return "", fmt.Errorf("read jwt: %w", err)
 	}
 	cachedJWT = strings.TrimSpace(string(b))
+	liveToken.start(cachedJWT)
 	return cachedJWT, nil
 }
 
@@ -586,7 +587,7 @@ func fetchStats(token string) (*walletStats, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+bearerToken(token))
 	req.Header.Set("Accept", "*/*")
 
 	start := time.Now()
@@ -744,7 +745,7 @@ func fetchPayouts(token string) (*accountResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+bearerToken(token))
 	req.Header.Set("Accept", "*/*")
 
 	start := time.Now()
@@ -782,7 +783,7 @@ func fetchPoints(token string) ([]pointEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+bearerToken(token))
 	req.Header.Set("Accept", "*/*")
 
 	start := time.Now()
@@ -903,13 +904,14 @@ func runPolling() {
 	/* the page reads the price cache without ever starting a fetch, so it has to
 	   be warm before the first visitor or the market strip renders as dashes */
 	go func() {
+		defer logPanic("price warm-up")
 		if doc, _, perr := cachedPrice(); perr != nil {
 			fmt.Printf("[price] initial fetch failed: %v\n", perr)
 		} else {
 			fmt.Printf("[price] warm: alpha $%.4f\n", doc.AlphaUSD)
 		}
 	}()
-	go func() {
+	go keepRunning("price refresh", func() {
 		t := time.NewTicker(10 * time.Minute)
 		defer t.Stop()
 		for range t.C {
@@ -917,7 +919,7 @@ func runPolling() {
 				fmt.Printf("[price] refresh failed: %v\n", err)
 			}
 		}
-	}()
+	})
 
 	db, err := openDB()
 	if err != nil {
@@ -1012,19 +1014,16 @@ func runPolling() {
 	// The served-byte figures are fetched on their own schedule, one poll per
 	// window, so a slow request there can never push the stats poll past the
 	// boundary of its window.
-	go func() {
-		for {
-			if err := pollServed(db, token); err != nil {
-				fmt.Printf("[served] poll: %v\n", err)
-			}
-			_, next := pollWindow(time.Now().UTC(), interval)
-			time.Sleep(max(time.Until(next), time.Second))
-		}
-	}()
+	go keepRunning("served poll", func() {
+		pollForever("[served] poll", func() error { return pollServed(db, token) }, func(now time.Time) time.Time {
+			_, next := pollWindow(now, interval)
+			return next
+		})
+	})
 
 	// The network reliability window is saved on its own timer. It lives in the
 	// poller so a poller-only install keeps the history too; `serve` only reads.
-	go runReliabilityPoller(db, token)
+	go keepRunning("reliability poll", func() { runReliabilityPoller(db, token) })
 
 	// Immediate first poll so the dashboard has data right away.
 	update()
@@ -1047,7 +1046,7 @@ func runPolling() {
 			sleepDur = 0
 		}
 		fmt.Printf("[stats] next poll at %s (in %v)\n", next.Format("15:04:05"), sleepDur.Round(time.Second))
-		time.Sleep(sleepDur)
+		sleepUntil(next)
 	}
 }
 
@@ -1211,34 +1210,41 @@ func serveHTTP(port string) {
 
 	/* the page renders on the server from caches and never starts a fetch for
 	   payouts or price, so both are warmed before the listener opens; without
-	   this the payout table and the market strip paint empty on a cold start */
-	if _, perr := primePayoutCache(token); perr != nil {
-		fmt.Printf("[payout] startup prime failed: %v\n", perr)
-	} else {
+	   this the payout table and the market strip paint empty on a cold start.
+	   The wait is bounded: with the upstreams down, the page still opens and
+	   shows the stored figures while the fetches go on in the background */
+	chainDB = db
+	warmWithin(startupWarmWait, func() {
+		if _, perr := primePayoutCache(token); perr != nil {
+			fmt.Printf("[payout] startup prime failed: %v\n", perr)
+			return
+		}
 		payoutCacheMu.RLock()
 		fmt.Printf("[payout] startup prime: %d payments\n", len(payoutCache))
 		payoutCacheMu.RUnlock()
-	}
+	}, func() {
+		/* every quote is also a point on the price chart, so it is stored as it is
+		   fetched rather than sampled on a second timer that could drift apart */
+		if doc, _, perr := cachedPrice(); perr != nil {
+			fmt.Printf("[price] startup fetch failed: %v\n", perr)
+		} else {
+			fmt.Printf("[price] startup warm: alpha $%.4f\n", doc.AlphaUSD)
+		}
+	})
 	startPayoutPrimer(token, false)
-	chainDB = db
-	/* every quote is also a point on the price chart, so it is stored as it is
-	   fetched rather than sampled on a second timer that could drift apart */
-	if doc, _, perr := cachedPrice(); perr != nil {
-		fmt.Printf("[price] startup fetch failed: %v\n", perr)
-	} else {
-		fmt.Printf("[price] startup warm: alpha $%.4f\n", doc.AlphaUSD)
-	}
 	/* keep live quotes moving on the warm pooled sockets, faster while the
 	   visible Markets page sends heartbeats */
-	go runLivePricePoll()
+	go keepRunning("live price", runLivePricePoll)
 	if marketCapEnabled() {
 		/* the pool document is the only source of the supply figures */
-		go runMarketCapRefresh()
+		go keepRunning("market cap", runMarketCapRefresh)
 	}
 	if chainSamplingEnabled(chainDB) {
 		/* the sampler only runs while this process does: fill what a restart
 		   and an upgrade left out, from the chain's own past state */
-		go runChainBackfillLoop(chainDB, time.Now, func(f string, a ...any) { fmt.Printf(f, a...) })
+		go keepRunning("chain backfill", func() {
+			runChainBackfillLoop(chainDB, time.Now, func(f string, a ...any) { fmt.Printf(f, a...) })
+		})
 	}
 
 	mux := http.NewServeMux()
@@ -1274,7 +1280,7 @@ func serveHTTP(port string) {
 	mux.HandleFunc("/api/dash-data", handleDashData(db, token))
 	/* every range is fetched in the background and served from memory, so a page
 	   load never waits on the price API and never shows an empty chart */
-	go priceHistoryWarmer(db)
+	go keepRunning("price history", func() { priceHistoryWarmer(db) })
 	/* stored gaps are filled on demand: a start and a page load read local
 	   coverage first, and a source is asked only for a missing window */
 	priceFiller := newGapFiller(db, os.Getenv)
@@ -1300,17 +1306,10 @@ func serveHTTP(port string) {
 	/* Epochs move on a seven-day clock, so they are refreshed once an hour
 	   rather than on the 15-minute traffic cadence. The first fetch runs in the
 	   background so a slow coordinator cannot delay startup. */
-	go func() {
-		first := func() error { return pollEpochs(db, token, firstV2Epoch()) }
-		if err := first(); err != nil {
-			fmt.Printf("[epochs] first refresh: %v\n", err)
-		}
-		for range time.Tick(time.Hour) {
-			if err := first(); err != nil {
-				fmt.Printf("[epochs] refresh: %v\n", err)
-			}
-		}
-	}()
+	go keepRunning("epoch refresh", func() {
+		pollForever("[epochs] refresh", func() error { return pollEpochs(db, token, firstV2Epoch()) },
+			func(now time.Time) time.Time { return now.Add(time.Hour) })
+	})
 
 	host := os.Getenv("HOST")
 	if host == "" {
@@ -1328,7 +1327,7 @@ func serveHTTP(port string) {
 		fmt.Printf("\n>>> Dashboard: http://%s:%s  (press Ctrl+C to stop)\n\n", host, port)
 	}
 	handler := dashboardBoundary(mux, mirror)
-	if err := http.ListenAndServe(addr, handler); err != nil {
+	if err := newHTTPServer(addr, handler).ListenAndServe(); err != nil {
 		fmt.Fprintf(os.Stderr, "serve error: %v\n", err)
 		os.Exit(1)
 	}
@@ -1465,11 +1464,16 @@ func handlePayoutStats(token string) http.HandlerFunc {
 		copy(respPayments, cached)
 		estimatedPending := enrichPayoutEstimates(respPayments)
 
+		cachedAt := "" // nothing was read yet
+		if !lastTime.IsZero() {
+			cachedAt = lastTime.Format(time.RFC3339)
+		}
+
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"payments":          respPayments,
 			"count":             len(cached),
-			"cached_at":         lastTime.Format(time.RFC3339),
+			"cached_at":         cachedAt,
 			"last_update":       lastUpd,
 			"fresh":             isFresh,
 			"error":             lastErr,
@@ -1874,7 +1878,7 @@ func syncEnvConfigToVolume() {
 		path := filepath.Join(dir, "discord_webhook")
 		old, err := os.ReadFile(path)
 		if err != nil || strings.TrimSpace(string(old)) != strings.TrimSpace(url) {
-			if err := os.WriteFile(path, []byte(strings.TrimSpace(url)), 0600); err == nil {
+			if err := writeFileAtomic(path, []byte(strings.TrimSpace(url)), 0600); err == nil {
 				fmt.Printf("[config] saved DISCORD_WEBHOOK_URL to %s\n", path)
 			}
 		}
@@ -1884,7 +1888,7 @@ func syncEnvConfigToVolume() {
 		path := filepath.Join(dir, "spike_threshold")
 		old, err := os.ReadFile(path)
 		if err != nil || strings.TrimSpace(string(old)) != strings.TrimSpace(th) {
-			if err := os.WriteFile(path, []byte(strings.TrimSpace(th)), 0600); err == nil {
+			if err := writeFileAtomic(path, []byte(strings.TrimSpace(th)), 0600); err == nil {
 				fmt.Printf("[config] saved SPIKE_THRESHOLD to %s\n", path)
 			}
 		}
@@ -2377,7 +2381,7 @@ func handleWebhook(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, err.Error())
 			return
 		}
-		if err := os.WriteFile(path, []byte(url), 0600); err != nil {
+		if err := writeFileAtomic(path, []byte(url), 0600); err != nil {
 			jsonError(w, err.Error())
 			return
 		}
@@ -2552,7 +2556,7 @@ func handleSpikeThreshold(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, err.Error())
 			return
 		}
-		if err := os.WriteFile(path, []byte(strconv.FormatInt(bytes, 10)), 0600); err != nil {
+		if err := writeFileAtomic(path, []byte(strconv.FormatInt(bytes, 10)), 0600); err != nil {
 			jsonError(w, err.Error())
 			return
 		}
@@ -2626,7 +2630,7 @@ func handleWebhookStyle(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, err.Error())
 			return
 		}
-		if err := os.WriteFile(path, []byte(req.Style+"\n"), 0600); err != nil {
+		if err := writeFileAtomic(path, []byte(req.Style+"\n"), 0600); err != nil {
 			jsonError(w, err.Error())
 			return
 		}

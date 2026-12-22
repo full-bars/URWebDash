@@ -58,7 +58,7 @@ func handleTimezone(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, "could not save")
 			return
 		}
-		if err := os.WriteFile(timezonePath(), []byte(name+"\n"), 0600); err != nil {
+		if err := writeFileAtomic(timezonePath(), []byte(name+"\n"), 0600); err != nil {
 			jsonError(w, "could not save")
 			return
 		}

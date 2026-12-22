@@ -643,7 +643,7 @@ func fetchTradeFlow(db *sql.DB, now time.Time) (bool, error) {
 
 /* startTradeFlowPoller fetches once at start and then on every tick, on its own timer */
 func startTradeFlowPoller(db *sql.DB) {
-	go func() {
+	go keepRunning("trade flow", func() {
 		poll := func() {
 			if _, err := fetchTradeFlow(db, time.Now()); err != nil {
 				fmt.Printf("[trade-flow] fetch failed: %v\n", err)
@@ -658,7 +658,7 @@ func startTradeFlowPoller(db *sql.DB) {
 		for range t.C {
 			poll()
 		}
-	}()
+	})
 }
 
 type tradeFlowPayload struct {

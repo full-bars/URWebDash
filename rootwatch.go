@@ -303,7 +303,7 @@ func (w *rootWatcher) snapshot() rootwatchSnapshot {
 }
 
 func (w *rootWatcher) start(ctx context.Context) {
-	go func() {
+	go keepRunning("rootwatch", func() {
 		w.pollOnce(ctx)
 		t := time.NewTicker(rootwatchPollInterval)
 		defer t.Stop()
@@ -315,7 +315,7 @@ func (w *rootWatcher) start(ctx context.Context) {
 				w.pollOnce(ctx)
 			}
 		}
-	}()
+	})
 }
 
 func (w *rootWatcher) handleAPI(rw http.ResponseWriter, req *http.Request) {
@@ -1261,11 +1261,14 @@ func (a *rootwatchAlerter) loadLocked() error {
 		return err
 	}
 	var m map[string]rootwatchAlertRecord
-	if err := json.Unmarshal(b, &m); err != nil {
-		return err
-	}
-	if m == nil {
-		return errors.New("invalid empty alert store")
+	if err := json.Unmarshal(b, &m); err != nil || m == nil {
+		/* a damaged store would silence root alerts for good: set it aside and
+		   start over, which at worst repeats the alert of the latest epoch */
+		fmt.Printf("[rootwatch] alert store is damaged, starting a new one (old file kept as %s.bad)\n", a.resolvePath())
+		if err := os.Rename(a.resolvePath(), a.resolvePath()+".bad"); err != nil {
+			return err
+		}
+		m = map[string]rootwatchAlertRecord{}
 	}
 	a.store = m
 	a.loaded = true
@@ -1281,11 +1284,7 @@ func (a *rootwatchAlerter) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writeFileAtomic(path, b, 0o600)
 }
 
 func (a *rootwatchAlerter) deliver(msg string) bool {

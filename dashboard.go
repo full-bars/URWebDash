@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -561,34 +562,110 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 			lastPay = ts.UTC().Format("2006-01-02")
 		}
 	}
-	d.Wallet.Scope = "network"
+	d.Wallet = walletLookups.get(token, walletLookupWait, lookupWallet).withStored(d.Wallet)
+	d.Legacy = dashLegacy{Usdc: usdcTotal, Count: legacyCount, Last: lastPay, Network: legacyNetwork(paidChains)}
+	return d, h, pays
+}
+
+// lookupWallet reads the wallet figures: the coldkey from the account API, then
+// its free TAO and its SN25 position from the chain.
+func lookupWallet(token string) dashWallet {
+	var w dashWallet
+	w.Scope = "network"
 	if rec, err := fetchSNWallet(token); err == nil && rec != nil {
-		d.Wallet.Coldkey = rec.ColdkeySS58
+		w.Coldkey = rec.ColdkeySS58
 		if rec.ConsentScope != "" {
-			d.Wallet.Scope = rec.ConsentScope
+			w.Scope = rec.ConsentScope
 		}
 		if rec.FromEpoch > 0 {
-			d.Wallet.FromEpoch = rec.FromEpoch
+			w.FromEpoch = rec.FromEpoch
 		}
 		if rec.ThroughEpoch > 0 {
-			d.Wallet.ThroughEpoch = rec.ThroughEpoch
+			w.ThroughEpoch = rec.ThroughEpoch
 		}
 	} else if err != nil {
 		fmt.Printf("[wallet] sn/wallet failed: %v\n", err)
 	}
-	if bal := fetchBalances(d.Wallet.Coldkey); bal.Known {
-		d.Wallet.TaoFree = bal.TaoFree
-		d.Wallet.BalanceKnown = true
+	if bal := fetchBalances(w.Coldkey); bal.Known {
+		w.TaoFree = bal.TaoFree
+		w.BalanceKnown = true
 	}
 	/* the SN25 position is the number that matters on this subnet, so it is read
 	   independently of the free TAO: either can fail without hiding the other */
-	if a, ok := fetchAlphaStake(d.Wallet.Coldkey); ok {
-		d.Wallet.AlphaStake = a
-		d.Wallet.AlphaKnown = true
-		d.Wallet.Netuid = snNetuid
+	if a, ok := fetchAlphaStake(w.Coldkey); ok {
+		w.AlphaStake = a
+		w.AlphaKnown = true
+		w.Netuid = snNetuid
 	}
-	d.Legacy = dashLegacy{Usdc: usdcTotal, Count: legacyCount, Last: lastPay, Network: legacyNetwork(paidChains)}
-	return d, h, pays
+	return w
+}
+
+// withStored fills what the lookup does not carry from the stored figures.
+func (w dashWallet) withStored(stored dashWallet) dashWallet {
+	w.Payout = stored.Payout
+	if w.FromEpoch == 0 {
+		w.FromEpoch = stored.FromEpoch
+	}
+	if w.ThroughEpoch == 0 {
+		w.ThroughEpoch = stored.ThroughEpoch
+	}
+	return w
+}
+
+// walletLookupWait bounds how long a page read waits for the wallet figures.
+// The lookups go one after another with 20-second timeouts, so a hung upstream
+// would otherwise hold every page past the browser's own deadline.
+const walletLookupWait = 3 * time.Second
+
+// walletLookupState runs one lookup at a time, shared by every reader. A reader
+// that stops waiting gets the last figures, and the lookup goes on for the next.
+type walletLookupState struct {
+	mu     sync.Mutex
+	flight chan struct{}
+	token  string
+	last   dashWallet
+}
+
+var walletLookups walletLookupState
+
+func (s *walletLookupState) get(token string, wait time.Duration, lookup func(string) dashWallet) dashWallet {
+	s.mu.Lock()
+	if s.token != token {
+		s.token, s.last = token, dashWallet{Scope: "network"}
+	}
+	done := s.flight
+	if done == nil {
+		done = make(chan struct{})
+		s.flight = done
+		go func() {
+			defer func() {
+				s.mu.Lock()
+				s.flight = nil
+				s.mu.Unlock()
+				close(done)
+			}()
+			defer logPanic("wallet lookup")
+			w := lookup(token)
+			s.mu.Lock()
+			if s.token == token {
+				s.last = w
+			}
+			s.mu.Unlock()
+		}()
+	}
+	s.mu.Unlock()
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.token != token {
+		return dashWallet{Scope: "network"}
+	}
+	return s.last
 }
 
 // round2 keeps a display figure at two decimals so a template that prints it

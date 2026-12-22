@@ -150,7 +150,7 @@ func (c *updateChecker) start() {
 	if _, ok := parseUpdateVersion(c.result.Current); !ok {
 		return
 	}
-	go func() {
+	go keepRunning("update check", func() {
 		time.Sleep(30 * time.Second)
 		failures := 0
 		for {
@@ -168,7 +168,7 @@ func (c *updateChecker) start() {
 			}
 			time.Sleep(delay)
 		}
-	}()
+	})
 }
 func (c *updateChecker) handle(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {

@@ -98,7 +98,14 @@ func TestRootwatchStoreLoadAndSaveRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	a := newRootwatchAlerter(path, func(string) bool { calls++; return true })
+	a := newRootwatchAlerter(path, func(string) bool {
+		calls++
+		// a directory in the way, made after the load, forces a save failure
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		return true
+	})
 	snap := missedReviewSnapshot()
 	a.handleSnapshot(snap)
 	if a.loaded || calls != 0 {
@@ -107,15 +114,11 @@ func TestRootwatchStoreLoadAndSaveRetry(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	// A directory at the temporary save path forces a deterministic save failure.
-	if err := os.Mkdir(path+".tmp", 0700); err != nil {
-		t.Fatal(err)
-	}
 	a.handleSnapshot(snap)
 	if calls != 1 || !a.dirty {
 		t.Fatal("failed save must remain pending")
 	}
-	if err := os.Remove(path + ".tmp"); err != nil {
+	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
 	a.handleSnapshot(snap)

@@ -951,6 +951,7 @@ func (f *gapFiller) kick(now time.Time, force bool) bool {
 	f.mu.Unlock()
 	go func() {
 		defer func() { f.mu.Lock(); f.running = false; f.mu.Unlock() }()
+		defer logPanic("price gap fill")
 		f.run()
 	}()
 	return true

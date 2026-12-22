@@ -545,8 +545,19 @@ func loadPriceRaw(force bool) (priceDoc, time.Duration, error) {
 	}
 	priceCache.refreshing = true
 	priceCache.mu.Unlock()
+	/* a panic in the fetch must not leave the refresh marked as running: no
+	   later call would ever fetch a price again */
+	fetched := false
+	defer func() {
+		if !fetched {
+			priceCache.mu.Lock()
+			priceCache.refreshing = false
+			priceCache.mu.Unlock()
+		}
+	}()
 
 	doc, err := fetchPrice()
+	fetched = true
 
 	priceCache.mu.Lock()
 	defer priceCache.mu.Unlock()
