@@ -1,0 +1,45 @@
+name: Dash/POSIX Compatibility
+
+# /bin/sh is dash on Debian and Ubuntu, and bash on some developer machines.
+# A test stub or script that only works under bash passes locally and fails for
+# users. This runs the #!/bin/sh scripts and the shell-stub tests under dash.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: dash-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  dash-compat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: /bin/sh must be dash
+        run: |
+          sh=$(readlink -f /bin/sh)
+          echo "/bin/sh -> $sh"
+          case "$sh" in */dash) ;; *) echo "::error::/bin/sh is not dash, this check would prove nothing"; exit 1 ;; esac
+      - name: Every #!/bin/sh script parses under dash
+        run: |
+          status=0
+          for f in $(git ls-files '*.sh'); do
+            [ "$(head -n 1 "$f")" = "#!/bin/sh" ] || continue
+            echo "dash -n $f"
+            dash -n "$f" || status=1
+          done
+          exit $status
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Shell-stub tests under dash
+        run: go test -v -count=1 -run 'Installer|SuperviseBoth|SystemdCommand|SelfUpdate' .
