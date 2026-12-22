@@ -421,6 +421,11 @@ func setupInstallServices() {
 		fatal("%v", err)
 	}
 
+	home, err := homeOf(user)
+	if err != nil || home == "" {
+		fatal("cannot resolve home for user %q: %v", user, err)
+	}
+
 	units := serviceUnits(user, binPath)
 	for name, body := range units {
 		path := filepath.Join("/etc/systemd/system", name)
@@ -436,10 +441,6 @@ func setupInstallServices() {
 		fatal("daemon-reload: %v", err)
 	}
 
-	home, err := homeOf(user)
-	if err != nil || home == "" {
-		fatal("cannot resolve home for user %q: %v", user, err)
-	}
 	jwt := filepath.Join(home, ".urnetwork", "jwt")
 	start := "start"
 	if b, err := os.ReadFile(jwt); err != nil || len(strings.TrimSpace(string(b))) == 0 {

@@ -18,7 +18,7 @@ func TestInstallerCleansStagingBeforeSetup(t *testing.T) {
 	}
 	scripts := map[string]string{
 		"curl": "#!/bin/sh\nexit 0\n",
-		"tar":  "#!/bin/sh\nwhile [ \"$1\" != -C ]; do shift; done\nprintf '#!/bin/sh\\n[ -z \\\"$(ls -A \\\"$TMPDIR\\\")\\\" ]\\n' > \"$2/urwebdash\"\n",
+		"tar":  "#!/bin/sh\nwhile [ \"$1\" != -C ]; do shift; done\nprintf '#!/bin/sh\\n[ -z \"$(ls -A \"$TMPDIR\")\" ]\\n' > \"$2/urwebdash\"\n",
 	}
 	for name, body := range scripts {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0755); err != nil {

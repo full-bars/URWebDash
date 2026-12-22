@@ -3024,6 +3024,9 @@ async function refreshPayoutData(){
     if(typeof renderPayoutRows==='function') renderPayoutRows();
   }catch(_){
     /* a failed or timed-out read leaves the last good rows in place, as before */
+    showPayoutStale('');
+    /* the first failure stays due for the next tick or focus; repeats back off */
+    if(payoutFailures>0) payoutRetryAfterFailure(); else payoutFailures=1;
   }finally{
     clearTimeout(timer);
     payoutPolling=false;

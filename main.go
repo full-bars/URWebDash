@@ -1564,7 +1564,8 @@ func handleRefreshPayout(token string) http.HandlerFunc {
 		points := applyPoints(resp.AccountPayments, entries)
 		payments := resp.AccountPayments
 		if storePayoutCache(payments, points, perr == nil, started) {
-			syncPayoutNotifyStore(resp.AccountPayments, true)
+			// only the poller announces: two processes would send the same alert
+			syncPayoutNotifyStore(resp.AccountPayments, false)
 		} else {
 			/* a fetch that began earlier landed after a newer one: answer with
 			   the newer list rather than replacing it with older payments */
