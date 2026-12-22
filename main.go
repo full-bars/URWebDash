@@ -1611,11 +1611,7 @@ func saveNotifyStore() error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writeFileAtomic(path, b, 0o600)
 }
 
 // syncPayoutNotifyStore diffs the fresh /account/payments list against the
@@ -1644,6 +1640,11 @@ func syncPayoutNotifyStore(fresh []payoutRecord) {
 // payoutSinceKey marks a store that was started on a confirmed empty history.
 // Its TxHash field holds that time.
 const payoutSinceKey = "_since"
+
+// payoutPollerKey marks a store the poller keeps up to date. Before v0.0.38 the
+// store was written once and never moved on, so a store without the mark is as
+// old as the install: announcing from it would replay every payout since.
+const payoutPollerKey = "_poller"
 
 type payoutAlert struct {
 	id    string
@@ -1719,15 +1720,18 @@ func collectPayoutAlerts(fresh []payoutRecord) (due []payoutAlert) {
 				notifyStoreSeeded = false
 			} else {
 				notifyStore = store
-				notifyStoreSeeded = true
+				_, notifyStoreSeeded = store[payoutPollerKey]
+				if !notifyStoreSeeded {
+					fmt.Println("[webhook] notify store: written before v0.0.38, taking the current payouts as known")
+				}
 			}
 		case os.IsNotExist(err):
 			notifyStore = map[string]notifyRecord{}
 			notifyStoreSeeded = false
 		default:
-			fmt.Printf("[webhook] notify store read error: %v (will re-seed)\n", err)
-			notifyStore = map[string]notifyRecord{}
-			notifyStoreSeeded = false
+			// the history may be intact: a new baseline now would overwrite it
+			fmt.Printf("[webhook] notify store read error: %v (will retry)\n", err)
+			return nil
 		}
 	}
 
@@ -1748,11 +1752,19 @@ func collectPayoutAlerts(fresh []payoutRecord) (due []payoutAlert) {
 			// nothing to replay later: whatever is created after now is new
 			notifyStore[payoutSinceKey] = notifyRecord{TxHash: time.Now().UTC().Format(time.RFC3339)}
 			seeded++
+		} else if seeded == 0 {
+			// payments are booked but none is sent yet: the oldest one is the
+			// first that can still be announced
+			if first, ok := oldestCreateTime(fresh); ok {
+				notifyStore[payoutSinceKey] = notifyRecord{TxHash: first.UTC().Format(time.RFC3339)}
+				seeded++
+			}
 		}
 		if seeded == 0 {
 			fmt.Println("[webhook] notify store: cold-start fetch had no payouts, not seeding yet")
 			return nil
 		}
+		notifyStore[payoutPollerKey] = notifyRecord{}
 		if err := saveNotifyStore(); err != nil {
 			fmt.Printf("[webhook] notify store save error: %v (will retry seed)\n", err)
 			return nil
@@ -1797,6 +1809,22 @@ func collectPayoutAlerts(fresh []payoutRecord) (due []payoutAlert) {
 		}
 	}
 	return due
+}
+
+// oldestCreateTime returns the earliest create time, and false when any
+// payment lacks a readable one.
+func oldestCreateTime(payments []payoutRecord) (time.Time, bool) {
+	var oldest time.Time
+	for _, p := range payments {
+		t, err := time.Parse(time.RFC3339, p.CreateTime)
+		if err != nil {
+			return time.Time{}, false
+		}
+		if oldest.IsZero() || t.Before(oldest) {
+			oldest = t
+		}
+	}
+	return oldest, !oldest.IsZero()
 }
 
 func jsonError(w http.ResponseWriter, msg string) {
