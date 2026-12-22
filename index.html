@@ -2994,7 +2994,7 @@ function showPayoutStale(since){
   const el=typeof document!=='undefined'?document.getElementById('pay-stale'):null;
   if(!el) return;
   el.hidden=since===null;
-  if(since!==null) el.textContent='The last payout read failed. Showing figures from '+(since||'an earlier read')+'.';
+  if(since!==null) el.textContent='The last payout read failed.'+(since?' Showing figures from '+since+'.':'');
 }
 function payoutDue(now){ if(payoutRetryAt) return (now||Date.now())>=payoutRetryAt; return !payoutReadAt || (now||Date.now())-payoutReadAt>=300000; }
 async function refreshPayoutData(){
