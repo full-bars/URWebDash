@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -191,7 +192,8 @@ func (f *tokenFollower) get(token string, now time.Time) string {
 	if err != nil || got == "" || got == f.current || got == f.refused {
 		return f.current
 	}
-	if !sameAccount(f.first, got) {
+	// a file caught half written still decodes its claims
+	if !sameAccount(f.first, got) || len(signature(got)) < len(signature(f.first)) {
 		f.refused = got
 		fmt.Println("[auth] the token file changed to another account, or cannot be read as a token. Restart URWebDash to use it.")
 		return f.current
@@ -199,6 +201,10 @@ func (f *tokenFollower) get(token string, now time.Time) string {
 	f.current, f.refused = got, ""
 	fmt.Println("[auth] the token file changed, using the new token")
 	return f.current
+}
+
+func signature(token string) string {
+	return token[strings.LastIndex(token, ".")+1:]
 }
 
 // sameAccount tells whether two tokens name the same user and network. A token
@@ -275,7 +281,12 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		return os.WriteFile(path, data, perm)
+		// only a mount point cannot be renamed over; anything else, such as
+		// a full disk, must leave the old content alone
+		if errors.Is(err, syscall.EBUSY) || errors.Is(err, syscall.EXDEV) {
+			return os.WriteFile(path, data, perm)
+		}
+		return err
 	}
 	return nil
 }

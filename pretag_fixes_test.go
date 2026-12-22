@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -76,5 +77,36 @@ func TestServicesAreEnabledAtBoot(t *testing.T) {
 		if strings.Join(got, " ") != want {
 			t.Fatalf("token=%v: %v", hasToken, got)
 		}
+	}
+}
+
+func TestShortUpgradeAnswerDoesNotReplay(t *testing.T) {
+	sent := captureAlerts(t, nil)
+	all := notifyTestPayouts()
+	syncPayoutNotifyStore(nil)
+	syncPayoutNotifyStore(all)
+	if len(*sent) != 0 {
+		t.Fatalf("history replayed after an empty first answer: %v", *sent)
+	}
+}
+
+func TestDamagedAlertStoreIsSetAside(t *testing.T) {
+	sent := captureAlerts(t, nil)
+	if err := os.WriteFile(notifyStoreFile(), []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	syncPayoutNotifyStore(notifyTestPayouts())
+	if _, err := os.Stat(notifyStoreFile() + ".bad"); err != nil || len(*sent) != 0 {
+		t.Fatalf("damaged store: %v %v", err, *sent)
+	}
+}
+
+func TestDuplicateRowAlertsOnce(t *testing.T) {
+	sent := captureAlerts(t, nil)
+	syncPayoutNotifyStore(nil)
+	p := payoutRecord{PaymentID: "d", TxHash: "d", CreateTime: time.Now().UTC().Format(time.RFC3339)}
+	syncPayoutNotifyStore([]payoutRecord{p, p})
+	if len(*sent) != 1 {
+		t.Fatalf("want one alert, got %v", *sent)
 	}
 }

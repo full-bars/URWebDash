@@ -785,9 +785,10 @@ func resetNotifyStore(t *testing.T, storePath string) {
 }
 
 func notifyTestPayouts() []payoutRecord {
+	// real payments carry a create time; these are older than any store
 	return []payoutRecord{
-		{PaymentID: "pay-1", TxHash: "tx-1111111111111111111111111111111111111111111111111111111111111111", TokenAmount: 12.34, PayoutByteCount: 5000000000, Completed: true, Blockchain: "solana"},
-		{PaymentID: "pay-2", TxHash: "tx-2222222222222222222222222222222222222222222222222222222222222222", TokenAmount: 5.00, PayoutByteCount: 2000000000, Completed: false, Blockchain: "solana"},
+		{PaymentID: "pay-1", TxHash: "tx-1111111111111111111111111111111111111111111111111111111111111111", TokenAmount: 12.34, PayoutByteCount: 5000000000, Completed: true, Blockchain: "solana", CreateTime: "2020-01-01T00:00:00Z"},
+		{PaymentID: "pay-2", TxHash: "tx-2222222222222222222222222222222222222222222222222222222222222222", TokenAmount: 5.00, PayoutByteCount: 2000000000, Completed: false, Blockchain: "solana", CreateTime: "2020-01-01T00:00:00Z"},
 	}
 }
 
@@ -987,9 +988,6 @@ func TestNotifyStoreIgnoresNoTxHash(t *testing.T) {
 	syncPayoutNotifyStore(noTx)
 	if len(sent) != 0 {
 		t.Fatalf("no-tx_hash payments notified: %v", sent)
-	}
-	if _, err := os.Stat(storePath); !os.IsNotExist(err) {
-		t.Fatalf("no-tx_hash payments wrote a seed file")
 	}
 
 	// Mix: only the tx-hashed one seeds; the no-tx one is ignored.
