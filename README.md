@@ -36,8 +36,8 @@ Self-hosted wallet and payout stats dashboard for [URnetwork](https://ur.io) pro
 - Trade mix: buy and sell transaction counts per rolling pool window, stored about once a minute in SQLite (`GET /api/trade-flow`), with a chart of the stored snapshots on the Markets page
 - Price sources: the price archive keeps bittensor.ai, Taostats and GeckoTerminal intervals side by side and labels each row with its source. The two keyed sources are optional and use this install's own keys (see [Price sources and API keys](#price-sources-and-api-keys)). Markets adds a 90-day range in 4-hour intervals
 - Live quote from the chain (`bittensor-rpc`): the dashboard keeps two WebSockets open to distinct public Bittensor RPC endpoints and alternates reads of the runtime's SN25 alpha price in TAO, converted to USD with the CoinGecko TAO rate. It polls every 30 seconds while idle and every 5 seconds while Markets is visible. Endpoints are ranked by health and cached `system_health` latency. When either endpoint fails or is rate limited, the other answers on the same refresh, and a replacement connects in the background. A rate-limited endpoint rests for its `Retry-After`, else 60 seconds, and a failing one for 5 minutes. When no endpoint answers, the GeckoTerminal quote is used. Each quote is drawn as a live tail after the last stored interval and is not stored as a candle. The quote readout and the Markets CSV name the endpoint, for example `Source: bittensor-rpc (openTensor archive)` or `Source: taostats-rpc`. `PRICE_RPC=off` turns it off
-- Optional Discord notifications on new/completed payments and traffic spikes — configured from the dashboard's 🔔 Webhook section or the `DISCORD_WEBHOOK_URL` env var
-- Configurable webhook notification layouts (10 formats, defaulting to an iOS-safe Discord rich embed) persisted via `GET/POST /api/webhook-style` or the `WEBHOOK_STYLE` env var
+- Optional Discord notifications on new/completed payments and traffic spikes — configured from the dashboard's 🔔 Webhook section or the `DISCORD_WEBHOOK_URL` env var. The poller (`urwebdash run`) sends payout alerts and tries a failed send again, up to five times
+- Configurable webhook notification layouts (10 formats, defaulting to an iOS-safe Discord rich embed) persisted via `GET/POST /api/webhook-style` or the `WEBHOOK_STYLE` env var. Choosing a style on the Webhook page previews it; **Use this style** applies it
 - Live block progression: the active theme card (blocks done, remaining blocks, epoch percentage) advances on every 12-second chain block without a page refresh
 - Real-time dashboard poller (`GET /api/dash-data`) returning live epoch geometry, wallet balances, all-time points, alpha status, prices, and traffic metrics; the frontend polls every 15 seconds to sync open tabs
 - Dynamic price trend percentage on the Bittensor price chart that recalculates per active timeframe (1H, 24H, 7D, 30D)
@@ -45,7 +45,8 @@ Self-hosted wallet and payout stats dashboard for [URnetwork](https://ur.io) pro
 - Dynamic data stats header: live row counts, date ranges, and polling timestamps instead of a hardcoded snapshot
 - Dynamic epoch subtitle showing the live epoch number and completion percentage
 - Synchronized manual Refresh button that refreshes epoch data, dashboard data, and traffic stats together
-- Auto-refresh: dashboard data every 15s, payout stats every 5m
+- Auto-refresh: dashboard data every 15s, payout stats every 5m. A failed payout read says so, keeps the last figures and is retried sooner
+- Payments show as Completed, Pending or Canceled. A canceled payment is not counted as pending money, and an unknown amount shows a dash
 
 ## Install
 
@@ -59,7 +60,7 @@ The installer downloads the binary and runs `urwebdash setup` as your regular us
 
 1. Prompts for an [auth code](https://ur.io), but only if you have no session token yet.
 2. Optionally asks for a Discord webhook URL and a traffic spike threshold. You can also add or change the webhook later in the dashboard under 🔔 Webhook.
-3. Auto-starts the poller and dashboard, and adds `~/.local/bin` to your PATH in your shell rc.
+3. Auto-starts the poller and dashboard, and adds `~/.local/bin` to your PATH in your shell rc. If either one exits, the other is stopped too.
 
 When it finishes it starts the dashboard and prints the URL. The first poll happens immediately, so charts populate right away. The dashboard binds loopback only; for remote access see [Hosting options](#hosting-options).
 
@@ -92,7 +93,7 @@ By default `urwebdash setup` runs the poller and dashboard directly under your u
 sudo ~/.local/bin/urwebdash setup --install-services
 ```
 
-Use the full path. Sudo does not see `~/.local/bin`.
+Use the full path. Sudo does not see `~/.local/bin`. The services run the binary you invoked, so its path must not contain spaces or special characters.
 
 This installs two units, `urwebdash-run.service` (poller) and `urwebdash-serve.service` (dashboard), managed the normal way:
 
