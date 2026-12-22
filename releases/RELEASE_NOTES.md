@@ -8,10 +8,12 @@ This release fixes payout figures, alerts, page refresh and setup problems that 
 - A stalled or failed read no longer freezes the dashboard or passes old payout figures as current.
 - A manual start stops both processes when one of them exits.
 - Installed services start at boot and run the binary that installed them. A reinstall restarts them. The installer removes its temporary files.
+- The dashboard recovers from more failures on its own. It picks up a renewed session token, retries failed polls sooner, restarts a stopped poller in Docker, and opens within 10 seconds when the upstream services hang.
 
 ### Upgrade notes
 
 - Payout alerts come from the poller (`urwebdash run`). If you run only the dashboard, you get no payout alerts.
+- The first start of this version takes the current payouts as known. Only later payouts send an alert.
 
 # v0.0.37
 

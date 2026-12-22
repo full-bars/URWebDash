@@ -27,6 +27,15 @@ All notable changes. Format loosely follows Keep a Changelog.
 - A payout read that is still in progress does not count as current.
 - A missing chain shows a dash, not SOL.
 - The Webhook page says when `WEBHOOK_STYLE` overrides the saved style.
+- The first start after an update does not announce old payouts again.
+- A renewed session token is used without a restart when it is for the same account. A token for another account still needs a restart.
+- The Docker container starts the poller again when it stops.
+- A failed served-bytes or epoch poll is tried again after 1, 2, 4, 8 and then every 15 minutes, not at the next full interval.
+- An error in one background job no longer ends the whole process.
+- The page opens within 10 seconds when the upstream services hang, and a hung wallet read holds it for at most 3 seconds.
+- The live price recovers when an RPC endpoint reported a block far ahead of the chain.
+- A source that asks for a very long wait is asked again after at most 6 hours.
+- A full disk or a power loss no longer empties the token, webhook and alert files. A damaged root alert file is set aside as `.bad`.
 
 ### Changed
 
