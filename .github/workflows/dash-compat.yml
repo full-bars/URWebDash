@@ -42,4 +42,4 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Shell-stub tests under dash
-        run: go test -v -count=1 -run 'Installer|SuperviseBoth|SystemdCommand|SelfUpdate' .
+        run: go test -v -count=1 -run 'Installer|Entrypoint|SuperviseBoth|SystemdCommand|SelfUpdate' .

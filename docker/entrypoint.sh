@@ -71,7 +71,13 @@ fi
 #   docker run ... urwebdash serve 3001   # dashboard only (foreground)
 if [ "$#" -eq 0 ] || [ "$*" = "urwebdash serve" ] || [ "$*" = "urwebdash serve 3001" ]; then
   echo "[entrypoint] starting poller (background) + dashboard"
-  urwebdash run &
+  # Restart the poller when it stops. The container only watches the dashboard,
+  # so without this a dead poller would leave it serving old figures for good.
+  while :; do
+    urwebdash run || true
+    echo "[entrypoint] poller stopped, starting it again in 30 seconds" >&2
+    sleep 30
+  done &
   # Give the poller a moment to create/init the SQLite DB so serve does not
   # race it on first boot (SQLITE_BUSY on a brand-new database file).
   sleep 3
