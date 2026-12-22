@@ -35,6 +35,21 @@ const (
 	restRetryFloor = 30 * time.Second
 )
 
+/*
+maxRetryHint caps the wait a server may ask for. A cooldown lives as long as the
+process, so a wrong hint (a date years ahead, a number that overflows) would
+otherwise park a source until someone restarts the app.
+*/
+const maxRetryHint = 6 * time.Hour
+
+/* retrySeconds turns a hint in seconds into a wait of at most maxRetryHint */
+func retrySeconds(n float64) time.Duration {
+	if n >= maxRetryHint.Seconds() {
+		return maxRetryHint
+	}
+	return time.Duration(n * float64(time.Second))
+}
+
 /* restCooldown keeps a retry hint honest: never shorter than one rate window */
 func restCooldown(d time.Duration) time.Duration {
 	if d < restRetryFloor {
@@ -94,11 +109,11 @@ func retryAfterValue(v string, now time.Time) (time.Duration, bool) {
 		return 0, false
 	}
 	if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-		return time.Duration(n) * time.Second, true
+		return retrySeconds(float64(n)), true
 	}
 	if t, err := http.ParseTime(v); err == nil {
 		if t.After(now) {
-			return t.Sub(now), true
+			return min(t.Sub(now), maxRetryHint), true
 		}
 		return 0, true
 	}
@@ -141,10 +156,10 @@ func jsonRateLimit(body []byte) (limited bool, retry time.Duration, hasRetry boo
 					}
 				case "retry_after", "retryafter", "retry-after", "retry_after_seconds":
 					if n, ok := val.(float64); ok && n >= 0 {
-						retry, hasRetry = time.Duration(n*float64(time.Second)), true
+						retry, hasRetry = retrySeconds(n), true
 					} else if s, ok := val.(string); ok {
 						if n, err := strconv.ParseFloat(s, 64); err == nil && n >= 0 {
-							retry, hasRetry = time.Duration(n*float64(time.Second)), true
+							retry, hasRetry = retrySeconds(n), true
 						}
 					}
 				}

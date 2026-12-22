@@ -28,6 +28,13 @@ var (
 
 const rpcPoolSize = 2
 
+/*
+rpcHeldMax is how long the last accepted block outranks a lower one. An endpoint
+that once reported a block far ahead of the chain would otherwise freeze the live
+price until a restart. Past this age the quote on offer is the newer observation.
+*/
+const rpcHeldMax = 10 * time.Minute
+
 type poolSlot struct {
 	ep   rpcEndpoint
 	conn rpcConn
@@ -622,6 +629,10 @@ acceptQuote records a served quote under the block rule: a block older than
 func (p *rpcPool) acceptQuote(q rpcQuote) (ok, reorg bool, behind int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.haveQuote && q.Block < p.lastBlock && p.now().Sub(p.lastQuoteAt) >= rpcHeldMax {
+		p.logf("[price] rpc pool: no endpoint reached block %d for %s, going on from block %d", p.lastBlock, rpcHeldMax, q.Block)
+		p.haveQuote, p.hashFixes = false, 0
+	}
 	if p.haveQuote {
 		if q.Block < p.lastBlock {
 			return false, false, p.lastBlock
