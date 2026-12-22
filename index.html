@@ -2991,11 +2991,11 @@ function payoutRetryAfterFailure(){
   payoutFailures++;
   payoutRetryAt=Date.now()+wait;
 }
-function showPayoutStale(since){
+function showPayoutStale(since,reading){
   const el=typeof document!=='undefined'?document.getElementById('pay-stale'):null;
   if(!el) return;
   el.hidden=since===null;
-  if(since!==null) el.textContent='The last payout read failed.'+(since?' Showing figures from '+since+'.':'');
+  if(since!==null) el.textContent=(reading?'A new payout read is in progress.':'The last payout read failed.')+(since?' Showing figures from '+since+'.':'');
 }
 function payoutDue(now){ if(payoutRetryAt) return (now||Date.now())>=payoutRetryAt; return !payoutReadAt || (now||Date.now())-payoutReadAt>=300000; }
 async function refreshPayoutData(){
@@ -3015,7 +3015,7 @@ async function refreshPayoutData(){
     if(!d||!Array.isArray(d.payments)) throw new Error('invalid payout data');
     /* an error beside cached rows: keep the rows, say how old they are, retry sooner */
     const old=d.error||d.fresh===false;
-    showPayoutStale(old?d.last_update||d.cached_at||'':null);
+    showPayoutStale(old?d.last_update||d.cached_at||'':null,!d.error);
     if(d.error){ payoutRetryAfterFailure(); if(!d.payments.length) return; }
     /* another fetch is still running: stay due and keep the rows */
     else if(d.fresh===false){ if(!d.payments.length) return; }
