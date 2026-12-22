@@ -14,7 +14,7 @@ func TestPayoutRefreshWiring(t *testing.T) {
 		"let payoutPolling=false, payoutSig=null, payoutReadAt=0;",
 		"async function refreshPayoutData(){",
 		"if(payoutPolling) return;",
-		"setInterval(()=>{ if(!document.hidden&&payoutDue()) refreshPayoutData(); }, 300000);",
+		"setInterval(()=>{ if(!document.hidden&&payoutDue()) refreshPayoutData(); }, 30000);",
 		"document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&payoutDue()) refreshPayoutData(); });",
 		"if(!PAY||!PAY.length) refreshPayoutData();",
 		"await refreshPayoutData();",

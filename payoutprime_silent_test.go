@@ -16,10 +16,10 @@ func TestPrimeDoesNotNotify(t *testing.T) {
 	resetPayoutState(t)
 	dir := t.TempDir()
 
-	oldSend := notifySend
+	oldSend := payoutSend
 	var sent []string
-	notifySend = func(content string) { sent = append(sent, content) }
-	defer func() { notifySend = oldSend }()
+	payoutSend = func(content string) error { sent = append(sent, content); return nil }
+	defer func() { payoutSend = oldSend }()
 
 	fixture := filepath.Join(dir, "payouts.json")
 	body := `{"account_payments":[{"payment_id":"p1","tx_hash":"hash-one","completed":true,"token_amount":13.25}]}`

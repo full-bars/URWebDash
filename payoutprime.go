@@ -153,20 +153,45 @@ func storePayoutCache(payments []payoutRecord, points float64, pointsOK bool, st
 
 // startPayoutPrimer keeps the cache warm for as long as the server runs. The
 // first refresh happens immediately so the first visitor sees data.
-func startPayoutPrimer(token string) {
+// announcePayouts compares the cached payments with the notification store and
+// sends what changed. Only the poller process calls it: page reads stay silent.
+func announcePayouts() {
+	if strings.TrimSpace(os.Getenv("PAYOUT_FIXTURE_FILE")) != "" {
+		return
+	}
+	payoutCacheMu.RLock()
+	payments := append([]payoutRecord(nil), payoutCache...)
+	failed := payoutLastError != ""
+	payoutCacheMu.RUnlock()
+	if failed || len(payments) == 0 {
+		return
+	}
+	// read the store again: the dashboard process writes it too
+	notifyStoreMu.Lock()
+	notifyStore = nil
+	notifyStoreMu.Unlock()
+	syncPayoutNotifyStore(payments, true)
+}
+
+func startPayoutPrimer(token string, announce bool) {
 	if token == "" {
 		return
 	}
 	go func() {
-		if _, err := primePayoutCache(token); err != nil {
-			fmt.Printf("[payout] prime failed: %v\n", err)
+		pass := func() {
+			if _, err := primePayoutCache(token); err != nil {
+				fmt.Printf("[payout] prime failed: %v\n", err)
+				return
+			}
+			if announce {
+				announcePayouts()
+			}
 		}
+		pass()
 		ticker := time.NewTicker(10 * time.Minute)
 		defer ticker.Stop()
 		for range ticker.C {
-			if _, err := primePayoutCache(token); err != nil {
-				fmt.Printf("[payout] prime failed: %v\n", err)
-			}
+			pass()
 		}
 	}()
 }

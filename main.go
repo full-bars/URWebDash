@@ -64,6 +64,52 @@ type payoutRecord struct {
 	Blockchain      string   `json:"blockchain"`
 	TokenType       string   `json:"token_type"`
 	EstimatedAmount *float64 `json:"estimated_amount,omitempty"`
+	// AmountUnknown is set when the coordinator sent no token amount. It keeps
+	// an unknown amount apart from a real zero.
+	AmountUnknown bool `json:"-"`
+}
+
+// UnmarshalJSON records whether token_amount was present and not null.
+func (p *payoutRecord) UnmarshalJSON(b []byte) error {
+	type plain payoutRecord
+	in := struct {
+		*plain
+		TokenAmount *float64 `json:"token_amount"`
+	}{plain: (*plain)(p)}
+	if err := json.Unmarshal(b, &in); err != nil {
+		return err
+	}
+	p.TokenAmount, p.AmountUnknown = 0, in.TokenAmount == nil
+	if in.TokenAmount != nil {
+		p.TokenAmount = *in.TokenAmount
+	}
+	return nil
+}
+
+// MarshalJSON writes an unknown token amount as null.
+func (p payoutRecord) MarshalJSON() ([]byte, error) {
+	type plain payoutRecord
+	out := struct {
+		plain
+		TokenAmount *float64 `json:"token_amount"`
+	}{plain: plain(p), TokenAmount: p.knownAmount()}
+	return json.Marshal(out)
+}
+
+func (p payoutRecord) knownAmount() *float64 {
+	if p.AmountUnknown {
+		return nil
+	}
+	v := p.TokenAmount
+	return &v
+}
+
+// amountText formats the token amount for an alert.
+func (p payoutRecord) amountText() string {
+	if p.AmountUnknown {
+		return "unknown"
+	}
+	return fmt.Sprintf("$%.2f", p.TokenAmount)
 }
 
 type accountResponse struct {
@@ -117,6 +163,7 @@ var (
 	notifyStorePath   string
 	notifyStoreSeeded bool
 	notifySend        = sendDiscordNotification // test hook
+	payoutSend        = deliverPayoutAlert      // test hook
 )
 
 type notifyRecord struct {
@@ -783,7 +830,7 @@ func settlementFee(payments []payoutRecord) float64 {
 	}
 	var samples []sample
 	for _, p := range payments {
-		if p.TokenAmount <= 0 || p.PayoutNanoCents <= 0 || p.PaymentTime == "" {
+		if !p.Completed || p.Canceled || p.TokenAmount <= 0 || p.PayoutNanoCents <= 0 || p.PaymentTime == "" {
 			continue
 		}
 		t, err := time.Parse(time.RFC3339Nano, p.PaymentTime)
@@ -814,7 +861,7 @@ func settlementFee(payments []payoutRecord) float64 {
 // not been paid yet: the gross booked amount minus the typical fee. Returns
 // nil when the payment already has a token amount or no booked amount exists.
 func estimateFor(p payoutRecord, fee float64) *float64 {
-	if p.TokenAmount > 0 || p.PayoutNanoCents <= 0 {
+	if p.Completed || p.Canceled || p.TokenAmount > 0 || p.PayoutNanoCents <= 0 {
 		return nil
 	}
 	est := p.PayoutNanoCents/1e9 - fee
@@ -851,12 +898,7 @@ func runPolling() {
 	   payout cache has to be kept warm by the process itself. This runs in the
 	   background: a slow upstream prime must never delay the first stats poll
 	   past its window boundary, because that window is then lost for good. */
-	go func() {
-		if _, perr := primePayoutCache(token); perr != nil {
-			fmt.Printf("[payout] initial prime failed: %v\n", perr)
-		}
-	}()
-	go startPayoutPrimer(token)
+	startPayoutPrimer(token, true)
 
 	/* the page reads the price cache without ever starting a fetch, so it has to
 	   be warm before the first visitor or the market strip renders as dashes */
@@ -1177,7 +1219,7 @@ func serveHTTP(port string) {
 		fmt.Printf("[payout] startup prime: %d payments\n", len(payoutCache))
 		payoutCacheMu.RUnlock()
 	}
-	startPayoutPrimer(token)
+	startPayoutPrimer(token, false)
 	chainDB = db
 	/* every quote is also a point on the price chart, so it is stored as it is
 	   fetched rather than sampled on a second timer that could drift apart */
@@ -1281,7 +1323,7 @@ func serveHTTP(port string) {
 	addr := net.JoinHostPort(host, port)
 	fmt.Printf("[serve] listening on %s\n", addr)
 	if host == "127.0.0.1" || host == "localhost" {
-		fmt.Println("\n>>> Dashboard: http://127.0.0.1:3001  (press Ctrl+C to stop)")
+		fmt.Printf("\n>>> Dashboard: http://%s  (press Ctrl+C to stop)\n", addr)
 	} else {
 		fmt.Printf("\n>>> Dashboard: http://%s:%s  (press Ctrl+C to stop)\n\n", host, port)
 	}
@@ -1595,6 +1637,71 @@ func saveNotifyStore() error {
 // theoretically overwrite a newer record; accepted for a single-operator
 // dashboard (the lazy path never announces).
 func syncPayoutNotifyStore(fresh []payoutRecord, notify bool) {
+	if notify {
+		// one announcer at a time, so two passes cannot send the same alert
+		payoutAnnounceMu.Lock()
+		defer payoutAnnounceMu.Unlock()
+	}
+	due := collectPayoutAlerts(fresh, notify)
+	// delivery happens outside the store lock
+	for _, a := range due {
+		err := payoutSend(a.text)
+		settlePayoutAlert(a, err)
+	}
+}
+
+type payoutAlert struct {
+	id    string
+	text  string
+	state notifyRecord
+}
+
+const maxPayoutAlertAttempts = 5
+
+var (
+	payoutAnnounceMu    sync.Mutex
+	payoutAlertAttempts = map[string]int{}
+)
+
+// deliverPayoutAlert posts one payout alert and reports a failure. With no
+// webhook configured the alert is dropped, so that configuring one later does
+// not replay old payouts.
+func deliverPayoutAlert(content string) error {
+	url := discordWebhookURL()
+	if url == "" {
+		return nil
+	}
+	b, _ := json.Marshal(map[string]string{"content": content})
+	if status, err := sendDiscordWebhookJSON(url, string(b)); err != nil {
+		return errors.New(webhookFailureText(status, err))
+	}
+	return nil
+}
+
+// settlePayoutAlert records an alert as sent. A failed one stays unrecorded
+// and is tried again on a later pass, a bounded number of times.
+func settlePayoutAlert(a payoutAlert, err error) {
+	notifyStoreMu.Lock()
+	defer notifyStoreMu.Unlock()
+	if err != nil {
+		payoutAlertAttempts[a.id]++
+		fmt.Printf("[webhook] payout alert failed (attempt %d of %d): %v\n", payoutAlertAttempts[a.id], maxPayoutAlertAttempts, err)
+		if payoutAlertAttempts[a.id] < maxPayoutAlertAttempts {
+			return
+		}
+	}
+	delete(payoutAlertAttempts, a.id)
+	if notifyStore == nil {
+		return
+	}
+	notifyStore[a.id] = a.state
+	if err := saveNotifyStore(); err != nil {
+		fmt.Printf("[webhook] notify store save error: %v\n", err)
+	}
+}
+
+// collectPayoutAlerts loads or seeds the store and returns the alerts due.
+func collectPayoutAlerts(fresh []payoutRecord, notify bool) (due []payoutAlert) {
 	notifyStoreMu.Lock()
 	defer notifyStoreMu.Unlock()
 
@@ -1641,62 +1748,47 @@ func syncPayoutNotifyStore(fresh []payoutRecord, notify bool) {
 		}
 		if seeded == 0 {
 			fmt.Println("[webhook] notify store: cold-start fetch had no payouts, not seeding yet")
-			return
+			return nil
 		}
 		if err := saveNotifyStore(); err != nil {
 			fmt.Printf("[webhook] notify store save error: %v (will retry seed)\n", err)
-			return
+			return nil
 		}
 		notifyStoreSeeded = true
-		return
+		return nil
 	}
 
 	if !notify {
-		return
+		return nil
 	}
 
-	changed := false
 	for _, p := range fresh {
 		if p.TxHash == "" {
 			continue
 		}
-
 		rec, ok := notifyStore[p.PaymentID]
 		if !ok || rec.TxHash != p.TxHash {
-			amount := fmt.Sprintf("$%.2f", p.TokenAmount)
 			bytes := fmt.Sprintf("%.1f GB", float64(p.PayoutByteCount)/1e9)
 			status := "⏳ Pending"
 			if p.Completed {
 				status = "✅ Completed"
 			}
-			notifySend(fmt.Sprintf("💰 **New Payout** %s\nAmount: %s · Data: %s\nChain: %s",
-				status, amount, bytes, p.Blockchain))
-			notifyStore[p.PaymentID] = notifyRecord{TxHash: p.TxHash, Completed: p.Completed}
-			changed = true
+			due = append(due, payoutAlert{p.PaymentID, fmt.Sprintf("💰 **New Payout** %s\nAmount: %s · Data: %s\nChain: %s",
+				status, p.amountText(), bytes, p.Blockchain), notifyRecord{TxHash: p.TxHash, Completed: p.Completed}})
 			continue
 		}
-
+		// Completed is terminal: a later pending report changes nothing.
 		if !rec.Completed && p.Completed {
-			amount := fmt.Sprintf("$%.2f", p.TokenAmount)
 			tx := p.TxHash
 			if len(tx) > 12 {
 				tx = tx[:12]
 			}
-			notifySend(fmt.Sprintf("✅ **Payout Completed**\nAmount: %s\nTx: %s",
-				amount, tx+"…"))
 			rec.Completed = true
-			notifyStore[p.PaymentID] = rec
-			changed = true
-		}
-		// Completed is terminal: if a later fetch reports the payout back as
-		// pending, fall through with no state change (no flip back, so the
-		// completion notification can never re-fire).
-	}
-	if changed {
-		if err := saveNotifyStore(); err != nil {
-			fmt.Printf("[webhook] notify store save error: %v\n", err)
+			due = append(due, payoutAlert{p.PaymentID, fmt.Sprintf("✅ **Payout Completed**\nAmount: %s\nTx: %s",
+				p.amountText(), tx+"…"), rec})
 		}
 	}
+	return due
 }
 
 func jsonError(w http.ResponseWriter, msg string) {

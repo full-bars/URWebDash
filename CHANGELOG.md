@@ -6,6 +6,24 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ### Fixed
 
+- A canceled payment no longer counts as pending money, and shows as Canceled.
+- An unknown payment amount shows a dash, not $0.00.
+- The legacy payout network comes from the completed payments. It shows mixed or unknown when it cannot name one.
+- Payout alerts are sent by the poller as payments change. A failed send is tried again, up to five times.
+- The alert settings have one threshold box. The switches that did nothing are gone.
+- Choosing a message style only previews it. Use this style applies it.
+- A stalled read no longer stops the dashboard refresh.
+- A failed payout read says so, keeps the last figures and is retried sooner.
+- A block count of zero replaces the old value.
+- Manual start stops both processes when either one exits, and reports a failure.
+- Installed services run the binary that installed them.
+- The installer removes its temporary files.
+- The startup message shows the real port.
+
+## Unreleased
+
+### Fixed
+
 - Remove installer staging files before starting setup.
 
 ## v0.0.37 - 2026-12-22

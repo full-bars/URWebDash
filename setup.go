@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // setup implements `urwebdash setup`. Two modes:
@@ -122,23 +124,54 @@ func runBoth() {
 	poller := exec.Command(bin, "run")
 	poller.Stdout = os.Stdout
 	poller.Stderr = os.Stderr
-	if err := poller.Start(); err != nil {
-		fatal("start poller: %v", err)
-	}
-
 	serve := exec.Command(bin, "serve")
 	serve.Stdout = os.Stdout
 	serve.Stderr = os.Stderr
 	serve.Stdin = os.Stdin
-	if err := serve.Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "dashboard exited: %v\n", err)
-	}
-	// dashboard stopped: take the poller down too so nothing is orphaned
-	if poller.Process != nil {
-		poller.Process.Signal(syscall.SIGTERM)
-		poller.Wait()
+	if err := superviseBoth(poller, serve); err != nil {
+		fatal("%v", err)
 	}
 	fmt.Println("[setup] stopped.")
+}
+
+// superviseBoth runs the two processes and returns when either exits. It stops
+// and reaps the other one, and reports the first exit if it was a failure.
+func superviseBoth(poller, serve *exec.Cmd) error {
+	if err := poller.Start(); err != nil {
+		return fmt.Errorf("start poller: %w", err)
+	}
+	if err := serve.Start(); err != nil {
+		poller.Process.Kill()
+		poller.Wait()
+		return fmt.Errorf("start dashboard: %w", err)
+	}
+	type exit struct {
+		name string
+		err  error
+	}
+	done := make(chan exit, 2)
+	go func() { done <- exit{"poller", poller.Wait()} }()
+	go func() { done <- exit{"dashboard", serve.Wait()} }()
+
+	first := <-done
+	other := serve.Process
+	if first.name == "dashboard" {
+		other = poller.Process
+	}
+	other.Signal(syscall.SIGTERM)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		other.Kill()
+		<-done
+	}
+	if first.err != nil {
+		return fmt.Errorf("%s exited: %w", first.name, first.err)
+	}
+	if first.name == "poller" {
+		return errors.New("poller exited")
+	}
+	return nil
 }
 
 func fatal(format string, a ...interface{}) {
@@ -322,7 +355,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=%s
-ExecStart=%s/.local/bin/urwebdash run
+ExecStart=%s run
 Restart=on-failure
 RestartSec=30
 
@@ -343,7 +376,7 @@ Wants=network-online.target urwebdash-run.service
 Type=simple
 User=%s
 Environment=HOST=127.0.0.1
-ExecStart=%s/.local/bin/urwebdash serve 3001
+ExecStart=%s serve 3001
 Restart=on-failure
 RestartSec=30
 
@@ -354,6 +387,21 @@ PrivateTmp=true
 WantedBy=multi-user.target
 `
 
+// checkUnitPath refuses a binary path that a systemd unit cannot carry as is.
+func checkUnitPath(path string) error {
+	if !filepath.IsAbs(path) || strings.ContainsAny(path, " \t\n\"'\\%$;") {
+		return fmt.Errorf("cannot write services for %q: move the binary to a path without spaces or special characters", path)
+	}
+	return nil
+}
+
+func serviceUnits(user, binPath string) map[string]string {
+	return map[string]string{
+		"urwebdash-run.service":   fmt.Sprintf(unitRunTemplate, user, binPath),
+		"urwebdash-serve.service": fmt.Sprintf(unitServeTemplate, user, binPath),
+	}
+}
+
 // setupInstallServices writes units for the invoking user (SUDO_USER when run
 // under sudo) and enables them. Root-only by caller contract.
 func setupInstallServices() {
@@ -361,19 +409,19 @@ func setupInstallServices() {
 	if user == "" || user == "root" {
 		user = "root"
 	}
-	home, err := homeOf(user)
-	if err != nil || home == "" {
-		fatal("cannot resolve home for user %q: %v", user, err)
+	// the units run the binary that is installing them
+	binPath, err := os.Executable()
+	if err != nil {
+		fatal("resolve executable: %v", err)
 	}
-	binPath := filepath.Join(home, ".local", "bin", "urwebdash")
-	if _, err := os.Stat(binPath); err != nil {
-		fmt.Printf("[setup] warning: binary not found at %s yet - units will point there anyway\n", binPath)
+	if resolved, err := filepath.EvalSymlinks(binPath); err == nil {
+		binPath = resolved
+	}
+	if err := checkUnitPath(binPath); err != nil {
+		fatal("%v", err)
 	}
 
-	units := map[string]string{
-		"urwebdash-run.service":   fmt.Sprintf(unitRunTemplate, user, home),
-		"urwebdash-serve.service": fmt.Sprintf(unitServeTemplate, user, home),
-	}
+	units := serviceUnits(user, binPath)
 	for name, body := range units {
 		path := filepath.Join("/etc/systemd/system", name)
 		if err := os.WriteFile(path, []byte(body), 0644); err != nil {
@@ -388,6 +436,10 @@ func setupInstallServices() {
 		fatal("daemon-reload: %v", err)
 	}
 
+	home, err := homeOf(user)
+	if err != nil || home == "" {
+		fatal("cannot resolve home for user %q: %v", user, err)
+	}
 	jwt := filepath.Join(home, ".urnetwork", "jwt")
 	start := "start"
 	if b, err := os.ReadFile(jwt); err != nil || len(strings.TrimSpace(string(b))) == 0 {

@@ -306,15 +306,16 @@ type dashHist struct {
 }
 
 type dashPay struct {
-	Amount    float64 `json:"amount"`
-	Type      string  `json:"type"`
-	Chain     string  `json:"chain"`
-	Completed bool    `json:"completed"`
-	Create    string  `json:"create"`
-	Pay       string  `json:"pay"`
-	Tx        string  `json:"tx"`
-	Bytes     int64   `json:"bytes"`
-	Points    float64 `json:"points"`
+	Amount    *float64 `json:"amount"`
+	Type      string   `json:"type"`
+	Chain     string   `json:"chain"`
+	Completed bool     `json:"completed"`
+	Canceled  bool     `json:"canceled"`
+	Create    string   `json:"create"`
+	Pay       string   `json:"pay"`
+	Tx        string   `json:"tx"`
+	Bytes     int64    `json:"bytes"`
+	Points    float64  `json:"points"`
 }
 
 const blockSeconds = 12
@@ -528,23 +529,24 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 	payouts := make([]payoutRecord, len(payoutCache))
 	copy(payouts, payoutCache)
 	payoutCacheMu.RUnlock()
+	paidChains := map[string]bool{}
 	for _, p := range payouts {
 		chain := p.Blockchain
 		if chain == "" {
 			chain = "SOL"
 		}
-		amount := p.TokenAmount
 		typ := p.TokenType
 		if typ == "" {
 			typ = "USDC"
 		}
 		pays = append(pays, dashPay{
-			Amount: amount, Type: typ, Chain: chain, Completed: p.Completed,
+			Amount: p.knownAmount(), Type: typ, Chain: chain, Completed: p.Completed, Canceled: p.Canceled,
 			Create: p.CreateTime, Pay: p.PaymentTime, Tx: p.TxHash,
 			Bytes: p.PayoutByteCount, Points: p.PointsEarned,
 		})
-		if p.Completed {
-			usdcTotal += amount
+		if p.Completed && !p.Canceled {
+			paidChains[p.Blockchain] = true
+			usdcTotal += p.TokenAmount
 			legacyCount++
 			if p.PaymentTime > lastPay {
 				lastPay = p.PaymentTime
@@ -585,7 +587,7 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 		d.Wallet.AlphaKnown = true
 		d.Wallet.Netuid = snNetuid
 	}
-	d.Legacy = dashLegacy{Usdc: usdcTotal, Count: legacyCount, Last: lastPay, Network: "SOL"}
+	d.Legacy = dashLegacy{Usdc: usdcTotal, Count: legacyCount, Last: lastPay, Network: legacyNetwork(paidChains)}
 	return d, h, pays
 }
 
@@ -651,4 +653,18 @@ func renderIndex(db *sql.DB, token string) []byte {
 		"__PAY__", enc(p),
 	).Replace(indexHTML)
 	return []byte(out)
+}
+
+// legacyNetwork names the chain of the completed legacy payments. It does not
+// guess: more than one is mixed, and none or a blank name is unknown.
+func legacyNetwork(chains map[string]bool) string {
+	if len(chains) > 1 {
+		return "mixed"
+	}
+	for c := range chains {
+		if c != "" {
+			return c
+		}
+	}
+	return "unknown"
 }

@@ -1061,6 +1061,7 @@ const SN25_SYMBOL="\u200e\u05D0"; // LRM keeps the symbol after numbers in left-
       <div class="sub">Last payment: <span id="pay-last-header">&mdash;</span></div></div>
     </div>
     <div class="webhook-warning">Earnings moved from USDC to SN25 alpha. The rows below are the record of USDC owed from before the switch, and they are still paid in full. Anything earned since settles as SN25 alpha on Bittensor.</div>
+    <div class="note" id="pay-stale" hidden></div>
     <div class="cards">
       <div class="card"><div class="label">Total Earned</div><div class="value green" id="pay-total-earned">&mdash;</div><div class="sub" id="pay-total-sub">&mdash;</div></div>
       <div class="card"><div class="label">Completed</div><div class="value green" id="pay-completed">&mdash;</div></div>
@@ -1444,14 +1445,6 @@ const SN25_SYMBOL="\u200e\u05D0"; // LRM keeps the symbol after numbers in left-
         <div class="sub" id="wh-state" style="margin:6px 0">checking&hellip;</div>
         <input type="url" id="wh-url" placeholder="paste a Discord webhook URL to start alerts" style="width:100%">
         <div class="sub">masked on read &mdash; the URL is a bearer secret</div></div>
-      <div class="card"><div class="label">Spike threshold (GB per <span id="wh-window">poll window</span>)</div>
-        <input type="number" id="wh-threshold" value="1.00" step="0.25" min="0" style="width:100%;margin-top:8px">
-        <div class="sub">per webhook; the delta is computed once</div></div>
-      <div class="card"><div class="label">Alert types</div>
-        <div class="sub" style="margin-top:6px;line-height:1.9">
-          <label><input type="checkbox" checked> Traffic spike</label><br>
-          <label><input type="checkbox" checked> Epoch finalized</label><br>
-          <label><input type="checkbox" checked> Payout completed</label></div></div>
     </div>
     <div class="chart-title" style="margin:16px 0 10px">Message format</div>
     <div class="wh-grid" id="wh-tiles"></div>
@@ -1487,18 +1480,19 @@ const SN25_SYMBOL="\u200e\u05D0"; // LRM keeps the symbol after numbers in left-
       <pre class="payload" id="payload"></pre>
     </div>
     <div class="toolbar" style="margin-top:14px">
-      <span class="info">The test sends the traffic-spike alert you would actually receive. The styles below change the preview only.</span>
+      <span class="info">The test sends the traffic-spike alert you would actually receive. Choosing a style below changes the preview only. Use this style applies it to real alerts.</span>
       <button class="btn" onclick="whTest(this)">&#128260; Send test alert</button>
+      <button class="btn" onclick="whApplyStyle(this)">&#127912; Use this style</button>
       <button class="btn primary" onclick="whSave(this)">&#128190; Save</button>
       <button class="btn danger" onclick="whClear(this)">&#128465; Clear</button></div>
     <div class="toolbar" style="margin-top:14px">
-      <span class="info">Traffic spike threshold &middot; currently <b id="spike-current">&mdash;</b></span>
+      <span class="info">Traffic spike threshold (GB per <span id="wh-window">poll window</span>) &middot; currently <b id="spike-current">&mdash;</b></span>
       <input id="spike-threshold" type="number" step="0.1" min="0.1" placeholder="GB per window"
              style="width:140px;padding:6px 9px;border-radius:6px;border:1px solid var(--line);background:var(--panel2);color:var(--text)">
       <button class="btn" onclick="saveSpikeThreshold(this)">&#128190; Save threshold</button>
     </div>
     <div class="note" id="spike-note"></div>
-    <div class="note">The webhook address comes from the dashboard's own configuration (an environment variable or a saved file) and is read on every send, so a change applies without a restart. The style options below change the preview only — the alert text is fixed.</div>
+    <div class="note">The webhook address comes from the dashboard's own configuration (an environment variable or a saved file) and is read on every send, so a change applies without a restart. Choosing a style changes the preview until you press Use this style.</div>
   </div>
 
   <div id="section-sources" class="section">
@@ -2919,7 +2913,7 @@ function renderPayoutSummary(){
   const completed=rows.filter(p=>p.completed);
   const totalEarned=rows.length?completed.reduce((sum,p)=>sum+(p.amount||0),0):(legacy.usdc||0);
   const completedCount=rows.length?completed.length:(legacy.count||0);
-  const pendingCount=rows.length?rows.filter(p=>!p.completed).length:0;
+  const pendingCount=rows.length?rows.filter(p=>!p.completed&&!p.canceled).length:0;
   const lastPayment=(completed.reduce((last,p)=>{
     const date=p.pay||p.create||'';
     return date>last?date:last;
@@ -2944,7 +2938,7 @@ function renderPayoutRows(){
     '<td class="text-gray">'+((p.pay||p.create||'').slice(0,10))+'</td>'+
     '<td class="text-mono">'+(p.tx?esc(p.tx.slice(0,10))+'\u2026':'&mdash;')+'</td>'+
     '<td class="text-gray">'+(p.chain?esc(p.chain):'&mdash;')+'</td>'+
-    '<td class="text-green">'+(p.completed?'&#9989; Completed':'&#9203; Pending')+'</td>';
+    '<td class="text-green">'+(p.canceled?'&#128683; Canceled':p.completed?'&#9989; Completed':'&#9203; Pending')+'</td>';
   payTable.appendChild(tr);
   });
 }
@@ -2971,6 +2965,7 @@ function payRecord(p){
     type:pick('type','token_type')||'USDC',
     chain:pick('chain','blockchain')||'SOL',
     completed:!!p.completed,
+    canceled:!!p.canceled,
     create:pick('create','create_time')||'',
     pay:pick('pay','payment_time')||'',
     tx:pick('tx','tx_hash')||'',
@@ -2988,7 +2983,20 @@ function paySignature(rows){
 }
 /* Due when the last read is older than the documented five minutes. The tick
    and the tab regaining focus both go through here, so neither doubles up. */
-function payoutDue(now){ return !payoutReadAt || (now||Date.now())-payoutReadAt>=300000; }
+let payoutFailures=0, payoutRetryAt=0;
+/* moves the next read closer after a failure: 30s, 1m, 2m, then every 5m */
+function payoutRetryAfterFailure(){
+  const wait=Math.min(30000*Math.pow(2,payoutFailures),300000);
+  payoutFailures++;
+  payoutRetryAt=Date.now()+wait;
+}
+function showPayoutStale(since){
+  const el=typeof document!=='undefined'?document.getElementById('pay-stale'):null;
+  if(!el) return;
+  el.hidden=since===null;
+  if(since!==null) el.textContent='The last payout read failed. Showing figures from '+(since||'an earlier read')+'.';
+}
+function payoutDue(now){ if(payoutRetryAt) return (now||Date.now())>=payoutRetryAt; return !payoutReadAt || (now||Date.now())-payoutReadAt>=300000; }
 async function refreshPayoutData(){
   if(payoutPolling) return;
   payoutPolling=true;
@@ -3004,9 +3012,12 @@ async function refreshPayoutData(){
     });
     const d=await Promise.race([read,late]);
     if(!d||!Array.isArray(d.payments)) throw new Error('invalid payout data');
+    /* an error beside cached rows: keep the rows, say how old they are, retry sooner */
+    showPayoutStale(d.error?d.last_update||d.cached_at||'':null);
+    if(d.error){ payoutRetryAfterFailure(); if(!d.payments.length) return; }
+    else { payoutFailures=0; payoutRetryAt=0; payoutReadAt=Date.now(); }
     const rows=payRows(d.payments), sig=paySignature(rows);
     if(payoutSig===null) payoutSig=paySignature(payRows(PAY));
-    payoutReadAt=Date.now();
     if(sig===payoutSig) return;
     PAY=rows;
     payoutSig=sig;
@@ -9172,6 +9183,7 @@ function updateEpochSub(){
 }
 
 let dashPolling=false, dashRefreshFailed=false;
+let DASH_READ_DEADLINE=15000;
 /* The figures keep their own timestamps, so a failed refresh leaves them in
    place and only says that they were not updated. */
 function showDashRefreshFailed(on){
@@ -9181,10 +9193,16 @@ function showDashRefreshFailed(on){
 async function refreshDashData(){
   if(document.hidden || dashPolling) return;
   dashPolling=true;
+  const ctl=typeof AbortController==='function'?new AbortController():null;
+  let timer=0;
   try{
-    const res=await fetch('/api/dash-data',{cache:'no-store'});
-    if(!res.ok) throw new Error('dashboard data HTTP '+res.status);
-    const data=await res.json();
+    const read=fetch('/api/dash-data',{cache:'no-store',signal:ctl?ctl.signal:undefined})
+      .then(r=>{ if(!r.ok) throw new Error('dashboard data HTTP '+r.status); return r.json(); });
+    /* covers the body as well as the headers */
+    const late=new Promise((_,reject)=>{
+      timer=setTimeout(()=>{ if(ctl) ctl.abort(); reject(new Error('dashboard data timed out')); },DASH_READ_DEADLINE);
+    });
+    const data=await Promise.race([read,late]);
     if(!data || typeof data!=='object' ||
        !data.epoch || typeof data.epoch.pct!=='number' || !Array.isArray(data.epochs) ||
        !data.points || !data.wallet || !data.alpha || !data.traffic || !data.legacy)
@@ -9197,9 +9215,9 @@ async function refreshDashData(){
         epLive.total=D.epoch.tBlocks||epLive.total;
         epLive.done=null; epLive.left=null; epLive.pct=null;
       } else {
-        epLive.done=D.epoch.elapsedBlocks||epLive.done;
+        epLive.done=D.epoch.elapsedBlocks??epLive.done;
         epLive.total=D.epoch.tBlocks||epLive.total;
-        epLive.left=D.epoch.leftBlocks||epLive.left;
+        epLive.left=D.epoch.leftBlocks??epLive.left;
         epLive.pct=D.epoch.pct!=null?D.epoch.pct:epLive.pct;
       }
     }
@@ -9219,13 +9237,13 @@ async function refreshDashData(){
     dashRefreshFailed=true;
     showDashRefreshFailed(true);
   }
-  finally{ dashPolling=false; }
+  finally{ clearTimeout(timer); dashPolling=false; }
 }
 setInterval(()=>{ if(!document.hidden) refreshDashData(); }, 15000);
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden) refreshDashData(); });
 /* paycheck rows do not move at the stats cadence: five minutes, and a tab that
    was in the background catches up the moment it is shown again */
-setInterval(()=>{ if(!document.hidden&&payoutDue()) refreshPayoutData(); }, 300000);
+setInterval(()=>{ if(!document.hidden&&payoutDue()) refreshPayoutData(); }, 30000);
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&payoutDue()) refreshPayoutData(); });
 
 /* ---- network reliability ----
@@ -9515,18 +9533,25 @@ FORMATS.forEach(f=>{
   tiles.appendChild(d);
 });
 let whCurrent=FORMATS.find(f=>f.id==='box-table')||FORMATS[0];
-function whSelect(id, save = true){
+/* choosing a tile only previews it; whApplyStyle is what changes real alerts */
+async function whApplyStyle(btn){
+  const note=document.getElementById('wh-note'), id=whCurrent.id;
+  btn.disabled=true;
+  try{
+    const res=await fetch('/api/webhook-style',{method:'POST',
+      headers:{'Content-Type':'application/json'}, body:JSON.stringify({style:id})});
+    const data=await res.json().catch(()=>({}));
+    if(!res.ok||data.error) throw new Error(data.error||('HTTP '+res.status));
+    try{ localStorage.setItem('urwebdash.webhook_style', id); }catch(_){}
+    if(note) note.textContent='New alerts use this style.';
+  }catch(e){
+    if(note) note.textContent='Style not saved: '+e.message;
+  }finally{ btn.disabled=false; }
+}
+function whSelect(id){
   whCurrent=FORMATS.find(f=>f.id===id)||whCurrent;
   document.querySelectorAll('.wh-tile').forEach(t=>t.classList.toggle('on',t.dataset.id===whCurrent.id));
   whRender();
-  if(save){
-    try{ localStorage.setItem('urwebdash.webhook_style', whCurrent.id); }catch(_){}
-    fetch('/api/webhook-style', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({style: whCurrent.id})
-    }).catch(()=>{});
-  }
 }
 async function initWebhookStyle(){
   try{
@@ -9534,14 +9559,14 @@ async function initWebhookStyle(){
     if(res.ok){
       const data=await res.json();
       if(data&&data.style){
-        whSelect(data.style, false);
+        whSelect(data.style);
         return;
       }
     }
   }catch(_){}
   let saved=null;
   try{ saved=localStorage.getItem('urwebdash.webhook_style'); }catch(_){}
-  if(saved) whSelect(saved, true);
+  if(saved) whSelect(saved);
 }
 let mobileOS='ios';
 function setMobileOS(os){
