@@ -2910,7 +2910,8 @@ recent.forEach((r,i)=>{
 const payTable=document.getElementById('pay-table');
 function renderPayoutSummary(){
   const rows=PAY||[], legacy=D.legacy||{};
-  const completed=rows.filter(p=>p.completed);
+  const completed=rows.filter(p=>p.completed&&!p.canceled);
+  const unknown=completed.filter(p=>p.amount==null).length;
   const totalEarned=rows.length?completed.reduce((sum,p)=>sum+(p.amount||0),0):(legacy.usdc||0);
   const completedCount=rows.length?completed.length:(legacy.count||0);
   const pendingCount=rows.length?rows.filter(p=>!p.completed&&!p.canceled).length:0;
@@ -2919,8 +2920,8 @@ function renderPayoutSummary(){
     return date>last?date:last;
   },'').slice(0,10)||legacy.last||'—');
   const set=(id,value)=>{ const el=document.getElementById(id); if(el) el.textContent=value; };
-  set('pay-total-earned',money(totalEarned));
-  set('pay-total-sub', completedCount + ' payments');
+  set('pay-total-earned',unknown&&unknown===completed.length?'\u2014':money(totalEarned));
+  set('pay-total-sub', completedCount + ' payments' + (unknown?' \u00b7 ' + unknown + ' with unknown amount':''));
   set('pay-completed',completedCount);
   set('pay-pending',pendingCount);
   set('pay-last',lastPayment);
@@ -2963,7 +2964,7 @@ function payRecord(p){
   const pick=(a,b)=>p[a]!=null?p[a]:p[b];
   return {amount:num(pick('amount','token_amount')),
     type:pick('type','token_type')||'USDC',
-    chain:pick('chain','blockchain')||'SOL',
+    chain:pick('chain','blockchain')||'',
     completed:!!p.completed,
     canceled:!!p.canceled,
     create:pick('create','create_time')||'',
@@ -3013,8 +3014,11 @@ async function refreshPayoutData(){
     const d=await Promise.race([read,late]);
     if(!d||!Array.isArray(d.payments)) throw new Error('invalid payout data');
     /* an error beside cached rows: keep the rows, say how old they are, retry sooner */
-    showPayoutStale(d.error?d.last_update||d.cached_at||'':null);
+    const old=d.error||d.fresh===false;
+    showPayoutStale(old?d.last_update||d.cached_at||'':null);
     if(d.error){ payoutRetryAfterFailure(); if(!d.payments.length) return; }
+    /* another fetch is still running: stay due and keep the rows */
+    else if(d.fresh===false){ if(!d.payments.length) return; }
     else { payoutFailures=0; payoutRetryAt=0; payoutReadAt=Date.now(); }
     const rows=payRows(d.payments), sig=paySignature(rows);
     if(payoutSig===null) payoutSig=paySignature(payRows(PAY));
@@ -9546,7 +9550,9 @@ async function whApplyStyle(btn){
     const data=await res.json().catch(()=>({}));
     if(!res.ok||data.error) throw new Error(data.error||('HTTP '+res.status));
     try{ localStorage.setItem('urwebdash.webhook_style', id); }catch(_){}
-    if(note) note.textContent='New alerts use this style.';
+    if(note) note.textContent=data.active&&data.active!==id
+      ? 'Saved, but WEBHOOK_STYLE is set, so alerts still use '+data.active+'.'
+      : 'New alerts use this style.';
   }catch(e){
     if(note) note.textContent='Style not saved: '+e.message;
   }finally{ btn.disabled=false; }

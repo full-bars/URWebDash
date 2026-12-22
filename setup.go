@@ -442,17 +442,31 @@ func setupInstallServices() {
 	}
 
 	jwt := filepath.Join(home, ".urnetwork", "jwt")
-	start := "start"
-	if b, err := os.ReadFile(jwt); err != nil || len(strings.TrimSpace(string(b))) == 0 {
-		fmt.Println("[setup] no token yet; installing units without starting them")
-		start = "enable"
+	b, err := os.ReadFile(jwt)
+	hasToken := err == nil && len(strings.TrimSpace(string(b))) > 0
+	for _, args := range serviceCommands(hasToken) {
+		run = exec.Command("systemctl", args...)
+		run.Stdout, run.Stderr = os.Stdout, os.Stderr
+		if err := run.Run(); err != nil {
+			fatal("systemctl %s: %v", args[0], err)
+		}
 	}
-	run = exec.Command("systemctl", start, "urwebdash-run.service", "urwebdash-serve.service")
-	run.Stdout, run.Stderr = os.Stdout, os.Stderr
-	if err := run.Run(); err != nil {
-		fatal("systemctl %s: %v", start, err)
+	if !hasToken {
+		fmt.Println("[setup] no token yet; units are enabled but not started")
+		return
 	}
 	fmt.Println("[setup] done. dashboard: http://127.0.0.1:3001")
+}
+
+// serviceCommands enables the units at boot, and restarts them when a token
+// exists so that a reinstall runs the new binary.
+func serviceCommands(hasToken bool) [][]string {
+	units := []string{"urwebdash-run.service", "urwebdash-serve.service"}
+	cmds := [][]string{append([]string{"enable"}, units...)}
+	if hasToken {
+		cmds = append(cmds, append([]string{"restart"}, units...))
+	}
+	return cmds
 }
 
 func homeOf(user string) (string, error) {

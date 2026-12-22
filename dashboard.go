@@ -532,9 +532,6 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 	paidChains := map[string]bool{}
 	for _, p := range payouts {
 		chain := p.Blockchain
-		if chain == "" {
-			chain = "SOL"
-		}
 		typ := p.TokenType
 		if typ == "" {
 			typ = "USDC"
@@ -546,8 +543,11 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 		})
 		if p.Completed && !p.Canceled {
 			paidChains[p.Blockchain] = true
-			usdcTotal += p.TokenAmount
-			legacyCount++
+			// an unknown amount is neither summed nor counted
+			if !p.AmountUnknown {
+				usdcTotal += p.TokenAmount
+				legacyCount++
+			}
 			if p.PaymentTime > lastPay {
 				lastPay = p.PaymentTime
 			}

@@ -75,15 +75,8 @@ func primePayoutCache(token string) (bool, error) {
 	fmt.Printf("[payout] prime: %d payments from %s\n", len(resp.AccountPayments),
 		map[bool]string{true: "fixture", false: "coordinator"}[strings.TrimSpace(os.Getenv("PAYOUT_FIXTURE_FILE")) != ""])
 
-	/* Seed the store, never announce from it. The prime runs at startup and
-	   re-reads the whole payment list, so announcing here turns every restart
-	   into a burst of alerts for payments that are already known. Fixture data
-	   must not reach the store at all: a recorded payment would fire a real
-	   alert and leave fake ids behind. The regular poll is the announcer. */
-	if strings.TrimSpace(os.Getenv("PAYOUT_FIXTURE_FILE")) != "" {
-		return true, nil /* fixture data never reaches the store */
-	}
-	syncPayoutNotifyStore(resp.AccountPayments, false)
+	/* The store is not touched here: this also runs in the dashboard process,
+	   and only announcePayouts, in the poller, may write it. */
 	return true, nil
 }
 
@@ -161,16 +154,12 @@ func announcePayouts() {
 	}
 	payoutCacheMu.RLock()
 	payments := append([]payoutRecord(nil), payoutCache...)
-	failed := payoutLastError != ""
+	ok := payoutLastError == "" && !payoutCacheFetchAt.IsZero()
 	payoutCacheMu.RUnlock()
-	if failed || len(payments) == 0 {
+	if !ok {
 		return
 	}
-	// read the store again: the dashboard process writes it too
-	notifyStoreMu.Lock()
-	notifyStore = nil
-	notifyStoreMu.Unlock()
-	syncPayoutNotifyStore(payments, true)
+	syncPayoutNotifyStore(payments)
 }
 
 func startPayoutPrimer(token string, announce bool) {

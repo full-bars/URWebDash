@@ -9,7 +9,7 @@ All notable changes. Format loosely follows Keep a Changelog.
 - A canceled payment no longer counts as pending money, and shows as Canceled.
 - An unknown payment amount shows a dash, not $0.00.
 - The legacy payout network comes from the completed payments. It shows mixed or unknown when it cannot name one.
-- Payout alerts are sent by the poller as payments change. A failed send is tried again, up to five times.
+- Payout alerts are sent by the poller as payments change. Each alert is tried up to five times.
 - The alert settings have one threshold box. The switches that did nothing are gone.
 - Choosing a message style only previews it. Use this style applies it.
 - A stalled read no longer stops the dashboard refresh.
@@ -19,7 +19,14 @@ All notable changes. Format loosely follows Keep a Changelog.
 - Installed services run the binary that installed them.
 - The installer removes its temporary files.
 - The startup message shows the real port.
-- A manual payout refresh no longer sends an alert that the poller also sends.
+- Only the poller writes the alert history, so the dashboard cannot erase or replay an alert.
+- The first payment of a new account is announced.
+- Installed services are enabled at boot, and a reinstall restarts them.
+- A canceled payment sends no alert.
+- An unknown amount is not shown as part of a total.
+- A payout read that is still in progress does not count as current.
+- A missing chain shows a dash, not SOL.
+- The Webhook page says when `WEBHOOK_STYLE` overrides the saved style.
 
 ### Changed
 

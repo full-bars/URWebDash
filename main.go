@@ -1564,8 +1564,6 @@ func handleRefreshPayout(token string) http.HandlerFunc {
 		points := applyPoints(resp.AccountPayments, entries)
 		payments := resp.AccountPayments
 		if storePayoutCache(payments, points, perr == nil, started) {
-			// only the poller announces: two processes would send the same alert
-			syncPayoutNotifyStore(resp.AccountPayments, false)
 		} else {
 			/* a fetch that began earlier landed after a newer one: answer with
 			   the newer list rather than replacing it with older payments */
@@ -1629,27 +1627,23 @@ func saveNotifyStore() error {
 // successful fetch seeds a baseline WITHOUT sending anything; notifications
 // fire only for changes after that baseline.
 //
-// notify=false callers (the lazy page-load cache path) only ensure the
-// baseline exists and never announce; notify=true callers (explicit refresh)
-// run the full diff.
-//
-// Concurrency: notifyStoreMu serializes all store access. Two racing refreshes
-// apply in whichever order they acquire the lock, so an older fetch could
-// theoretically overwrite a newer record; accepted for a single-operator
-// dashboard (the lazy path never announces).
-func syncPayoutNotifyStore(fresh []payoutRecord, notify bool) {
-	if notify {
-		// one announcer at a time, so two passes cannot send the same alert
-		payoutAnnounceMu.Lock()
-		defer payoutAnnounceMu.Unlock()
-	}
-	due := collectPayoutAlerts(fresh, notify)
+// Only the poller process calls this. It is the sole writer of the store, so
+// the copy in memory stays right even when a save fails.
+func syncPayoutNotifyStore(fresh []payoutRecord) {
+	// one announcer at a time, so two passes cannot send the same alert
+	payoutAnnounceMu.Lock()
+	defer payoutAnnounceMu.Unlock()
+	due := collectPayoutAlerts(fresh)
 	// delivery happens outside the store lock
 	for _, a := range due {
 		err := payoutSend(a.text)
 		settlePayoutAlert(a, err)
 	}
 }
+
+// payoutSinceKey marks a store that was started on a confirmed empty history.
+// Its TxHash field holds that time.
+const payoutSinceKey = "_since"
 
 type payoutAlert struct {
 	id    string
@@ -1684,14 +1678,17 @@ func deliverPayoutAlert(content string) error {
 func settlePayoutAlert(a payoutAlert, err error) {
 	notifyStoreMu.Lock()
 	defer notifyStoreMu.Unlock()
+	// each transition of a payment has its own budget
+	key := fmt.Sprintf("%s|%s|%t", a.id, a.state.TxHash, a.state.Completed)
 	if err != nil {
-		payoutAlertAttempts[a.id]++
-		fmt.Printf("[webhook] payout alert failed (attempt %d of %d): %v\n", payoutAlertAttempts[a.id], maxPayoutAlertAttempts, err)
-		if payoutAlertAttempts[a.id] < maxPayoutAlertAttempts {
+		payoutAlertAttempts[key]++
+		fmt.Printf("[webhook] payout alert failed (try %d of %d): %v\n", payoutAlertAttempts[key], maxPayoutAlertAttempts, err)
+		if payoutAlertAttempts[key] < maxPayoutAlertAttempts {
 			return
 		}
+		fmt.Println("[webhook] giving up on this payout alert")
 	}
-	delete(payoutAlertAttempts, a.id)
+	delete(payoutAlertAttempts, key)
 	if notifyStore == nil {
 		return
 	}
@@ -1702,7 +1699,7 @@ func settlePayoutAlert(a payoutAlert, err error) {
 }
 
 // collectPayoutAlerts loads or seeds the store and returns the alerts due.
-func collectPayoutAlerts(fresh []payoutRecord, notify bool) (due []payoutAlert) {
+func collectPayoutAlerts(fresh []payoutRecord) (due []payoutAlert) {
 	notifyStoreMu.Lock()
 	defer notifyStoreMu.Unlock()
 
@@ -1747,6 +1744,11 @@ func collectPayoutAlerts(fresh []payoutRecord, notify bool) (due []payoutAlert) 
 			notifyStore[p.PaymentID] = notifyRecord{TxHash: p.TxHash, Completed: p.Completed}
 			seeded++
 		}
+		if len(fresh) == 0 {
+			// nothing to replay later: whatever is created after now is new
+			notifyStore[payoutSinceKey] = notifyRecord{TxHash: time.Now().UTC().Format(time.RFC3339)}
+			seeded++
+		}
 		if seeded == 0 {
 			fmt.Println("[webhook] notify store: cold-start fetch had no payouts, not seeding yet")
 			return nil
@@ -1759,15 +1761,20 @@ func collectPayoutAlerts(fresh []payoutRecord, notify bool) (due []payoutAlert) 
 		return nil
 	}
 
-	if !notify {
-		return nil
-	}
-
+	since, _ := time.Parse(time.RFC3339, notifyStore[payoutSinceKey].TxHash)
 	for _, p := range fresh {
-		if p.TxHash == "" {
+		if p.TxHash == "" || p.Canceled {
 			continue
 		}
 		rec, ok := notifyStore[p.PaymentID]
+		// a store begun on an empty history never announces older payments
+		if !ok && !since.IsZero() {
+			created, err := time.Parse(time.RFC3339, p.CreateTime)
+			if err != nil || created.Before(since) {
+				notifyStore[p.PaymentID] = notifyRecord{TxHash: p.TxHash, Completed: p.Completed}
+				continue
+			}
+		}
 		if !ok || rec.TxHash != p.TxHash {
 			bytes := fmt.Sprintf("%.1f GB", float64(p.PayoutByteCount)/1e9)
 			status := "⏳ Pending"
@@ -2596,7 +2603,7 @@ func handleWebhookStyle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		fmt.Printf("[webhook] style saved to %s (%s)\n", path, req.Style)
-		json.NewEncoder(w).Encode(map[string]any{"ok": true, "style": req.Style})
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "style": req.Style, "active": webhookStyle()})
 	default:
 		http.Error(w, "method not allowed", 405)
 	}

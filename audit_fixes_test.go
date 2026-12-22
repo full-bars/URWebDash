@@ -71,10 +71,10 @@ func TestFailedPayoutAlertIsRetried(t *testing.T) {
 		return nil
 	}
 	fresh := []payoutRecord{{PaymentID: "p", TxHash: "tx", Completed: true}}
-	syncPayoutNotifyStore(fresh, true)
+	syncPayoutNotifyStore(fresh)
 	fail = false
-	syncPayoutNotifyStore(fresh, true)
-	syncPayoutNotifyStore(fresh, true)
+	syncPayoutNotifyStore(fresh)
+	syncPayoutNotifyStore(fresh)
 	if calls != 2 {
 		t.Fatalf("sends = %d, want a failure, one retry and no repeat", calls)
 	}

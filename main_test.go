@@ -801,7 +801,7 @@ func TestNotifyStoreColdStartSeedsWithoutNotifying(t *testing.T) {
 	defer func() { payoutSend = oldSend }()
 
 	fresh := notifyTestPayouts()
-	syncPayoutNotifyStore(fresh, true) // cold start via the explicit refresh path
+	syncPayoutNotifyStore(fresh) // cold start via the explicit refresh path
 
 	if len(sent) != 0 {
 		t.Fatalf("cold start sent %d notifications, want 0 (seed only)", len(sent))
@@ -810,7 +810,7 @@ func TestNotifyStoreColdStartSeedsWithoutNotifying(t *testing.T) {
 		t.Fatalf("store file not written after seeding: %v", err)
 	}
 	// Identical re-fetch must stay silent.
-	syncPayoutNotifyStore(fresh, true)
+	syncPayoutNotifyStore(fresh)
 	if len(sent) != 0 {
 		t.Fatalf("dedup failed: %d notifications after re-fetch", len(sent))
 	}
@@ -823,7 +823,7 @@ func TestNotifyStoreRestartDoesNotReannounce(t *testing.T) {
 	resetNotifyStore(t, storePath)
 
 	// First run seeds the baseline.
-	syncPayoutNotifyStore(notifyTestPayouts(), true)
+	syncPayoutNotifyStore(notifyTestPayouts())
 
 	// Simulate restart: package state reset, store file still on disk.
 	notifyStoreMu.Lock()
@@ -837,7 +837,7 @@ func TestNotifyStoreRestartDoesNotReannounce(t *testing.T) {
 	payoutSend = func(content string) error { sent = append(sent, content); return nil }
 	defer func() { payoutSend = oldSend }()
 
-	syncPayoutNotifyStore(notifyTestPayouts(), true)
+	syncPayoutNotifyStore(notifyTestPayouts())
 	if len(sent) != 0 {
 		t.Fatalf("restart re-announced %d payouts, want 0: %v", len(sent), sent)
 	}
@@ -847,7 +847,7 @@ func TestNotifyStoreNewPaymentAndCompletion(t *testing.T) {
 	storePath := filepath.Join(t.TempDir(), "notified.json")
 	resetNotifyStore(t, storePath)
 
-	syncPayoutNotifyStore(notifyTestPayouts(), true) // seed
+	syncPayoutNotifyStore(notifyTestPayouts()) // seed
 
 	var sent []string
 	oldSend := payoutSend
@@ -856,7 +856,7 @@ func TestNotifyStoreNewPaymentAndCompletion(t *testing.T) {
 
 	// New payout appears (new payment_id + tx_hash).
 	fresh := append(notifyTestPayouts(), payoutRecord{PaymentID: "pay-3", TxHash: "tx-3333333333333333333333333333333333333333333333333333333333333333", TokenAmount: 99.0, PayoutByteCount: 7000000000, Completed: false, Blockchain: "solana"})
-	syncPayoutNotifyStore(fresh, true)
+	syncPayoutNotifyStore(fresh)
 	if len(sent) != 1 || !strings.Contains(sent[0], "💰 **New Payout**") || !strings.Contains(sent[0], "⏳ Pending") {
 		t.Fatalf("new payout notification wrong: %v", sent)
 	}
@@ -864,14 +864,14 @@ func TestNotifyStoreNewPaymentAndCompletion(t *testing.T) {
 	// Existing pending payment completes.
 	sent = nil
 	fresh[1].Completed = true // pay-2
-	syncPayoutNotifyStore(fresh, true)
+	syncPayoutNotifyStore(fresh)
 	if len(sent) != 1 || !strings.Contains(sent[0], "✅ **Payout Completed**") {
 		t.Fatalf("completion notification wrong: %v", sent)
 	}
 
 	// No further changes -> silent.
 	sent = nil
-	syncPayoutNotifyStore(fresh, true)
+	syncPayoutNotifyStore(fresh)
 	if len(sent) != 0 {
 		t.Fatalf("no-change fetch notified: %v", sent)
 	}
@@ -888,7 +888,7 @@ func TestNotifyStorePathOverride(t *testing.T) {
 	}
 }
 
-func TestNotifyStoreEmptyFirstFetchDoesNotSeed(t *testing.T) {
+func TestNotifyStoreEmptyFirstFetchRecordsOnlyItsTime(t *testing.T) {
 	// A transient upstream glitch returning zero payouts on cold start must
 	// NOT become the permanent baseline (that would re-announce everything
 	// on the next good fetch).
@@ -901,16 +901,16 @@ func TestNotifyStoreEmptyFirstFetchDoesNotSeed(t *testing.T) {
 	defer func() { payoutSend = oldSend }()
 
 	// Cold start with an empty response: no seed file, no notifications.
-	syncPayoutNotifyStore(nil, true)
+	syncPayoutNotifyStore(nil)
 	if len(sent) != 0 {
 		t.Fatalf("empty first fetch notified: %v", sent)
 	}
-	if _, err := os.Stat(storePath); !os.IsNotExist(err) {
-		t.Fatalf("empty first fetch wrote a seed file (err=%v)", err)
+	if b, err := os.ReadFile(storePath); err != nil || !strings.Contains(string(b), payoutSinceKey) {
+		t.Fatalf("empty first fetch did not record its time: %s %v", b, err)
 	}
 
 	// Next fetch has real payouts: seeds silently, still no notifications.
-	syncPayoutNotifyStore(notifyTestPayouts(), true)
+	syncPayoutNotifyStore(notifyTestPayouts())
 	if len(sent) != 0 {
 		t.Fatalf("seed fetch notified: %v", sent)
 	}
@@ -919,7 +919,7 @@ func TestNotifyStoreEmptyFirstFetchDoesNotSeed(t *testing.T) {
 	}
 
 	// Identical re-fetch stays silent (baseline took).
-	syncPayoutNotifyStore(notifyTestPayouts(), true)
+	syncPayoutNotifyStore(notifyTestPayouts())
 	if len(sent) != 0 {
 		t.Fatalf("re-fetch notified after seed: %v", sent)
 	}
@@ -939,7 +939,7 @@ func TestNotifyStoreEmptyFileReseeds(t *testing.T) {
 	payoutSend = func(content string) error { sent = append(sent, content); return nil }
 	defer func() { payoutSend = oldSend }()
 
-	syncPayoutNotifyStore(notifyTestPayouts(), true)
+	syncPayoutNotifyStore(notifyTestPayouts())
 	if len(sent) != 0 {
 		t.Fatalf("empty store file caused notifications: %v", sent)
 	}
@@ -958,7 +958,7 @@ func TestNotifyStoreTxHashChangeReannounces(t *testing.T) {
 	resetNotifyStore(t, storePath)
 
 	fresh := notifyTestPayouts()
-	syncPayoutNotifyStore(fresh, true) // seed
+	syncPayoutNotifyStore(fresh) // seed
 
 	var sent []string
 	oldSend := payoutSend
@@ -967,7 +967,7 @@ func TestNotifyStoreTxHashChangeReannounces(t *testing.T) {
 
 	// Same payment_id, different tx_hash (re-planned payout): announce again.
 	fresh[0].TxHash = "tx-9999999999999999999999999999999999999999999999999999999999999999"
-	syncPayoutNotifyStore(fresh, true)
+	syncPayoutNotifyStore(fresh)
 	if len(sent) != 1 || !strings.Contains(sent[0], "💰 **New Payout**") {
 		t.Fatalf("tx_hash change not re-announced: %v", sent)
 	}
@@ -984,7 +984,7 @@ func TestNotifyStoreIgnoresNoTxHash(t *testing.T) {
 
 	// Payments without a tx_hash never seed or announce.
 	noTx := []payoutRecord{{PaymentID: "pay-x", TokenAmount: 1.0, Completed: false, Blockchain: "solana"}}
-	syncPayoutNotifyStore(noTx, true)
+	syncPayoutNotifyStore(noTx)
 	if len(sent) != 0 {
 		t.Fatalf("no-tx_hash payments notified: %v", sent)
 	}
@@ -994,11 +994,11 @@ func TestNotifyStoreIgnoresNoTxHash(t *testing.T) {
 
 	// Mix: only the tx-hashed one seeds; the no-tx one is ignored.
 	mixed := append(notifyTestPayouts(), payoutRecord{PaymentID: "pay-x", TokenAmount: 1.0, Completed: false, Blockchain: "solana"})
-	syncPayoutNotifyStore(mixed, true)
+	syncPayoutNotifyStore(mixed)
 	if len(sent) != 0 {
 		t.Fatalf("mixed fetch notified: %v", sent)
 	}
-	syncPayoutNotifyStore(mixed, true)
+	syncPayoutNotifyStore(mixed)
 	if len(sent) != 0 {
 		t.Fatalf("re-fetch notified: %v", sent)
 	}

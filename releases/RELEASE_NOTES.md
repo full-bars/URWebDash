@@ -3,11 +3,11 @@
 This release fixes payout figures, alerts, page refresh and setup problems that a code review found.
 
 - A canceled payment shows as Canceled and no longer counts as pending money. An unknown amount shows a dash, not $0.00.
-- Payout alerts are now sent on their own. A failed send is tried again, up to five times.
+- Payout alerts are now sent on their own. Each alert is tried up to five times. The first payment of a new account is announced.
 - The Webhook page has one threshold box. Choosing a message style only previews it until you press "Use this style".
 - A stalled or failed read no longer freezes the dashboard or passes old payout figures as current.
 - A manual start stops both processes when one of them exits.
-- Installed services run the binary that installed them. The installer removes its temporary files.
+- Installed services start at boot and run the binary that installed them. A reinstall restarts them. The installer removes its temporary files.
 
 ### Upgrade notes
 
