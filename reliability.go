@@ -125,6 +125,12 @@ func fetchReliability(token string) (*reliabilityWindow, []byte, error) {
 // network id from the token and falls back to the network name, so a box that
 // switches account keeps the two histories apart.
 func reliabilityUserKey(token string) string {
+	if isAPIKeyCredential(token) {
+		/* an API key is opaque and secret: key the rows by a hash prefix, so a
+		   different key (another account) gets its own history and the key
+		   itself is never stored */
+		return "api_key:" + apiKeyFingerprint(token)[:16]
+	}
 	parts := strings.Split(token, ".")
 	if len(parts) >= 2 {
 		if payload, err := base64.RawURLEncoding.DecodeString(parts[1]); err == nil {

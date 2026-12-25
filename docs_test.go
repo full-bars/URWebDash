@@ -34,7 +34,7 @@ func TestDocumentedEnvVarsMatchExampleEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read example.env: %v", err)
 	}
-	for _, name := range []string{"URWEBDASH_HOME", "COINGECKO_API_KEY", "BT_RPC_URL", "PRICE_RPC", "ROOTWATCH_RPC"} {
+	for _, name := range []string{"URWEBDASH_HOME", "COINGECKO_API_KEY", "BT_RPC_URL", "PRICE_RPC", "ROOTWATCH_RPC", "API_KEY_PATH", "URNETWORK_API_KEY"} {
 		if !strings.Contains(table, "| `"+name+"` |") {
 			t.Errorf("README env table has no row for %s", name)
 		}

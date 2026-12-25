@@ -551,15 +551,41 @@ func openDB() (*sql.DB, error) {
 	return db, nil
 }
 
+// readJWT returns the credential to send to the URnetwork API: a session JWT
+// or a long-lived account API key. URNETWORK_API_KEY wins when set, then the
+// dashboard-owned API key file, then the credential file (JWT_PATH or
+// ~/.urnetwork/jwt), which may also hold an API key.
 func readJWT() (string, error) {
 	if cachedJWT != "" {
 		return cachedJWT, nil
+	}
+	if key := strings.TrimSpace(os.Getenv("URNETWORK_API_KEY")); key != "" {
+		if !validAPIKey(key) {
+			return "", fmt.Errorf("URNETWORK_API_KEY is not a valid API key (expected urn_ followed by 52 letters or digits)")
+		}
+		cachedJWT = key
+		liveToken.start(cachedJWT)
+		return cachedJWT, nil
+	}
+	if b, err := os.ReadFile(apiKeyPath()); err == nil {
+		if key := strings.TrimSpace(string(b)); key != "" {
+			if !validAPIKey(key) {
+				return "", fmt.Errorf("API key in %s is not valid (expected urn_ followed by 52 letters or digits)", apiKeyPath())
+			}
+			cachedJWT = key
+			liveToken.start(cachedJWT)
+			return cachedJWT, nil
+		}
 	}
 	b, err := os.ReadFile(jwtPath())
 	if err != nil {
 		return "", fmt.Errorf("read jwt: %w", err)
 	}
-	cachedJWT = strings.TrimSpace(string(b))
+	credential := strings.TrimSpace(string(b))
+	if isAPIKeyCredential(credential) && !validAPIKey(credential) {
+		return "", fmt.Errorf("API key in %s is not valid (expected urn_ followed by 52 letters or digits)", jwtPath())
+	}
+	cachedJWT = credential
 	liveToken.start(cachedJWT)
 	return cachedJWT, nil
 }
@@ -1231,6 +1257,11 @@ func serveHTTP(port string) {
 		} else {
 			fmt.Printf("[price] startup warm: alpha $%.4f\n", doc.AlphaUSD)
 		}
+	}, func() {
+		/* an API key is opaque and does not carry the network name; resolve it
+		   once here so the first page render has it. Bounded by startupWarmWait
+		   like the other startup work. */
+		prefetchAPIKeyNetworkName(token)
 	})
 	startPayoutPrimer(token, false)
 	/* keep live quotes moving on the warm pooled sockets, faster while the
@@ -2645,7 +2676,7 @@ func handleNetworkName(token string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{
-			"network_name": networkNameFromJWT(token),
+			"network_name": networkName(token),
 		})
 	}
 }

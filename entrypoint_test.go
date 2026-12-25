@@ -24,13 +24,14 @@ func readEntrypoint(t *testing.T) string {
 }
 
 // TestEntrypoint_JWTPreferenceOrder guards the resolution order:
-// existing /data/jwt beats /host-jwt, which beats URNETWORK_AUTH_CODE.
+// URNETWORK_API_KEY wins when set; otherwise existing /data/jwt beats
+// /host-jwt, which beats URNETWORK_AUTH_CODE.
 func TestEntrypoint_JWTPreferenceOrder(t *testing.T) {
 	s := readEntrypoint(t)
 
-	// Search only executable lines (skip the doc comment which mentions all three).
+	// Search only executable lines (skip the doc comment which mentions all).
 	lines := strings.Split(s, "\n")
-	var iExisting, iHost, iAuthCode = -1, -1, -1
+	var iExisting, iHost, iAuthCode, iAPIKey = -1, -1, -1, -1
 	for idx, ln := range lines {
 		if strings.HasPrefix(strings.TrimSpace(ln), "#") {
 			continue
@@ -44,14 +45,17 @@ func TestEntrypoint_JWTPreferenceOrder(t *testing.T) {
 		if iAuthCode == -1 && strings.Contains(ln, `URNETWORK_AUTH_CODE:-`) {
 			iAuthCode = idx
 		}
+		if iAPIKey == -1 && strings.Contains(ln, `URNETWORK_API_KEY:-`) {
+			iAPIKey = idx
+		}
 	}
 
-	if iExisting == -1 || iHost == -1 || iAuthCode == -1 {
-		t.Fatalf("entrypoint missing one of the JWT source branches")
+	if iExisting == -1 || iHost == -1 || iAuthCode == -1 || iAPIKey == -1 {
+		t.Fatalf("entrypoint missing one of the credential source branches")
 	}
-	if !(iExisting < iHost && iHost < iAuthCode) {
-		t.Errorf("JWT branch order wrong: existing(%d) must precede host-mount(%d) must precede auth-code(%d)",
-			iExisting, iHost, iAuthCode)
+	if !(iAPIKey < iExisting && iExisting < iHost && iHost < iAuthCode) {
+		t.Errorf("credential branch order wrong: api-key(%d) must precede existing(%d) must precede host-mount(%d) must precede auth-code(%d)",
+			iAPIKey, iExisting, iHost, iAuthCode)
 	}
 }
 
@@ -240,5 +244,89 @@ func TestSyncEnvConfigToVolume(t *testing.T) {
 	syncEnvConfigToVolume()
 	if _, err := os.Stat(wh); err != nil {
 		t.Fatal("webhook file should survive env removal")
+	}
+}
+
+// TestEntrypointSavesAPIKey runs the entrypoint under sh with a stub id so it
+// writes the key without root or a live API, and checks the key is stored
+// owner-only in its own file and never printed.
+func TestEntrypointSavesAPIKey(t *testing.T) {
+	valid := "urn_" + strings.Repeat("A", 52)
+	for _, c := range []struct {
+		name        string
+		key         string
+		existingJWT string
+		ok          bool
+	}{
+		{"new", valid, "", true},
+		{"wins over existing JWT", valid, "old-token", true},
+		{"short", "urn_short", "old-token", false},
+		{"bad prefix", "abc_" + strings.Repeat("A", 52), "", false},
+		{"bad char", "urn_" + strings.Repeat("A", 51) + "-", "", false},
+		{"long", "urn_" + strings.Repeat("A", 53), "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			stub := filepath.Join(root, "id")
+			if err := os.WriteFile(stub, []byte("#!/bin/sh\necho 1000\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			jwt := filepath.Join(root, "jwt")
+			keyFile := filepath.Join(root, "api_key")
+			if c.existingJWT != "" {
+				if err := os.WriteFile(jwt, []byte(c.existingJWT), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command("sh", entrypointScript, "true")
+			cmd.Env = append(os.Environ(),
+				"PATH="+root+":"+os.Getenv("PATH"),
+				"JWT_PATH="+jwt,
+				"API_KEY_PATH="+keyFile,
+				"URNETWORK_API_KEY="+c.key,
+				"URNETWORK_AUTH_CODE=")
+			out, err := cmd.CombinedOutput()
+			if c.ok && err != nil {
+				t.Fatalf("entrypoint failed: %v\n%s", err, out)
+			}
+			if !c.ok && err == nil {
+				t.Fatalf("entrypoint accepted an invalid key:\n%s", out)
+			}
+			if strings.Contains(string(out), c.key) {
+				t.Fatalf("entrypoint printed the key: %s", out)
+			}
+			if !c.ok {
+				if _, statErr := os.Stat(keyFile); !os.IsNotExist(statErr) {
+					t.Fatalf("invalid key wrote a key file: %v", statErr)
+				}
+				if c.existingJWT != "" {
+					if b, _ := os.ReadFile(jwt); string(b) != c.existingJWT {
+						t.Fatalf("invalid key changed the existing JWT to %q", b)
+					}
+				}
+				if !strings.Contains(string(out), "not a valid API key") {
+					t.Fatalf("missing refusal message: %s", out)
+				}
+				return
+			}
+			b, err := os.ReadFile(keyFile)
+			if err != nil || string(b) != c.key {
+				t.Fatalf("stored key = %q, %v; want the key", b, err)
+			}
+			fi, err := os.Stat(keyFile)
+			if err != nil || fi.Mode().Perm() != 0600 {
+				t.Fatalf("key file mode = %v, %v; want 0600", fi.Mode().Perm(), err)
+			}
+			if c.existingJWT != "" {
+				if b, _ := os.ReadFile(jwt); string(b) != c.existingJWT {
+					t.Fatalf("API key changed the existing JWT to %q", b)
+				}
+			} else if _, statErr := os.Stat(jwt); !os.IsNotExist(statErr) {
+				t.Fatalf("API key wrote a JWT file: %v", statErr)
+			}
+			if !strings.Contains(string(out), "API key saved to "+keyFile) {
+				t.Fatalf("missing save message: %s", out)
+			}
+		})
 	}
 }

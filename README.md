@@ -58,11 +58,15 @@ curl -fsSL https://raw.githubusercontent.com/full-bars/URWebDash/master/install.
 
 The installer downloads the binary and runs `urwebdash setup` as your regular user (no sudo). Setup:
 
-1. Prompts for an [auth code](https://ur.io), but only if you have no session token yet.
+1. Prompts for an auth code or a long-lived API key ([API keys](https://ur.io/app/account/api-keys)), but only if you have no credential file yet.
 2. Optionally asks for a Discord webhook URL and a traffic spike threshold. You can also add or change the webhook later in the dashboard under 🔔 Webhook.
 3. Auto-starts the poller and dashboard, and adds `~/.local/bin` to your PATH in your shell rc. If either one exits, the other is stopped too.
 
 When it finishes it starts the dashboard and prints the URL. The first poll happens immediately, so charts populate right away. The dashboard binds loopback only; for remote access see [Hosting options](#hosting-options).
+
+### Signing in with an API key
+
+Instead of a one-time auth code, paste a long-lived account API key from [https://ur.io/app/account/api-keys](https://ur.io/app/account/api-keys) where `urwebdash setup` asks for an auth code or API key, or set `URNETWORK_API_KEY=urn_...` for `urwebdash setup` or `docker`. The key is saved owner-only to its own credential file (`~/.urwebdash/api_key`, mode 0600; `API_KEY_PATH` overrides), separate from a provider JWT in `JWT_PATH`, and sent only in the `Authorization: Bearer` header; it is never printed or put in a URL. The dashboard uses it for the same coordinator calls as a JWT, reads the network name from `/network/user`, and keeps working when the old session expires. Existing auth code and JWT sign-in is unchanged. If `URNETWORK_API_KEY` is set at runtime it wins over the file. To replace a key in the file, write the new one there and restart. Revoking the key at ur.io ends this install's access.
 
 
 ### Updating
@@ -83,7 +87,7 @@ For a container started with `docker run`, pull the image, then recreate the con
 curl -fsSL https://raw.githubusercontent.com/full-bars/URWebDash/master/uninstall.sh | bash
 ```
 
-It asks before deleting data and never touches your URnetwork JWT.
+It asks before deleting data and never touches your URnetwork credential.
 
 ## System services
 
@@ -153,6 +157,8 @@ docker run -d --name urwebdash \
 
 Replace `AUTH_CODE_HERE` with a real code from https://ur.io (keep the single quotes). The code is exchanged once on first start, then removable from the container config.
 
+Or use a long-lived account API key instead: replace `-e URNETWORK_AUTH_CODE=...` with `-e URNETWORK_API_KEY='urn_...'` (create one at https://ur.io/app/account/api-keys). The entrypoint saves it owner-only to `/data/.urwebdash/api_key` (mode 0600), so the env var can be removed afterwards.
+
 The Discord webhook can be set in `.env` (`DISCORD_WEBHOOK_URL`) or configured later in the dashboard's 🔔 Webhook section — the URL is saved to `/data/.urwebdash/discord_webhook` and persists in the volume across container recreation. If both are set, the env var wins.
 
 For Compose instead of plain `docker run`:
@@ -167,8 +173,9 @@ docker compose up -d
 
 Auth options in Compose (pick one):
 
-1. Set `URNETWORK_AUTH_CODE` in `.env`.
-2. Uncomment the `~/.urnetwork/jwt:/host-jwt:ro` mount. The file is copied into the volume once; the host copy is never written.
+1. Set `URNETWORK_API_KEY` in `.env` (create one at https://ur.io/app/account/api-keys). It is saved owner-only to `/data/.urwebdash/api_key`, so it can be removed from `.env` afterwards.
+2. Set `URNETWORK_AUTH_CODE` in `.env`.
+3. Uncomment the `~/.urnetwork/jwt:/host-jwt:ro` mount. The file is copied into the volume once; the host copy is never written.
 
 All state lives in the `urwebdash-data` volume (or `./data` with Compose). Back up the data and `.env` together, neither alone is complete.
 
@@ -226,7 +233,9 @@ Environment variables:
 |---|---|---|
 | `UPDATE_CHECK` | `on` | Set to `off` to disable automatic release checks |
 | `STATS_INTERVAL` | `1h` | Polling interval, minimum 1m. The server reports served bytes about hourly, so a shorter interval mostly repeats the same figure |
-| `JWT_PATH` | `~/.urnetwork/jwt` | URnetwork session token file |
+| `JWT_PATH` | `~/.urnetwork/jwt` | URnetwork session token file (a long-lived API key in this file also works) |
+| `API_KEY_PATH` | `~/.urwebdash/api_key` | Dashboard-owned file for a long-lived API key (Docker: `/data/.urwebdash/api_key`), mode 0600. Read before `JWT_PATH` |
+| `URNETWORK_API_KEY` | *(unset)* | Optional long-lived account API key (`urn_...`) from https://ur.io/app/account/api-keys. When set it wins over the files; `urwebdash setup` or the Docker entrypoint saves it to `API_KEY_PATH` (mode 0600). Never share or commit it |
 | `URWEBDASH_HOME` | `~/.urwebdash` | Directory for dashboard-owned state: webhook URL, spike threshold, webhook style, timezone and the payout dedup store. `STATS_DB` overrides the database path inside it |
 | `STATS_DB` | `~/.urwebdash/wallet_stats.db` | SQLite database path |
 | `DISCORD_WEBHOOK_URL` | *(unset)* | Webhook for alerts, or `~/.urwebdash/discord_webhook` file (Docker: `/data/.urwebdash/discord_webhook`). Get one: Server Settings -> Integrations -> Webhooks. Also configurable in the dashboard under 🔔 Webhook; the env var wins if both are set |
@@ -401,9 +410,9 @@ Troubleshooting:
 
 | Symptom | Fix |
 |---|---|
-| `read jwt: no such file or directory` | No JWT at `~/.urnetwork/jwt`. Re-run the installer or copy one from your provider machine. |
+| `read jwt: no such file or directory` | No credential at `~/.urnetwork/jwt`. Re-run the installer, paste an API key, or copy a token from your provider machine. |
 | Empty charts | The poller fetches immediately on start. If still empty, wait for the next hour or lower `STATS_INTERVAL`. |
-| API errors after a while | JWT expired or rotated. Get a fresh one and restart. |
+| API errors after a while | JWT expired or rotated. Get a fresh one and restart. With an API key, check it still lists at https://ur.io/app/account/api-keys, replace it, and restart. |
 | Port already in use | `urwebdash serve 3002` |
 | No Discord notifications | Run `urwebdash testwebhook`, or open the dashboard's 🔔 Webhook section and click 📣 Send Test — it reports Discord's actual response. |
 | Duplicate rows today | `urwebdash cleanup` |

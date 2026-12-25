@@ -334,7 +334,7 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 		FX:          map[string]float64{"USD": 1},
 		PoolNotices: loadPoolNotices(),
 	}
-	d.NetworkName = networkNameFromJWT(token)
+	d.NetworkName = networkName(token)
 	d.Epochs = []dashEpochRow{}
 	d.Served = servedPayload{Intervals: []servedInterval{}, Weeks: []servedWeek{}}
 	if db != nil {

@@ -2,6 +2,12 @@
 
 All notable changes. Format loosely follows Keep a Changelog.
 
+## Unreleased
+
+### Added
+
+- Sign in with a long-lived URnetwork account API key from https://ur.io/app/account/api-keys instead of an auth code. `urwebdash setup` accepts a pasted key or `URNETWORK_API_KEY`, and the Docker entrypoint saves `URNETWORK_API_KEY` owner-only to the dashboard's own `API_KEY_PATH` file. The key is sent only as the bearer token and never logged or put in a URL; the network name is read from `/network/user`. Auth code and JWT sign-in still work.
+
 ## v0.0.38 - 2026-12-22
 
 ### Fixed

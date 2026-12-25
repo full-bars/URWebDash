@@ -1,9 +1,11 @@
 #!/bin/sh
-# Container entrypoint: make sure a JWT exists at $JWT_PATH before handing
-# off to the real command. Order of preference:
-#   1. JWT already in the data volume (survives restarts)
-#   2. Host jwt bind-mounted at /host-jwt (copied in once)
-#   3. URNETWORK_AUTH_CODE env var, exchanged for a session token once
+# Container entrypoint: make sure a credential exists at $JWT_PATH before
+# handing off to the real command. The credential is a session JWT or a
+# long-lived account API key. Order of preference:
+#   1. URNETWORK_API_KEY env var (validated, saved owner-only)
+#   2. credential already in the data volume (survives restarts)
+#   3. host jwt bind-mounted at /host-jwt (copied in once)
+#   4. URNETWORK_AUTH_CODE env var, exchanged for a session token once
 set -eu
 
 # If running as root (default), take ownership of a possibly root-created bind
@@ -14,8 +16,30 @@ if [ "$(id -u)" = "0" ]; then
 fi
 
 JWT="${JWT_PATH:-/data/jwt}"
+API_KEY_FILE="${API_KEY_PATH:-/data/.urwebdash/api_key}"
 
-if [ -s "$JWT" ]; then
+if [ -n "${URNETWORK_API_KEY:-}" ]; then
+  # Validate the same shape the server accepts (urn_ + 52 letters/digits)
+  # without ever echoing the key.
+  case "$URNETWORK_API_KEY" in
+    urn_*) ;;
+    *) echo "[entrypoint] URNETWORK_API_KEY is not a valid API key" >&2; exit 1 ;;
+  esac
+  if [ "${#URNETWORK_API_KEY}" -ne 56 ]; then
+    echo "[entrypoint] URNETWORK_API_KEY is not a valid API key" >&2
+    exit 1
+  fi
+  case "$URNETWORK_API_KEY" in
+    *[!A-Za-z0-9_]*)
+      echo "[entrypoint] URNETWORK_API_KEY is not a valid API key" >&2
+      exit 1 ;;
+  esac
+  (umask 077; mkdir -p "$(dirname "$API_KEY_FILE")")
+  (umask 077; printf '%s' "$URNETWORK_API_KEY" > "$API_KEY_FILE")
+  chmod 600 "$API_KEY_FILE" 2>/dev/null || true
+  unset URNETWORK_API_KEY URNETWORK_AUTH_CODE
+  echo "[entrypoint] API key saved to $API_KEY_FILE"
+elif [ -s "$JWT" ]; then
   echo "[entrypoint] using existing JWT at $JWT"
 elif [ -s /host-jwt ]; then
   cp /host-jwt "$JWT"
@@ -62,6 +86,7 @@ else
   echo "[entrypoint] no JWT found."
   echo "  Mount your host jwt:      -v ~/.urnetwork/jwt:/host-jwt:ro"
   echo "  Or set URNETWORK_AUTH_CODE (get one at https://ur.io)."
+  echo "  Or set URNETWORK_API_KEY (create one at https://ur.io/app/account/api-keys)."
   exit 1
 fi
 

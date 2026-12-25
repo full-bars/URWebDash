@@ -206,43 +206,110 @@ func prompt(label string) string {
 	return strings.TrimSpace(line)
 }
 
-// setupToken ensures the JWT file exists, exchanging an auth code if needed.
+// setupToken ensures the credential file exists, saving an API key or
+// exchanging an auth code if needed.
 func setupToken() {
-	path := jwtPath()
-	if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) > 0 {
-		fmt.Printf("[setup] token found at %s\n", path)
-		return
+	d := setupTokenDeps{
+		path:       jwtPath(),
+		apiKeyPath: apiKeyPath(),
+		out:        os.Stdout,
+		ask:        askSecret,
+		getenv:     os.Getenv,
+		exchange:   exchangeAuthCode,
+		write:      writeTokenFile,
+	}
+	if err := setupTokenTo(d); err != nil {
+		if !errors.Is(err, errSetupSkipped) {
+			fatal("%v", err)
+		}
+		os.Exit(1)
+	}
+}
+
+type setupTokenDeps struct {
+	path       string
+	apiKeyPath string
+	out        io.Writer
+	ask        func(string) string
+	getenv     func(string) string
+	exchange   func(string) (string, error)
+	write      func(string, string) error
+}
+
+var errSetupSkipped = errors.New("token setup skipped")
+
+// setupTokenTo is setupToken with its output, prompt, environment and
+// exchange passed in. It never prints a credential or an API key.
+func setupTokenTo(d setupTokenDeps) error {
+	if key := strings.TrimSpace(d.getenv("URNETWORK_API_KEY")); key != "" {
+		if !validAPIKey(key) {
+			return errors.New("URNETWORK_API_KEY is not a valid API key (expected urn_ followed by 52 letters or digits)")
+		}
+		if err := d.write(d.apiKeyPath, key); err != nil {
+			return fmt.Errorf("write %s: %w", d.apiKeyPath, err)
+		}
+		fmt.Fprintf(d.out, "[setup] API key saved to %s\n", d.apiKeyPath)
+		return nil
 	}
 
-	code := os.Getenv("URNETWORK_AUTH_CODE")
+	if b, err := os.ReadFile(d.apiKeyPath); err == nil {
+		if key := strings.TrimSpace(string(b)); key != "" {
+			if !validAPIKey(key) {
+				return fmt.Errorf("API key in %s is not valid (expected urn_ followed by 52 letters or digits)", d.apiKeyPath)
+			}
+			fmt.Fprintf(d.out, "[setup] API key found at %s\n", d.apiKeyPath)
+			return nil
+		}
+	}
+	if b, err := os.ReadFile(d.path); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+		fmt.Fprintf(d.out, "[setup] token found at %s\n", d.path)
+		return nil
+	}
 
+	code := strings.TrimSpace(d.getenv("URNETWORK_AUTH_CODE"))
 	if code == "" {
-		fmt.Println("No URnetwork token found at " + path)
-		fmt.Println("You can get an auth code at https://ur.io")
-		code = prompt("auth code (blank to skip): ")
+		fmt.Fprintf(d.out, "No URnetwork token found at %s\n", d.path)
+		fmt.Fprintln(d.out, "Paste an auth code or API key from https://ur.io (API keys: https://ur.io/app/account/api-keys)")
+		code = d.ask("auth code or API key (blank to skip): ")
 		if code == "" {
-			fmt.Println("[setup] skipped token setup. Add one later either:")
-			fmt.Println("  a) copy from your provider machine:")
-			fmt.Println("       mkdir -p ~/.urnetwork && scp host:.urnetwork/jwt " + path)
-			fmt.Println("  b) run: urwebdash setup   # and paste an auth code")
-			os.Exit(1)
+			fmt.Fprintln(d.out, "[setup] skipped token setup. Add one later either:")
+			fmt.Fprintln(d.out, "  a) copy from your provider machine:")
+			fmt.Fprintf(d.out, "       mkdir -p ~/.urnetwork && scp host:.urnetwork/jwt %s\n", d.path)
+			fmt.Fprintln(d.out, "  b) run: urwebdash setup   # and paste an auth code or API key")
+			return errSetupSkipped
 		}
 	}
 
-	tok, err := exchangeAuthCode(code)
-	if err != nil {
-		fatal("%v", err)
-	}
-	if err := writeTokenFile(path, tok); err != nil {
-		fatal("write %s: %v", path, err)
+	if isAPIKeyCredential(code) {
+		if !validAPIKey(code) {
+			return errors.New("that is not a valid API key (expected urn_ followed by 52 letters or digits)")
+		}
+		if err := d.write(d.apiKeyPath, code); err != nil {
+			return fmt.Errorf("write %s: %w", d.apiKeyPath, err)
+		}
+		fmt.Fprintf(d.out, "[setup] API key saved to %s\n", d.apiKeyPath)
+		return nil
 	}
 
-	// Clear the auth code from the terminal so it does not linger in
-	// scrollback or shell history.
+	tok, err := d.exchange(code)
+	if err != nil {
+		return err
+	}
+	if err := d.write(d.path, tok); err != nil {
+		return fmt.Errorf("write %s: %w", d.path, err)
+	}
+	fmt.Fprintf(d.out, "[setup] session token saved to %s\n", d.path)
+	return nil
+}
+
+// askSecret prompts for a secret and clears the line after it is read so it
+// does not linger in scrollback.
+func askSecret(label string) string {
+	value := prompt(label)
 	if r := promptReader(); r != nil {
 		clearLine()
 	}
-	fmt.Printf("[setup] session token saved to %s\n", path)
+	return value
 }
 
 // clearLine erases the current terminal line (best effort, POSIX terminals).
@@ -282,6 +349,11 @@ func writeTokenFile(path, tok string) error {
 		return err
 	}
 	if err := writeFileAtomic(path, []byte(strings.TrimSpace(tok)), 0600); err != nil {
+		return err
+	}
+	/* writeFileAtomic keeps an existing file's mode; a credential is always
+	   owner-only, whichever file held the previous token. */
+	if err := os.Chmod(path, 0600); err != nil {
 		return err
 	}
 	cachedJWT = "" // force re-read on next use

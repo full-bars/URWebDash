@@ -183,6 +183,11 @@ func (f *tokenFollower) get(token string, now time.Time) string {
 	if token == "" || token != f.first {
 		return token
 	}
+	/* a long-lived API key is not replaced under a running process: its file
+	   is separate from the rotated JWT, so do not follow the JWT file for it */
+	if isAPIKeyCredential(token) {
+		return token
+	}
 	if now.Sub(f.checked) < tokenCheckEvery {
 		return f.current
 	}
