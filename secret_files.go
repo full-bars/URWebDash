@@ -13,7 +13,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -137,6 +139,66 @@ func readPasswordSecretValue(envName, path string) (string, error) {
 		return "", fmt.Errorf("%s: %s is empty", envName, path)
 	}
 	return v, nil
+}
+
+// passwordSessionAccountPath holds a digest binding the saved session token
+// to the configured user auth and password files. It never holds either
+// value, so changing the configured account invalidates the token.
+func passwordSessionAccountPath() string {
+	return filepath.Join(stateDir(), "password_session_account")
+}
+
+// passwordCredentialBinding identifies the current password sign-in account
+// without storing the user auth or password. A changed file produces a new
+// digest, invalidating a cached token from the previous account.
+func passwordCredentialBinding(userAuth, password string) string {
+	h := sha256.New()
+	h.Write([]byte("urwebdash-password-session-v1\x00"))
+	h.Write([]byte(userAuth))
+	h.Write([]byte{0})
+	h.Write([]byte(password))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// writeStoredPasswordSession saves the token and the account digest binding it
+// to the configured secret files, owner-only.
+func writeStoredPasswordSession(token, binding string) error {
+	if err := writeStoredPasswordToken(token); err != nil {
+		return err
+	}
+	path := passwordSessionAccountPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	if err := writeFileAtomic(path, []byte(binding), 0600); err != nil {
+		return err
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		return err
+	}
+	return nil
+}
+
+// readStoredPasswordSession returns the saved token and its account digest.
+func readStoredPasswordSession() (token, binding string, err error) {
+	token, err = readStoredPasswordToken()
+	if err != nil || token == "" {
+		return token, "", err
+	}
+	b, berr := os.ReadFile(passwordSessionAccountPath())
+	if errors.Is(berr, fs.ErrNotExist) {
+		return token, "", nil
+	}
+	if berr != nil {
+		return "", "", fmt.Errorf("read saved password session account %s: %w", passwordSessionAccountPath(), berr)
+	}
+	return token, strings.TrimSpace(string(b)), nil
+}
+
+// removeStoredPasswordSession deletes the saved token and account digest.
+func removeStoredPasswordSession() {
+	_ = os.Remove(passwordTokenPath())
+	_ = os.Remove(passwordSessionAccountPath())
 }
 
 // passwordTokenPath is the dashboard-owned file holding only the session
@@ -393,6 +455,12 @@ func signInWithPassword(userAuth, password string) (token string, retryAfter tim
 // attemptPasswordSignIn validates the secret files, signs in once (subject to
 // the backoff window) and saves only the returned token.
 func attemptPasswordSignIn(cfg passwordSecretConfig, now time.Time) (string, error) {
+	return attemptPasswordSignInFor(cfg, "", now)
+}
+
+// attemptPasswordSignInFor signs in and saves the token only when the returned
+// session names the same account as expected (when expected is non-empty).
+func attemptPasswordSignInFor(cfg passwordSecretConfig, expected string, now time.Time) (string, error) {
 	if wait, blocked := passwordSignInBlocked(now); blocked {
 		return "", fmt.Errorf("password sign-in is waiting %s before the next attempt after a failed sign-in", wait.Round(time.Second))
 	}
@@ -404,12 +472,16 @@ func attemptPasswordSignIn(cfg passwordSecretConfig, now time.Time) (string, err
 	if err != nil {
 		return "", err
 	}
+	binding := passwordCredentialBinding(userAuth, password)
 	token, retryAfter, err := signInWithPassword(userAuth, password)
 	if err != nil {
 		recordPasswordSignInFailure(now, retryAfter)
 		return "", err
 	}
-	if err := writeStoredPasswordToken(token); err != nil {
+	if expected != "" && !sameAccount(expected, token) {
+		return "", errors.New("sign-in returned a session token for another account")
+	}
+	if err := writeStoredPasswordSession(token, binding); err != nil {
 		return "", fmt.Errorf("save password session token: %w", err)
 	}
 	clearPasswordSignInBackoff()
@@ -422,20 +494,29 @@ func attemptPasswordSignIn(cfg passwordSecretConfig, now time.Time) (string, err
 // error with no fallback to another credential. When a proactive sign-in fails
 // but the saved token is still unexpired, that token is used until it expires.
 func passwordCredential(cfg passwordSecretConfig, now time.Time) (string, error) {
-	if _, err := readSecretValue(userAuthFileEnv, cfg.userAuthFile); err != nil {
-		return "", err
-	}
-	if _, err := readPasswordSecretValue(passwordFileEnv, cfg.passwordFile); err != nil {
-		return "", err
-	}
-	token, err := readStoredPasswordToken()
+	userAuth, err := readSecretValue(userAuthFileEnv, cfg.userAuthFile)
 	if err != nil {
 		return "", err
+	}
+	password, err := readPasswordSecretValue(passwordFileEnv, cfg.passwordFile)
+	if err != nil {
+		return "", err
+	}
+	binding := passwordCredentialBinding(userAuth, password)
+	token, bound, err := readStoredPasswordSession()
+	if err != nil {
+		return "", err
+	}
+	if token != "" && bound != binding {
+		/* the configured account changed: never reuse the previous account's
+		   token and never fall back to it */
+		removeStoredPasswordSession()
+		token = ""
 	}
 	if token != "" && !passwordTokenNearExpiry(token, now) {
 		return token, nil
 	}
-	fresh, err := attemptPasswordSignIn(cfg, now)
+	fresh, err := attemptPasswordSignInFor(cfg, token, now)
 	if err == nil {
 		return fresh, nil
 	}
@@ -453,6 +534,12 @@ func passwordCredential(cfg passwordSecretConfig, now time.Time) (string, error)
 // wait when the backoff window is open or a token minted moments ago was
 // refused again (which backs off instead of looping).
 func passwordRefreshToken(cfg passwordSecretConfig, now, lastSignIn time.Time) (string, error) {
+	return passwordRefreshTokenFor("", cfg, now, lastSignIn)
+}
+
+// passwordRefreshTokenFor is passwordRefreshToken keeping the running
+// session's account: a refresh never replaces it with another account's token.
+func passwordRefreshTokenFor(current string, cfg passwordSecretConfig, now, lastSignIn time.Time) (string, error) {
 	if _, blocked := passwordSignInBlocked(now); blocked {
 		return "", nil
 	}
@@ -460,5 +547,5 @@ func passwordRefreshToken(cfg passwordSecretConfig, now, lastSignIn time.Time) (
 		recordPasswordSignInFailure(now, 0)
 		return "", nil
 	}
-	return attemptPasswordSignIn(cfg, now)
+	return attemptPasswordSignInFor(cfg, current, now)
 }

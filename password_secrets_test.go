@@ -181,7 +181,7 @@ func TestReadJWTPasswordSignIn(t *testing.T) {
 		if err := os.MkdirAll(e.stateDir, 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(passwordTokenPath(), []byte(token), 0600); err != nil {
+		if err := writeStoredPasswordSession(token, passwordCredentialBinding(userAuth, password)); err != nil {
 			t.Fatal(err)
 		}
 		srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {
@@ -210,7 +210,7 @@ func TestReadJWTPasswordSignIn(t *testing.T) {
 			t.Fatal(err)
 		}
 		old := syntheticSessionToken("synthetic-net", "user-1", now.Add(6*24*time.Hour))
-		if err := os.WriteFile(passwordTokenPath(), []byte(old), 0600); err != nil {
+		if err := writeStoredPasswordSession(old, passwordCredentialBinding(userAuth, password)); err != nil {
 			t.Fatal(err)
 		}
 		srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {
@@ -241,7 +241,7 @@ func TestReadJWTPasswordSignIn(t *testing.T) {
 		header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`))
 		payload := base64.RawURLEncoding.EncodeToString([]byte(`{"network_name":"synthetic-net"}`))
 		noExp := header + "." + payload + ".s"
-		if err := os.WriteFile(passwordTokenPath(), []byte(noExp), 0600); err != nil {
+		if err := writeStoredPasswordSession(noExp, passwordCredentialBinding(userAuth, password)); err != nil {
 			t.Fatal(err)
 		}
 		srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {

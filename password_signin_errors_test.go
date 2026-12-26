@@ -363,7 +363,7 @@ func TestPasswordCredentialKeepsUnexpiredTokenOnRefreshFailure(t *testing.T) {
 			if c.writeOK {
 				tok = old
 			}
-			if err := os.WriteFile(passwordTokenPath(), []byte(tok), 0600); err != nil {
+			if err := writeStoredPasswordSession(tok, passwordCredentialBinding(userAuth, password)); err != nil {
 				t.Fatal(err)
 			}
 			srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {

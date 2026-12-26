@@ -267,16 +267,21 @@ func (f *tokenFollower) getPasswordLocked(now time.Time) string {
 	lastSignIn := f.lastSignIn
 	f.mu.Unlock()
 
-	newToken, err := passwordRefreshToken(cfg, now, lastSignIn)
+	newToken, err := passwordRefreshTokenFor(f.current, cfg, now, lastSignIn)
 
 	f.mu.Lock()
 	f.refreshing = false
 	if err == nil && newToken != "" {
-		f.current = newToken
-		f.authRefused = ""
-		f.lastSignIn = now
-		fmt.Println("[auth] password sign-in refreshed the session token")
-	} else if err != nil {
+		if !sameAccount(f.current, newToken) {
+			err = errors.New("password sign-in returned a session token for another account")
+		} else {
+			f.current = newToken
+			f.authRefused = ""
+			f.lastSignIn = now
+			fmt.Println("[auth] password sign-in refreshed the session token")
+		}
+	}
+	if err != nil {
 		fmt.Printf("[auth] password sign-in failed: %v\n", err)
 	}
 	cur := f.current
@@ -296,31 +301,45 @@ func signature(token string) string {
 	return token[strings.LastIndex(token, ".")+1:]
 }
 
-// sameAccount tells whether two tokens name the same user and network. A token
-// that names neither never matches.
+// sameAccount tells whether two tokens name the same user and network. Both
+// must name a user id and at least one network field, and those must agree; a
+// token that names neither never matches.
 func sameAccount(a, b string) bool {
-	ua, na := tokenAccount(a)
-	ub, nb := tokenAccount(b)
-	return ua+na != "" && ua == ub && na == nb
+	ua, na, nna := tokenAccount(a)
+	ub, nb, nnb := tokenAccount(b)
+	if ua == "" || ub == "" || ua != ub {
+		return false
+	}
+	if na == "" && nna == "" || nb == "" && nnb == "" {
+		return false
+	}
+	if na != "" && nb != "" && na != nb {
+		return false
+	}
+	if nna != "" && nnb != "" && nna != nnb {
+		return false
+	}
+	return true
 }
 
-func tokenAccount(token string) (user, network string) {
+func tokenAccount(token string) (user, networkID, networkName string) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return "", ""
+		return "", "", ""
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return "", ""
+		return "", "", ""
 	}
 	var c struct {
-		UserID    string `json:"user_id"`
-		NetworkID string `json:"network_id"`
+		UserID      string `json:"user_id"`
+		NetworkID   string `json:"network_id"`
+		NetworkName string `json:"network_name"`
 	}
 	if json.Unmarshal(payload, &c) != nil {
-		return "", ""
+		return "", "", ""
 	}
-	return c.UserID, c.NetworkID
+	return c.UserID, c.NetworkID, c.NetworkName
 }
 
 // ---- files ----
