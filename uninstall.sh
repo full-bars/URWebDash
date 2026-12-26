@@ -5,8 +5,67 @@ set -euo pipefail
 
 BIN_NAME="urwebdash"
 
-log() { printf '\033[1;32m==>\\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33mwarning:\\033[0m %s\n' "$*"; }
+log() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*"; }
+
+# --- protected paths and installed unit settings ---------------------------
+# Collect these before the unit files are removed: a supplied secret or a
+# provider JWT recorded in an installed unit must stay protected even when
+# uninstall runs without the original environment variables. Compare paths and
+# file identity (-ef) so an aliased path cannot bypass the protection.
+LEGACY_DATA_DIR="$HOME/.urnetwork"
+LEGACY_STATE_DIR="$HOME/.urwebdash"
+STATE_DIR="${URWEBDASH_HOME:-}"
+UNIT_DIR="${URWEBDASH_UNIT_DIR:-/etc/systemd/system}"
+
+declare -a PROTECTED=()
+add_protected() {
+  if [ -n "${1:-}" ]; then
+    PROTECTED+=("$1")
+  fi
+}
+add_protected "${URNETWORK_API_KEY_FILE:-}"
+add_protected "${URNETWORK_USER_AUTH_FILE:-}"
+add_protected "${URNETWORK_PASSWORD_FILE:-}"
+add_protected "${JWT_PATH:-}"
+add_protected "$LEGACY_DATA_DIR/jwt"
+
+UNIT_STATE_DIR=""
+UNIT_API_KEY_PATH=""
+read_unit_env() {
+  local file line name value
+  for file in "$UNIT_DIR/urwebdash-run.service" "$UNIT_DIR/urwebdash-serve.service"; do
+    [ -r "$file" ] || continue
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        Environment=*) ;;
+        *) continue ;;
+      esac
+      line="${line#Environment=}"
+      name="${line%%=*}"
+      value="${line#*=}"
+      [ -n "$value" ] || continue
+      case "$name" in
+        URNETWORK_API_KEY_FILE|URNETWORK_USER_AUTH_FILE|URNETWORK_PASSWORD_FILE|JWT_PATH)
+          add_protected "$value"
+          ;;
+        URWEBDASH_HOME)
+          [ -n "$UNIT_STATE_DIR" ] || UNIT_STATE_DIR="$value"
+          ;;
+        API_KEY_PATH)
+          [ -n "$UNIT_API_KEY_PATH" ] || UNIT_API_KEY_PATH="$value"
+          ;;
+      esac
+    done < "$file"
+  done
+}
+read_unit_env
+
+if [ -z "$STATE_DIR" ] && [ -n "$UNIT_STATE_DIR" ]; then
+  STATE_DIR="$UNIT_STATE_DIR"
+fi
+STATE_DIR="${STATE_DIR:-$LEGACY_STATE_DIR}"
+API_KEY_PATH_SELECTED="${API_KEY_PATH:-$UNIT_API_KEY_PATH}"
 
 # --- systemd services (if present) ----------------------------------------
 if [ "$(id -u)" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
@@ -33,41 +92,38 @@ fi
 # (URWEBDASH_HOME or ~/.urwebdash) and the legacy locations. Provider files
 # such as jwt are never on this list, and paths supplied as secret files or
 # provider JWTs are protected even if a variable points at one of them.
-STATE_DIR="${URWEBDASH_HOME:-$HOME/.urwebdash}"
-LEGACY_DATA_DIR="$HOME/.urnetwork"
-LEGACY_STATE_DIR="$HOME/.urwebdash"
-
-declare -a PROTECTED=()
-add_protected() {
-  if [ -n "${1:-}" ]; then
-    PROTECTED+=("$1")
-  fi
-}
-add_protected "${URNETWORK_API_KEY_FILE:-}"
-add_protected "${URNETWORK_USER_AUTH_FILE:-}"
-add_protected "${URNETWORK_PASSWORD_FILE:-}"
-add_protected "${JWT_PATH:-}"
-add_protected "$LEGACY_DATA_DIR/jwt"
-
 is_protected() {
   local p="$1" x
+  local count="${#PROTECTED[@]}"
+  [ "$count" -gt 0 ] || return 1
   for x in "${PROTECTED[@]}"; do
-    [ "$p" = "$x" ] && return 0
+    if [ "$p" = "$x" ] || [ "$p" -ef "$x" ]; then
+      return 0
+    fi
   done
   return 1
 }
 
 declare -a FILES=()
-declare -A SEEN=()
+is_listed() {
+  local p="$1" f
+  local count="${#FILES[@]}"
+  [ "$count" -gt 0 ] || return 1
+  for f in "${FILES[@]}"; do
+    if [ "$f" = "$p" ] || [ "$f" -ef "$p" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
 add_candidate() {
-  local p="$1"
+  local p="${1:-}"
   [ -n "$p" ] || return 0
   if is_protected "$p"; then
     return 0
   fi
   if [ -f "$p" ] || [ -L "$p" ]; then
-    if [ -z "${SEEN[$p]:-}" ]; then
-      SEEN[$p]=1
+    if ! is_listed "$p"; then
       FILES+=("$p")
     fi
   fi
@@ -88,15 +144,14 @@ add_state_dir() {
     add_candidate "$d/$name"
   done
 }
-
 add_state_dir "$STATE_DIR"
 add_state_dir "$LEGACY_STATE_DIR"
 add_state_dir "$LEGACY_DATA_DIR"
 add_state_dir "$STATE_DIR/.urnetwork"
 add_state_dir "$HOME/.urwebdash/.urnetwork"
 
-if [ -n "${API_KEY_PATH:-}" ]; then
-  add_candidate "$API_KEY_PATH"
+if [ -n "$API_KEY_PATH_SELECTED" ]; then
+  add_candidate "$API_KEY_PATH_SELECTED"
 fi
 if [ -n "${STATS_DB:-}" ]; then
   add_candidate "$STATS_DB"
@@ -112,7 +167,9 @@ is_key_path() {
   local p="$1"
   [ "$p" = "$STATE_DIR/api_key" ] && return 0
   [ "$p" = "$LEGACY_STATE_DIR/api_key" ] && return 0
-  [ -n "${API_KEY_PATH:-}" ] && [ "$p" = "$API_KEY_PATH" ] && return 0
+  if [ -n "$API_KEY_PATH_SELECTED" ] && { [ "$p" = "$API_KEY_PATH_SELECTED" ] || [ "$p" -ef "$API_KEY_PATH_SELECTED" ]; }; then
+    return 0
+  fi
   return 1
 }
 is_token_path() {
@@ -123,13 +180,15 @@ is_token_path() {
 }
 
 declare -a KEY_FILES=() TOKEN_FILES=()
-for f in "${FILES[@]}"; do
-  if is_key_path "$f"; then
-    KEY_FILES+=("$f")
-  elif is_token_path "$f"; then
-    TOKEN_FILES+=("$f")
-  fi
-done
+if [ "${#FILES[@]}" -gt 0 ]; then
+  for f in "${FILES[@]}"; do
+    if is_key_path "$f"; then
+      KEY_FILES+=("$f")
+    elif is_token_path "$f"; then
+      TOKEN_FILES+=("$f")
+    fi
+  done
+fi
 
 if [ "${#FILES[@]}" -gt 0 ]; then
   echo

@@ -158,3 +158,151 @@ func TestUninstallProtectsProviderJWT(t *testing.T) {
 		t.Fatalf("claimed to delete the provider JWT:\n%s", out)
 	}
 }
+
+// A supplied secret path that aliases the state file through a dot segment or
+// symlink is protected by file identity, not only path strings.
+func TestUninstallProtectsAliasedSecretPaths(t *testing.T) {
+	home := t.TempDir()
+	state := filepath.Join(home, ".urwebdash")
+	if err := os.MkdirAll(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(state, "api_key")
+	key := testAPIKey('V')
+	if err := os.WriteFile(keyPath, []byte(key), 0600); err != nil {
+		t.Fatal(err)
+	}
+	webhook := filepath.Join(state, "discord_webhook")
+	if err := os.WriteFile(webhook, []byte("https://discord.com/api/webhooks/synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(home, ".urwebdash", ".", "api_key")
+	out := runUninstallExtra(t, home, []string{
+		apiKeyFileEnv + "=" + alias,
+		"URWEBDASH_HOME=",
+		"API_KEY_PATH=",
+		"URWEBDASH_UNIT_DIR=" + filepath.Join(home, "no-units"),
+	}, "yes\n", true)
+	if b, err := os.ReadFile(keyPath); err != nil || string(b) != key {
+		t.Fatalf("supplied secret via aliased path was touched: %q, %v", b, err)
+	}
+	if _, err := os.Stat(webhook); !os.IsNotExist(err) {
+		t.Fatalf("state webhook still exists: %v", err)
+	}
+	if !strings.Contains(out, "were not touched") {
+		t.Fatalf("missing supplied-secret message:\n%s", out)
+	}
+	if strings.Contains(out, "Deleted saved API key file") || strings.Contains(out, key) {
+		t.Fatalf("aliased secret was listed or deleted:\n%s", out)
+	}
+}
+
+// API_KEY_PATH pointing at an aliased provider JWT must not delete the JWT.
+func TestUninstallProtectsAliasedProviderJWT(t *testing.T) {
+	home := t.TempDir()
+	legacy := filepath.Join(home, ".urnetwork")
+	if err := os.MkdirAll(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	jwtFile := filepath.Join(legacy, "jwt")
+	if err := os.WriteFile(jwtFile, []byte("h.e30.synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(home, ".urwebdash")
+	if err := os.MkdirAll(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	signInState := filepath.Join(state, "password_signin.json")
+	if err := os.WriteFile(signInState, []byte(`{"failures":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(home, ".urnetwork", ".", "jwt")
+	out := runUninstallExtra(t, home, []string{
+		"API_KEY_PATH=" + alias,
+		"URWEBDASH_HOME=",
+		apiKeyFileEnv + "=",
+		"URWEBDASH_UNIT_DIR=" + filepath.Join(home, "no-units"),
+	}, "yes\n", true)
+	if b, err := os.ReadFile(jwtFile); err != nil || string(b) != "h.e30.synthetic" {
+		t.Fatalf("provider JWT via aliased API_KEY_PATH was touched: %q, %v", b, err)
+	}
+	if _, err := os.Stat(signInState); !os.IsNotExist(err) {
+		t.Fatalf("current state file still exists: %v", err)
+	}
+	if strings.Contains(out, "Deleted saved API key file") {
+		t.Fatalf("claimed to delete the aliased provider JWT:\n%s", out)
+	}
+}
+
+// Paths recorded in installed units are read before those units are removed:
+// a supplied secret at the state key path stays protected and the unit's
+// URWEBDASH_HOME locates the state files.
+func TestUninstallProtectsInstalledUnitPaths(t *testing.T) {
+	home := t.TempDir()
+	state := filepath.Join(home, "unit-state")
+	if err := os.MkdirAll(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	supplied := filepath.Join(state, "api_key")
+	key := testAPIKey('U')
+	if err := os.WriteFile(supplied, []byte(key), 0600); err != nil {
+		t.Fatal(err)
+	}
+	webhook := filepath.Join(state, "discord_webhook")
+	if err := os.WriteFile(webhook, []byte("https://discord.com/api/webhooks/synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	unitDir := t.TempDir()
+	unit := "Environment=" + apiKeyFileEnv + "=" + supplied + "\n" +
+		"Environment=URWEBDASH_HOME=" + state + "\n" +
+		"Environment=API_KEY_PATH=" + supplied + "\n"
+	if err := os.WriteFile(filepath.Join(unitDir, "urwebdash-run.service"), []byte(unit), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := runUninstallExtra(t, home, []string{
+		"URWEBDASH_UNIT_DIR=" + unitDir,
+		"URWEBDASH_HOME=",
+		apiKeyFileEnv + "=",
+		"API_KEY_PATH=",
+	}, "y\n", true)
+	if b, err := os.ReadFile(supplied); err != nil || string(b) != key {
+		t.Fatalf("supplied secret recorded in the unit was touched: %q, %v", b, err)
+	}
+	if _, err := os.Stat(webhook); !os.IsNotExist(err) {
+		t.Fatalf("state webhook from the unit state dir still exists: %v", err)
+	}
+	if strings.Contains(out, "Deleted saved API key file "+supplied) {
+		t.Fatalf("unit-supplied secret was listed for deletion:\n%s", out)
+	}
+}
+
+// uninstall.sh must stay Bash 3.2 compatible (macOS) and handle an empty
+// removal list under set -u.
+func TestUninstallPortableBash(t *testing.T) {
+	raw, err := os.ReadFile("uninstall.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(raw)
+	for _, bad := range []string{"declare -A", "mapfile", "readarray", "coproc"} {
+		if strings.Contains(script, bad) {
+			t.Errorf("uninstall.sh uses Bash 4+ construct %q", bad)
+		}
+	}
+	if out, err := exec.Command("bash", "-n", "uninstall.sh").CombinedOutput(); err != nil {
+		t.Fatalf("bash -n uninstall.sh: %v\n%s", err, out)
+	}
+	home := t.TempDir()
+	unitDir := t.TempDir()
+	out := runUninstallExtra(t, home, []string{
+		"URWEBDASH_UNIT_DIR=" + unitDir,
+		"URWEBDASH_HOME=",
+		"API_KEY_PATH=",
+		apiKeyFileEnv + "=",
+		userAuthFileEnv + "=",
+		passwordFileEnv + "=",
+	}, "n\n", false)
+	if !strings.Contains(out, "Uninstall complete.") {
+		t.Fatalf("uninstall with no files failed:\n%s", out)
+	}
+}
