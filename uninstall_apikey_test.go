@@ -30,6 +30,13 @@ func uninstallSafePath(t *testing.T) string {
 
 // runUninstall runs uninstall.sh with HOME set to home. When tty is true it
 // runs under script(1) so the interactive data question reads input.
+// uninstallEnv is the whole environment for an uninstall run. Nothing comes
+// from the host, so a real STATS_DB or unit directory can never be reached.
+func uninstallEnv(t *testing.T, home string) []string {
+	t.Helper()
+	return []string{"HOME=" + home, "PATH=" + uninstallSafePath(t), "URWEBDASH_UNIT_DIR=" + t.TempDir()}
+}
+
 func runUninstall(t *testing.T, home, input string, tty bool) string {
 	t.Helper()
 	wd, err := os.Getwd()
@@ -47,7 +54,7 @@ func runUninstall(t *testing.T, home, input string, tty bool) string {
 	} else {
 		cmd = exec.Command("bash", "uninstall.sh")
 	}
-	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+uninstallSafePath(t))
+	cmd.Env = uninstallEnv(t, home)
 	cmd.Stdin = strings.NewReader(input)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

@@ -1,43 +1,109 @@
 # v0.0.39
 
-This release adds two more ways to sign in to URWebDash: a long-lived account API key, and your account email or phone with password from secret files. Auth code sign-in is unchanged.
+This release adds two new ways to sign in to URWebDash:
+
+- An account API key.
+- Your account email or phone, with your password.
+
+Auth code sign-in does not change.
 
 > [!IMPORTANT]
-> **Protect your API key. It is full access to your account.**
-> The key this dashboard needs cannot be limited to read only. Agent keys do not work here. Anyone who has it can change your payout wallet, add new sign-in methods or delete your account. It never expires, and resetting your password does not stop it.
+> **Protect your API key. It gives full access to your account.**
+> You cannot limit this key to read only. Agent keys do not work here.
+> A person with the key can change your payout wallet, add sign-in methods or delete your account.
+> The key does not expire. A password reset does not stop it.
 >
-> - Make a separate key just for this dashboard.
-> - Keep it in a locked-down file (`chmod 400`). Don't paste it into commands, `.env` files or chats.
-> - If it may have leaked, revoke it right away at https://ur.io/app/account/api-keys, then check your payout wallet and sign-in methods.
+> - Make a separate key for this dashboard only.
+> - Keep the key in a file that only you can read. Do not put it in commands, `.env` files or chats.
+> - If the key leaks, revoke it at once at https://ur.io/app/account/api-keys. Then check your payout wallet and sign-in methods.
 >
 > I'd like to see limited keys that work here, and plan to raise it.
 
 ### Sign-in
 
-- **API key (new).** Create a key at https://ur.io/app/account/api-keys and paste it where `urwebdash setup` asks for an auth code or API key, or point `URNETWORK_API_KEY_FILE` at a read-only Docker or systemd secret file. The key is saved owner-only to `~/.urwebdash/api_key` (Docker `/data/.urwebdash/api_key`), or used in place from the secret file and never copied. It is sent only as the bearer token and never printed or put in a URL.
-- **Username and password (new).** Set `USER_AUTH_FILE` to a file holding your account email or phone and `PASSWORD_FILE` to a file holding the password. The dashboard signs in once and saves only the session token (`~/.urwebdash/password_session_token`, mode 0600; Docker `/data/.urwebdash/password_session_token`). There is no plain password environment variable.
-- **Auth code (unchanged).** The one-time code from https://ur.io works as before: run the installer or `urwebdash setup`, paste it at the prompt, and it is exchanged once for a session token at `~/.urnetwork/jwt` (`JWT_PATH`; Docker `/data/jwt`).
-- **Order when several are set.** `URNETWORK_API_KEY`, then `URNETWORK_API_KEY_FILE`, then `USER_AUTH_FILE` with `PASSWORD_FILE`, then the saved key file, then the credential file. A password file set alone is an error even when an API key is set. `URNETWORK_AUTH_CODE` is used only by setup or the Docker entrypoint when nothing higher is set.
-- **Secret files.** Only the selected source has to load: when no higher-priority credential is set, a set `URNETWORK_API_KEY_FILE`, `USER_AUTH_FILE` or `PASSWORD_FILE` is never ignored, and a missing, unreadable or wrong file is a clear error with no fallback. A higher-priority credential wins and lower-priority files are not read (Docker warns when `URNETWORK_API_KEY` wins over `URNETWORK_API_KEY_FILE`). `USER_AUTH_FILE` or `PASSWORD_FILE` set alone is always an error, even with an API key set. `setup --install-services` is stricter: its check also reads `USER_AUTH_FILE` and `PASSWORD_FILE` when they are set, even if an API key wins, so unset any credential variable you are not using before you run it (`sudo -E` passes them along). Keep secret files outside the repository and Docker build context; plain Compose does not encrypt them.
-- **API key scope.** An API key gives full control of your URnetwork account, not only read access. It never expires and a password reset does not stop it. Anyone who gets it can change your payout wallet, create keys and sign-in methods, or delete the account. If it leaks, remove it at ur.io, reset your password, and check your keys, sign-in methods and payout wallet.
-- **Password scope.** A password gives full account access and works on the https://ur.io website. An API key is the better choice; use password sign-in only when an API key is not an option, and change the password at ur.io if it leaks.
-- **Services and uninstall.** `urwebdash setup --install-services` writes only the secret-file paths into the units and checks the credential before restarting them. `uninstall.sh` offers to delete the saved key file and password session token, never deletes your secret files, and reminds you to revoke the key or end the session at ur.io.
+#### API key (new)
+
+1. Create a key at https://ur.io/app/account/api-keys.
+2. Run `urwebdash setup`.
+3. Paste the key when setup asks for an auth code or API key.
+
+As an alternative, set `URNETWORK_API_KEY_FILE` to a read-only Docker or systemd secret file.
+
+- A pasted key is saved to `~/.urwebdash/api_key` (Docker: `/data/.urwebdash/api_key`). Only you can read the file.
+- A secret file is read where it is. The dashboard does not copy it.
+- The dashboard does not print the key or put it in a URL.
+
+#### Username and password (new)
+
+- Set `USER_AUTH_FILE` to a file that contains your account email or phone.
+- Set `PASSWORD_FILE` to a file that contains your password.
+
+The dashboard signs in once and saves only the session token. The token is in `~/.urwebdash/password_session_token` (Docker: `/data/.urwebdash/password_session_token`). You cannot put the password in an environment variable.
+
+#### Auth code (no change)
+
+1. Get a one-time code at https://ur.io.
+2. Run the installer or `urwebdash setup`.
+3. Paste the code.
+
+The session token is saved to `~/.urnetwork/jwt` (`JWT_PATH`; Docker: `/data/jwt`).
+
+#### Which sign-in wins
+
+If you set more than one, the dashboard uses the first one in this list:
+
+1. `URNETWORK_API_KEY`
+2. `URNETWORK_API_KEY_FILE`
+3. `USER_AUTH_FILE` with `PASSWORD_FILE`
+4. The saved key file
+5. The saved token file
+
+`URNETWORK_AUTH_CODE` is used only by setup or Docker, when nothing higher is set.
+
+#### Secret files
+
+- Only the selected source has to load. A higher source wins, and the dashboard does not read the lower files. Docker warns when `URNETWORK_API_KEY` wins over `URNETWORK_API_KEY_FILE`.
+- A missing or wrong file for the selected source is an error. The dashboard does not try a different sign-in.
+- `USER_AUTH_FILE` or `PASSWORD_FILE` set alone is always an error, even with an API key set.
+- `setup --install-services` also reads both password files when they are set. Before you run it, unset the variables that you do not use. `sudo -E` keeps them.
+- Keep secret files outside the repository and the Docker build context. Plain Compose does not encrypt them.
+
+#### Password safety
+
+A password gives full account access, also on the https://ur.io website. Use an API key if you can. If the password leaks, change it at ur.io.
+
+#### Services and uninstall
+
+- `urwebdash setup --install-services` writes only the secret file paths into the services. It checks the sign-in before it restarts them.
+- Do not keep these files in `/tmp` or `/var/tmp`. The services cannot see those folders.
+- `uninstall.sh` asks before it deletes the saved key and session token. It never deletes your secret files.
+- After you uninstall, revoke the key or end the session at ur.io.
 
 ### Using it with Docker
 
-#### Docker Compose
+#### API key with Docker Compose
 
-1. Make a folder for it, then put your API key in a file and lock it down:
+1. Make a folder and an empty key file:
 
 ```
 umask 077
 mkdir -p ~/urwebdash && cd ~/urwebdash
-install -m 600 /dev/null urnet_key
+touch urnet_key && chmod 600 urnet_key
+```
+
+2. Open the file. Paste your API key and save:
+
+```
 nano urnet_key
+```
+
+3. Give the container access to the file:
+
+```
 sudo chown 1000:1000 urnet_key && sudo chmod 400 urnet_key
 ```
 
-2. In the same folder, create `docker-compose.yml`:
+4. In the same folder, create `docker-compose.yml`:
 
 ```yaml
 services:
@@ -58,11 +124,18 @@ secrets:
     file: ./urnet_key
 ```
 
-3. Start it with `docker compose up -d`.
+5. Start the dashboard:
 
-#### Docker run
+```
+docker compose up -d
+```
 
-Same folder and key file as step 1 above:
+To change the key later, run `sudo nano urnet_key`. Then run `docker compose restart`.
+
+#### API key with docker run
+
+1. Do steps 1 to 3 above.
+2. Start the dashboard:
 
 ```
 cd ~/urwebdash
@@ -76,19 +149,29 @@ docker run -d --name urwebdash --restart unless-stopped \
 
 #### Username and password with Docker Compose
 
-1. In the same folder, put each in its own file and lock them down:
+1. Make a folder and two empty files:
 
 ```
 umask 077
 mkdir -p ~/urwebdash && cd ~/urwebdash
-install -m 600 /dev/null urnet_user
-install -m 600 /dev/null urnet_password
+touch urnet_user urnet_password && chmod 600 urnet_user urnet_password
+```
+
+2. Type your email or phone in the first file. Type your password in the second file:
+
+```
 nano urnet_user
 nano urnet_password
+```
+
+3. Give the container access to the files:
+
+```
 sudo chown 1000:1000 urnet_user urnet_password && sudo chmod 400 urnet_user urnet_password
 ```
 
-2. In `docker-compose.yml` above, replace the `secrets` and `environment` parts:
+4. Create the `docker-compose.yml` file from the API key steps.
+5. In that file, replace the `secrets` and `environment` parts with these:
 
 ```yaml
     secrets:
@@ -105,19 +188,24 @@ secrets:
     file: ./urnet_password
 ```
 
-3. Start it with `docker compose up -d`.
+6. Start the dashboard:
+
+```
+docker compose up -d
+```
 
 ### Dashboard
 
-- **Daily history (new).** The Data Stats page shows recent days with a 7-day total, and a Daily history calendar for looking further back.
-- The dashboard no longer fetches the old paid and unpaid transfer counters, which stopped changing when USDC payouts ended. History already saved is kept.
+- **Daily history (new).** The Data Stats page shows recent days and a 7-day total. A Daily history calendar shows older days.
+- The dashboard no longer gets the old paid and unpaid counters. They stopped changing when USDC payouts ended. Your saved history stays.
 
 ### Upgrade notes
 
-- No setting or data change is needed for an auth code or JWT install.
-- To switch to an API key or password sign-in, follow the README; a saved API key or a set password pair wins over an existing auth code token. To go back to the saved auth-code token, clear the higher-priority sources, including the saved dashboard key file, and restart; keep the token file.
-- A container or data folder that saves an API key holds a permanent account key; keep backups and the folder private.
-- `URNETWORK_API_KEY` in a container environment is visible in `docker inspect` until it is removed and the container is re-created. Prefer `URNETWORK_API_KEY_FILE`.
+- If you use an auth code or JWT, you do not have to change anything.
+- To change to an API key or password sign-in, follow the README. A saved API key or a password pair wins over an auth code token.
+- To go back to the auth code token, clear the higher-priority sources, including the saved dashboard key file, and restart; keep the token file.
+- A container or data folder with a saved API key holds a permanent account key. Keep backups and the folder private.
+- `docker inspect` shows `URNETWORK_API_KEY` until you remove it and make the container again. Use `URNETWORK_API_KEY_FILE` instead.
 
 # v0.0.38
 

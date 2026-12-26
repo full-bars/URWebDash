@@ -172,6 +172,30 @@ func TestExcusedBucketStaysOutAfterAccountMerge(t *testing.T) {
 	}
 }
 
+// A row saved after the excuse is a newer observation, so the merge keeps it.
+func TestNewerLegacyRowClearsAccountExcuse(t *testing.T) {
+	resetCredentialGlobals(t)
+	db := relDB(t)
+	legacy := apiKeyLegacyKey(testAPIKey('N'))
+	w := relWin(3, relNow, func(int) float64 { return 0.5 })
+	w.Excused = []bool{false, true, false}
+	if _, err := storeReliability(db, "user-new", w, relRaw(t, w), relNow); err != nil {
+		t.Fatalf("excuse: %v", err)
+	}
+	w.Excused = []bool{false, false, false}
+	later := relNow.Add(time.Minute)
+	if _, err := storeReliability(db, legacy, w, relRaw(t, w), later); err != nil {
+		t.Fatalf("newer legacy row: %v", err)
+	}
+	if err := mergeReliabilityUser(db, legacy, "user-new"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := buildReliabilityPayload(db, "user-new", 15, later)
+	if err != nil || p.History.Saved != 3 {
+		t.Fatalf("saved %d err %v, want 3", p.History.Saved, err)
+	}
+}
+
 // A lookup failure falls back to the old fingerprint key so the saved history
 // stays visible, and a later success moves it to the user id.
 func TestReliabilityAPIKeyLookupFailureKeepsLegacyHistory(t *testing.T) {

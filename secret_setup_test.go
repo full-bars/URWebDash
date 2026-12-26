@@ -478,9 +478,7 @@ func TestUninstallSecretFilesAndPasswordToken(t *testing.T) {
 			}
 			w = exec.Command(scriptBin, "-q", "-e", "-c", "bash uninstall.sh", "/dev/null")
 		}
-		w.Env = append(os.Environ(),
-			"HOME="+home,
-			"PATH="+uninstallSafePath(t),
+		w.Env = append(uninstallEnv(t, home),
 			apiKeyFileEnv+"="+apiKeySecret,
 			userAuthFileEnv+"="+userSecret,
 			passwordFileEnv+"="+passwordSecret,

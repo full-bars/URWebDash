@@ -442,32 +442,32 @@ func TestUninstallDocsSecretFiles(t *testing.T) {
 }
 
 // Docker secret-file creation steps keep the key and password files owner-only
-// from the first write, including when a file already exists.
+// from the first write, and never empty a file that already exists.
 func TestDockerSecretFilesCreatedOwnerOnly(t *testing.T) {
 	notes, err := os.ReadFile("releases/RELEASE_NOTES.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"umask 077\nmkdir -p ~/urwebdash && cd ~/urwebdash\ninstall -m 600 /dev/null urnet_key\nnano urnet_key",
-		"umask 077\nmkdir -p ~/urwebdash && cd ~/urwebdash\ninstall -m 600 /dev/null urnet_user\ninstall -m 600 /dev/null urnet_password\nnano urnet_user",
+		"umask 077\nmkdir -p ~/urwebdash && cd ~/urwebdash\ntouch urnet_key && chmod 600 urnet_key",
+		"umask 077\nmkdir -p ~/urwebdash && cd ~/urwebdash\ntouch urnet_user urnet_password && chmod 600 urnet_user urnet_password",
 	} {
 		if !strings.Contains(string(notes), want) {
 			t.Errorf("releases/RELEASE_NOTES.md missing safe Docker secret steps %q", want)
 		}
 	}
-	if strings.Contains(string(notes), "mkdir -p ~/urwebdash && cd ~/urwebdash\nnano ") {
-		t.Error("releases/RELEASE_NOTES.md still opens a credential file without restricting its mode")
+	if strings.Contains(string(notes), "/dev/null urnet_") {
+		t.Error("releases/RELEASE_NOTES.md empties a credential file that may already exist")
 	}
 	readme, err := os.ReadFile("README.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"install -m 600 /dev/null ~/.config/urwebdash-secrets/urnet_user",
-		"sudo install -m 600 /dev/null /etc/urwebdash/urnet_key",
-		"sudo install -m 600 /dev/null /etc/urwebdash/urnet_user",
-		"sudo install -m 600 /dev/null /etc/urwebdash/urnet_password",
+		"touch ~/.config/urwebdash-secrets/urnet_user && chmod 600 ~/.config/urwebdash-secrets/urnet_user",
+		"sudo touch /etc/urwebdash/urnet_key && sudo chmod 600 /etc/urwebdash/urnet_key",
+		"sudo touch /etc/urwebdash/urnet_user && sudo chmod 600 /etc/urwebdash/urnet_user",
+		"sudo touch /etc/urwebdash/urnet_password && sudo chmod 600 /etc/urwebdash/urnet_password",
 	} {
 		if !strings.Contains(string(readme), want) {
 			t.Errorf("README.md missing safe secret-file creation %q", want)

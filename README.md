@@ -109,7 +109,7 @@ curl -fsSL https://raw.githubusercontent.com/full-bars/URWebDash/master/install.
 
 ```bash
 mkdir -p -m 700 ~/.urwebdash
-install -m 600 /dev/null ~/.urwebdash/api_key
+touch ~/.urwebdash/api_key && chmod 600 ~/.urwebdash/api_key
 $EDITOR ~/.urwebdash/api_key    # paste the key, save, quit
 ./urwebdash setup
 ```
@@ -120,7 +120,7 @@ With a secret file, set `URNETWORK_API_KEY_FILE` as above and run `./urwebdash s
 
 ```bash
 sudo mkdir -p /etc/urwebdash
-sudo install -m 600 /dev/null /etc/urwebdash/urnet_key
+sudo touch /etc/urwebdash/urnet_key && sudo chmod 600 /etc/urwebdash/urnet_key
 sudo nano /etc/urwebdash/urnet_key   # paste the key, save, quit
 sudo chown 1000:1000 /etc/urwebdash/urnet_key && sudo chmod 0400 /etc/urwebdash/urnet_key
 ```
@@ -157,9 +157,9 @@ Password sign-in uses two secret files: `USER_AUTH_FILE` holds your URnetwork ac
 ```bash
 umask 077
 mkdir -p ~/.config/urwebdash-secrets
-install -m 600 /dev/null ~/.config/urwebdash-secrets/urnet_user
+touch ~/.config/urwebdash-secrets/urnet_user && chmod 600 ~/.config/urwebdash-secrets/urnet_user
 printf '%s\n' 'you@example.com' > ~/.config/urwebdash-secrets/urnet_user
-install -m 600 /dev/null ~/.config/urwebdash-secrets/urnet_password
+touch ~/.config/urwebdash-secrets/urnet_password && chmod 600 ~/.config/urwebdash-secrets/urnet_password
 $EDITOR ~/.config/urwebdash-secrets/urnet_password   # type the password, save, quit
 export USER_AUTH_FILE="$HOME/.config/urwebdash-secrets/urnet_user"
 export PASSWORD_FILE="$HOME/.config/urwebdash-secrets/urnet_password"
@@ -182,8 +182,8 @@ For systemd services, pass both paths: `sudo -E USER_AUTH_FILE="$HOME/.config/ur
 
 ```bash
 sudo mkdir -p /etc/urwebdash
-sudo install -m 600 /dev/null /etc/urwebdash/urnet_user
-sudo install -m 600 /dev/null /etc/urwebdash/urnet_password
+sudo touch /etc/urwebdash/urnet_user && sudo chmod 600 /etc/urwebdash/urnet_user
+sudo touch /etc/urwebdash/urnet_password && sudo chmod 600 /etc/urwebdash/urnet_password
 sudo nano /etc/urwebdash/urnet_user      # type the account email or phone, save, quit
 sudo nano /etc/urwebdash/urnet_password  # type the password, save, quit
 sudo chown 1000:1000 /etc/urwebdash/urnet_user /etc/urwebdash/urnet_password

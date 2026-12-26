@@ -192,13 +192,26 @@ func mergeReliabilityUser(db *sql.DB, from, to string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO reliability_buckets(user_key, bucket, time_ms, bucket_seconds, weight, clients, total_clients, saved_ms)
-		SELECT ?, b.bucket, b.time_ms, b.bucket_seconds, b.weight, b.clients, b.total_clients, b.saved_ms
-		FROM reliability_buckets b
-		WHERE b.user_key = ?
-		  AND NOT EXISTS (SELECT 1 FROM reliability_excused e WHERE e.user_key IN (?, ?) AND e.bucket = b.bucket)`,
-		to, from, from, to); err != nil {
-		return err
+	/* Excuses and rows from both keys are compared by when they were saved, so
+	   the newer observation of a bucket wins. */
+	for _, step := range []struct {
+		stmt string
+		args []any
+	}{
+		{`INSERT INTO reliability_excused(user_key, bucket, time_ms, saved_ms)
+			SELECT ?, bucket, time_ms, saved_ms FROM reliability_excused WHERE user_key = ?
+			ON CONFLICT(user_key, bucket) DO UPDATE SET saved_ms=MAX(saved_ms, excluded.saved_ms)`, []any{to, from}},
+		{`DELETE FROM reliability_excused WHERE user_key = ? AND EXISTS (SELECT 1 FROM reliability_buckets b
+			WHERE b.user_key IN (?, ?) AND b.bucket = reliability_excused.bucket AND b.saved_ms > reliability_excused.saved_ms)`, []any{to, from, to}},
+		{`DELETE FROM reliability_buckets WHERE user_key IN (?, ?)
+			AND bucket IN (SELECT bucket FROM reliability_excused WHERE user_key = ?)`, []any{from, to, to}},
+		{`INSERT OR IGNORE INTO reliability_buckets(user_key, bucket, time_ms, bucket_seconds, weight, clients, total_clients, saved_ms)
+			SELECT ?, bucket, time_ms, bucket_seconds, weight, clients, total_clients, saved_ms
+			FROM reliability_buckets WHERE user_key = ?`, []any{to, from}},
+	} {
+		if _, err := tx.Exec(step.stmt, step.args...); err != nil {
+			return err
+		}
 	}
 	/* the latest window is one row per account: keep the newer attempt */
 	var fBody, fErr string
@@ -252,6 +265,7 @@ func ensureReliabilitySchema(db *sql.DB) error {
 			user_key TEXT NOT NULL,
 			bucket INTEGER NOT NULL,
 			time_ms INTEGER NOT NULL,
+			saved_ms INTEGER NOT NULL,
 			PRIMARY KEY (user_key, bucket)
 		)`,
 	} {
@@ -289,9 +303,9 @@ func storeReliability(db *sql.DB, user string, w *reliabilityWindow, raw []byte,
 			if _, err := tx.Exec(`DELETE FROM reliability_buckets WHERE user_key = ? AND bucket = ?`, user, bucket); err != nil {
 				return 0, err
 			}
-			if _, err := tx.Exec(`INSERT INTO reliability_excused(user_key, bucket, time_ms) VALUES(?,?,?)
-				ON CONFLICT(user_key, bucket) DO UPDATE SET time_ms=excluded.time_ms`,
-				user, bucket, w.MinTimeUnixMilli+int64(i)*step); err != nil {
+			if _, err := tx.Exec(`INSERT INTO reliability_excused(user_key, bucket, time_ms, saved_ms) VALUES(?,?,?,?)
+				ON CONFLICT(user_key, bucket) DO UPDATE SET time_ms=excluded.time_ms, saved_ms=excluded.saved_ms`,
+				user, bucket, w.MinTimeUnixMilli+int64(i)*step, now.UnixMilli()); err != nil {
 				return 0, err
 			}
 			continue

@@ -25,7 +25,7 @@ func runUninstallExtra(t *testing.T, home string, extraEnv []string, input strin
 	} else {
 		cmd = exec.Command("bash", "uninstall.sh")
 	}
-	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+uninstallSafePath(t))
+	cmd.Env = uninstallEnv(t, home)
 	cmd.Env = append(cmd.Env, extraEnv...)
 	cmd.Stdin = strings.NewReader(input)
 	out, err := cmd.CombinedOutput()
