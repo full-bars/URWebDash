@@ -1,6 +1,6 @@
 # v0.0.39
 
-This release adds two new ways to sign in to URWebDash:
+This release adds daily history and two new ways to sign in to URWebDash:
 
 - An account API key.
 - Your account email or phone, with your password.

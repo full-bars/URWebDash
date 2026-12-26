@@ -620,7 +620,7 @@ USDC payouts ended, with figures that keep counting:
 | Total served | The old paid plus unpaid counter at a week boundary, plus every week the server has counted since. The two count the same bytes and agree to within a fraction of a gigabyte where they overlap |
 | Served this week, Open epoch | The running week and the finished weeks of the open epoch |
 | Last 24 hours | Newest sample against one a day earlier in the same week |
-| Per day | Bytes per local calendar day, with the hours counted |
+| Per day | Bytes per local calendar day, with the hours counted. Recent days show a 7-day total, and the arrows move one week at a time. **Daily history** opens a calendar of earlier months, as far back as this install has saved readings |
 | Served per week | One bar per week for the whole history. Weeks before the switch come from the old counter and later weeks from the server |
 | Transfer rate | Bytes per second for each measured interval |
 
@@ -645,6 +645,7 @@ says which time the traffic is counted through.
 | Endpoint | Returns |
 |---|---|
 | `GET /api/served` | Newest sample, up to 15 days of intervals (subject to a 5,000-sample cap), the total, the weekly series, the closed epoch that is not finalized yet (`pending`) and older epochs the coordinator never listed (`unlisted`, last running figure each) |
+| `GET /api/served/days?start=&end=` | Saved intervals for one range of at most 35 days, for the Daily history calendar. `start` and `end` are Unix milliseconds |
 | `GET /api/alert-sample` | The latest real interval, for the alert examples |
 | `GET`, `POST /api/timezone` | The zone alerts are written in. The page sets it |
 

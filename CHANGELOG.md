@@ -4,6 +4,8 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ## Unreleased
 
+## v0.0.39 - 2026-12-26
+
 ### Added
 
 - Data Stats shows recent days with a 7-day total, and a Daily history calendar for earlier months (`GET /api/served/days`).
