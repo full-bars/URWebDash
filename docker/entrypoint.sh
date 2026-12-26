@@ -1,11 +1,12 @@
 #!/bin/sh
-# Container entrypoint: make sure a credential exists at $JWT_PATH before
-# handing off to the real command. The credential is a session JWT or a
-# long-lived account API key. Order of preference:
+# Container entrypoint: make sure a credential exists before handing off to
+# the real command. The credential is a session JWT, a long-lived account API
+# key, or a user auth/password pair in secret files. Order of preference:
 #   1. URNETWORK_API_KEY env var (validated, saved owner-only)
-#   2. credential already in the data volume (survives restarts)
-#   3. host jwt bind-mounted at /host-jwt (copied in once)
-#   4. URNETWORK_AUTH_CODE env var, exchanged for a session token once
+#   2. URNETWORK_API_KEY_FILE file (validated, used in place, never copied)
+#   3. credential already in the data volume (survives restarts)
+#   4. host jwt bind-mounted at /host-jwt (copied in once)
+#   5. URNETWORK_AUTH_CODE env var, exchanged for a session token once
 set -eu
 
 # If running as root (default), take ownership of a possibly root-created bind
@@ -25,25 +26,34 @@ trim() {
   printf '%s' "$1" | tr '\n\r' '  ' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
 }
 
+# is_valid_api_key VALUE: the shape the server accepts (urn_ + 52 letters or
+# digits), checked without ever echoing the value.
+is_valid_api_key() {
+  case "$1" in
+    urn_*) ;;
+    *) return 1 ;;
+  esac
+  [ "${#1}" -eq 56 ] || return 1
+  case "${1#urn_}" in
+    *[!A-Za-z0-9]*) return 1 ;;
+  esac
+  return 0
+}
+
 URNETWORK_API_KEY="$(trim "${URNETWORK_API_KEY:-}")"
 URNETWORK_AUTH_CODE="$(trim "${URNETWORK_AUTH_CODE:-}")"
+URNETWORK_API_KEY_FILE="${URNETWORK_API_KEY_FILE:-}"
 
 if [ -n "$URNETWORK_API_KEY" ]; then
   # Validate the same shape the server accepts (urn_ + 52 letters/digits)
   # without ever echoing the key.
-  case "$URNETWORK_API_KEY" in
-    urn_*) ;;
-    *) echo "[entrypoint] URNETWORK_API_KEY is not a valid API key" >&2; exit 1 ;;
-  esac
-  if [ "${#URNETWORK_API_KEY}" -ne 56 ]; then
+  if ! is_valid_api_key "$URNETWORK_API_KEY"; then
     echo "[entrypoint] URNETWORK_API_KEY is not a valid API key" >&2
     exit 1
   fi
-  case "${URNETWORK_API_KEY#urn_}" in
-    *[!A-Za-z0-9]*)
-      echo "[entrypoint] URNETWORK_API_KEY is not a valid API key" >&2
-      exit 1 ;;
-  esac
+  if [ -n "$URNETWORK_API_KEY_FILE" ]; then
+    echo "[entrypoint] URNETWORK_API_KEY wins over URNETWORK_API_KEY_FILE; $URNETWORK_API_KEY_FILE is ignored" >&2
+  fi
   (umask 077; mkdir -p "$(dirname "$API_KEY_FILE")")
   # Remove any old file first, so a wider mode or symlink is never written to.
   rm -f "$API_KEY_FILE"
@@ -51,6 +61,25 @@ if [ -n "$URNETWORK_API_KEY" ]; then
   chmod 600 "$API_KEY_FILE" 2>/dev/null || true
   unset URNETWORK_API_KEY URNETWORK_AUTH_CODE
   echo "[entrypoint] API key saved to $API_KEY_FILE"
+elif [ -n "$URNETWORK_API_KEY_FILE" ]; then
+  # A Docker/Swarm secret file or a mounted host file. The key is read only
+  # for validation and is never copied into the data volume, exported or
+  # printed. A set variable never falls back to another credential.
+  if [ ! -f "$URNETWORK_API_KEY_FILE" ] || [ ! -r "$URNETWORK_API_KEY_FILE" ]; then
+    echo "[entrypoint] URNETWORK_API_KEY_FILE $URNETWORK_API_KEY_FILE is not a readable file." >&2
+    echo "[entrypoint] The container user (PUID/PGID, default 1000) must be able to read the mounted secret file." >&2
+    exit 1
+  fi
+  FILE_API_KEY="$(trim "$(cat "$URNETWORK_API_KEY_FILE")")"
+  if ! is_valid_api_key "$FILE_API_KEY"; then
+    echo "[entrypoint] API key in URNETWORK_API_KEY_FILE $URNETWORK_API_KEY_FILE is not a valid API key" >&2
+    exit 1
+  fi
+  unset FILE_API_KEY
+  if [ -s "$API_KEY_FILE" ] || [ -s "$JWT" ] || [ -s /host-jwt ]; then
+    echo "[entrypoint] using URNETWORK_API_KEY_FILE; another saved credential is ignored while it is set" >&2
+  fi
+  echo "[entrypoint] using API key from $URNETWORK_API_KEY_FILE"
 elif [ -s "$API_KEY_FILE" ]; then
   echo "[entrypoint] using saved API key at $API_KEY_FILE"
   if [ -n "${URNETWORK_AUTH_CODE:-}" ]; then

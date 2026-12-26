@@ -557,10 +557,13 @@ func noRedirect(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
 }
 
-// readJWT returns the credential to send to the URnetwork API: a session JWT
-// or a long-lived account API key. URNETWORK_API_KEY wins when set, then the
-// dashboard-owned API key file, then the credential file (JWT_PATH or
-// ~/.urnetwork/jwt), which may also hold an API key.
+// readJWT returns the credential to send to the URnetwork API: a session JWT,
+// a long-lived account API key, or a session token obtained by password
+// sign-in. URNETWORK_API_KEY wins when set, then URNETWORK_API_KEY_FILE, then
+// the password secret files, then the dashboard-owned API key file, then the
+// credential file (JWT_PATH or ~/.urnetwork/jwt), which may also hold an API
+// key. A set secret-file variable is never ignored: a broken file is an error
+// with no fallback to another credential.
 func readJWT() (string, error) {
 	if cachedJWT != "" {
 		return cachedJWT, nil
@@ -569,6 +572,13 @@ func readJWT() (string, error) {
 		if !validAPIKey(key) {
 			return "", fmt.Errorf("URNETWORK_API_KEY is not a valid API key (expected urn_ followed by 52 letters or digits)")
 		}
+		cachedJWT = key
+		liveToken.start(cachedJWT)
+		return cachedJWT, nil
+	}
+	if key, set, err := readAPIKeyFileSecret(); err != nil {
+		return "", err
+	} else if set {
 		cachedJWT = key
 		liveToken.start(cachedJWT)
 		return cachedJWT, nil
