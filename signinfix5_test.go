@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"os"
 	"testing"
 	"time"
@@ -70,5 +71,67 @@ func TestFailedBindingWriteKeepsPreviousToken(t *testing.T) {
 	}
 	if tok, bound, err := readStoredPasswordSession(); err != nil || tok != newToken || bound != binding {
 		t.Fatalf("stored session after retry = %q/%q, %v; want the new bound token", tok, bound, err)
+	}
+}
+
+// A binding from an earlier account cannot authorize an older token left at
+// the token path: startup signs in again instead.
+func TestBindingDoesNotAuthorizeOlderToken(t *testing.T) {
+	resetCredentialGlobals(t)
+	e := newSecretTestEnv(t)
+	const userAuth = "synthetic-user@example.invalid"
+	const password = "synthetic-password-value"
+	u, p := passwordSecretEnv(t, e, userAuth, password)
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	oldToken := syntheticSessionToken("synthetic-net", "user-a", now.Add(30*24*time.Hour))
+	newToken := syntheticSessionToken("synthetic-net", "user-b", now.Add(30*24*time.Hour))
+	if err := os.MkdirAll(e.stateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeStoredPasswordToken(oldToken); err != nil {
+		t.Fatal(err)
+	}
+	binding := passwordCredentialBinding(userAuth, password)
+	/* the failed save left the new binding next to the older token */
+	if err := writePrivateFile(passwordSessionAccountPath(), []byte(binding)); err != nil {
+		t.Fatal(err)
+	}
+	srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {
+		writeSignInJSON(w, newToken)
+	})
+	coordBaseURL = srv.srv.URL
+	passwordNow = func() time.Time { return now }
+	got, err := passwordCredential(passwordSecretConfig{u, p}, now)
+	if err != nil || got != newToken {
+		t.Fatalf("passwordCredential = %q, %v; want the fresh sign-in token", got, err)
+	}
+	if srv.callCount() != 1 {
+		t.Fatalf("sign-in calls = %d, want 1", srv.callCount())
+	}
+}
+
+// A failed token write puts the previous binding back instead of leaving the
+// new binding beside an older token.
+func TestFailedTokenWriteRestoresPreviousBinding(t *testing.T) {
+	resetCredentialGlobals(t)
+	e := newSecretTestEnv(t)
+	if err := os.MkdirAll(e.stateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	oldBinding := "old-binding\n" + passwordSessionTokenDigest("old-token")
+	if err := writePrivateFile(passwordSessionAccountPath(), []byte(oldBinding)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(passwordTokenPath(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	newToken := syntheticSessionToken("synthetic-net", "user-1", time.Now().Add(30*24*time.Hour))
+	newBinding := passwordCredentialBinding("synthetic-user@example.invalid", "synthetic-password-value")
+	if err := writeStoredPasswordSession(newToken, newBinding); err == nil {
+		t.Fatal("token write into a directory succeeded")
+	}
+	b, err := os.ReadFile(passwordSessionAccountPath())
+	if err != nil || string(b) != oldBinding {
+		t.Fatalf("binding after failed token write = %q, %v; want the previous binding", b, err)
 	}
 }

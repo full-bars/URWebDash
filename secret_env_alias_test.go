@@ -100,6 +100,31 @@ func TestServiceEnvLegacyAliases(t *testing.T) {
 		}
 	})
 
+	t.Run("later assignment wins and an empty assignment resets", func(t *testing.T) {
+		got := parseServiceEnv(
+			"Environment=" + apiKeyFileEnv + "=/old/key\n" +
+				"Environment=" + apiKeyFileEnv + "=/new/key\n" +
+				"Environment=API_KEY_PATH=/old/state\n" +
+				"Environment=API_KEY_PATH=/new/state\n")
+		if got[apiKeyFileEnv] != "/new/key" || got["API_KEY_PATH"] != "/new/state" {
+			t.Fatalf("parseServiceEnv = %#v, want the later values", got)
+		}
+		got = parseServiceEnv(
+			"Environment=" + apiKeyFileEnv + "=/old/key\n" +
+				"Environment=URNETWORK_USER_AUTH_FILE=/old_user\n" +
+				"Environment=\n" +
+				"Environment=URWEBDASH_HOME=/new/state\n")
+		if _, ok := got[apiKeyFileEnv]; ok {
+			t.Fatalf("parseServiceEnv kept a key file after an empty Environment=: %#v", got)
+		}
+		if _, ok := got[userAuthFileEnv]; ok {
+			t.Fatalf("parseServiceEnv kept a legacy key after an empty Environment=: %#v", got)
+		}
+		if got["URWEBDASH_HOME"] != "/new/state" {
+			t.Fatalf("parseServiceEnv lost the assignment after the reset: %#v", got)
+		}
+	})
+
 	t.Run("legacy preserved names are rewritten as documented names", func(t *testing.T) {
 		clearPasswordSecretEnv(t)
 		for _, name := range []string{apiKeyFileEnv, "API_KEY_PATH", "URWEBDASH_HOME"} {

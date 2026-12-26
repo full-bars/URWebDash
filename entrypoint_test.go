@@ -289,14 +289,12 @@ func TestEntrypointSavesAPIKey(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			cmd := exec.Command("sh", entrypointScript, "true")
-			cmd.Env = append(os.Environ(),
-				"PATH="+root+":"+os.Getenv("PATH"),
-				"JWT_PATH="+jwt,
-				"API_KEY_PATH="+keyFile,
-				"URNETWORK_API_KEY="+c.key,
-				"URNETWORK_AUTH_CODE=")
-			out, err := cmd.CombinedOutput()
+			out, err := runEntrypointSh(t, root, []string{
+				"JWT_PATH=" + jwt,
+				"API_KEY_PATH=" + keyFile,
+				"URNETWORK_API_KEY=" + c.key,
+				"URNETWORK_AUTH_CODE=",
+			}, "true")
 			if c.ok && err != nil {
 				t.Fatalf("entrypoint failed: %v\n%s", err, out)
 			}
@@ -414,14 +412,12 @@ func TestEntrypointTrimsAndReplacesAPIKeyFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := "urn_" + strings.Repeat("B", 52)
-	cmd := exec.Command("sh", entrypointScript, "true")
-	cmd.Env = append(os.Environ(),
-		"PATH="+root+":"+os.Getenv("PATH"),
-		"JWT_PATH="+filepath.Join(root, "jwt"),
-		"API_KEY_PATH="+keyFile,
-		"URNETWORK_API_KEY="+"\x20\x09"+key+"\x20\n",
-		"URNETWORK_AUTH_CODE=")
-	out, err := cmd.CombinedOutput()
+	out, err := runEntrypointSh(t, root, []string{
+		"JWT_PATH=" + filepath.Join(root, "jwt"),
+		"API_KEY_PATH=" + keyFile,
+		"URNETWORK_API_KEY=" + "\x20\x09" + key + "\x20\n",
+		"URNETWORK_AUTH_CODE=",
+	}, "true")
 	if err != nil {
 		t.Fatalf("entrypoint failed: %v\n%s", err, out)
 	}
@@ -453,14 +449,12 @@ func TestEntrypointNoCredentialMessage(t *testing.T) {
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho 1000\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("sh", entrypointScript, "true")
-	cmd.Env = append(os.Environ(),
-		"PATH="+root+":"+os.Getenv("PATH"),
-		"JWT_PATH="+filepath.Join(root, "jwt"),
-		"API_KEY_PATH="+filepath.Join(root, "missing_key"),
+	out, err := runEntrypointSh(t, root, []string{
+		"JWT_PATH=" + filepath.Join(root, "jwt"),
+		"API_KEY_PATH=" + filepath.Join(root, "missing_key"),
 		"URNETWORK_API_KEY=",
-		"URNETWORK_AUTH_CODE=")
-	out, err := cmd.CombinedOutput()
+		"URNETWORK_AUTH_CODE=",
+	}, "true")
 	if err == nil {
 		t.Fatalf("entrypoint started without a credential: %s", out)
 	}

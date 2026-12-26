@@ -113,7 +113,7 @@ is_listed() {
   local count="${#FILES[@]}"
   [ "$count" -gt 0 ] || return 1
   for f in "${FILES[@]}"; do
-    if [ "$f" = "$p" ] || [ "$f" -ef "$p" ]; then
+    if [ "$f" = "$p" ]; then
       return 0
     fi
   done
@@ -166,10 +166,16 @@ if [ -n "${PAYOUT_NOTIFY_STORE:-}" ]; then
   add_candidate "$PAYOUT_NOTIFY_STORE"
 fi
 
+is_state_file() {
+  local p="$1" name="$2" d
+  for d in "$STATE_DIR" "$LEGACY_STATE_DIR" "$LEGACY_DATA_DIR" "$STATE_DIR/.urnetwork" "$HOME/.urwebdash/.urnetwork"; do
+    [ "$p" = "$d/$name" ] && return 0
+  done
+  return 1
+}
 is_key_path() {
   local p="$1"
-  [ "$p" = "$STATE_DIR/api_key" ] && return 0
-  [ "$p" = "$LEGACY_STATE_DIR/api_key" ] && return 0
+  is_state_file "$p" api_key && return 0
   if [ -n "$API_KEY_PATH_SELECTED" ] && { [ "$p" = "$API_KEY_PATH_SELECTED" ] || [ "$p" -ef "$API_KEY_PATH_SELECTED" ]; }; then
     return 0
   fi
@@ -177,8 +183,7 @@ is_key_path() {
 }
 is_token_path() {
   local p="$1"
-  [ "$p" = "$STATE_DIR/password_session_token" ] && return 0
-  [ "$p" = "$LEGACY_STATE_DIR/password_session_token" ] && return 0
+  is_state_file "$p" password_session_token && return 0
   return 1
 }
 

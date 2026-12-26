@@ -15,6 +15,25 @@ func storedBackoff(t *testing.T) passwordSignInBackoff {
 	return readPasswordSignInBackoff()
 }
 
+// newSecretTestEnv clears inherited password-file settings along with the key
+// file settings, so a developer environment cannot change a test's outcome.
+func TestNewSecretTestEnvClearsInheritedPasswordFiles(t *testing.T) {
+	for name, value := range map[string]string{
+		userAuthFileEnv:       "/etc/inherited-urnet-user",
+		passwordFileEnv:       "/etc/inherited-urnet-password",
+		legacyUserAuthFileEnv: "/etc/inherited-legacy-user",
+		legacyPasswordFileEnv: "/etc/inherited-legacy-password",
+	} {
+		t.Setenv(name, value)
+	}
+	newSecretTestEnv(t)
+	for _, name := range []string{userAuthFileEnv, passwordFileEnv, legacyUserAuthFileEnv, legacyPasswordFileEnv} {
+		if got := os.Getenv(name); got != "" {
+			t.Errorf("%s = %q after newSecretTestEnv, want empty", name, got)
+		}
+	}
+}
+
 // TestPasswordSecretValidation covers the both-or-neither rule and a broken
 // secret file: clear error, naming the variable and path, with no fallback to
 // a saved key or JWT.

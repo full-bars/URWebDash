@@ -160,8 +160,9 @@ func readPasswordSecretValue(envName, path string) (string, error) {
 }
 
 // passwordSessionAccountPath holds a digest binding the saved session token
-// to the configured user auth and password files. It never holds either
-// value, so changing the configured account invalidates the token.
+// to the configured user auth and password files, and the digest of the saved
+// token itself. It never holds either credential value, so changing the
+// configured account or the token invalidates the saved session.
 func passwordSessionAccountPath() string {
 	return filepath.Join(stateDir(), "password_session_account")
 }
@@ -198,18 +199,43 @@ func writePrivateFile(path string, data []byte) error {
 	return writeFileAtomicMode(path, data, 0600, false)
 }
 
-// writeStoredPasswordSession saves the account digest binding the token to
-// the configured secret files, then the token itself, both owner-only. The
-// binding is written first so a failed save leaves the previous token on disk
-// and needs no rollback write to keep it.
+// passwordSessionTokenDigest identifies the saved token so the binding can
+// authorize only the token it was written with.
+func passwordSessionTokenDigest(token string) string {
+	h := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(h[:])
+}
+
+// passwordSessionBinding records the account digest and the digest of the
+// token saved with it. The token digest keeps a binding from authorizing an
+// older token left at the path by a failed removal and a failed save.
+func passwordSessionBinding(token, binding string) string {
+	return binding + "\n" + passwordSessionTokenDigest(token)
+}
+
+// writeStoredPasswordSession saves the account digest binding the token to the
+// configured secret files, then the token itself, both owner-only. The
+// binding is written first so a failed binding write leaves the previous token
+// on disk; a failed token write restores the previous binding so the new
+// binding is never left next to an older token.
 func writeStoredPasswordSession(token, binding string) error {
-	if err := writePrivateFile(passwordSessionAccountPath(), []byte(binding)); err != nil {
+	prev, prevErr := os.ReadFile(passwordSessionAccountPath())
+	if err := writePrivateFile(passwordSessionAccountPath(), []byte(passwordSessionBinding(token, binding))); err != nil {
 		return err
 	}
-	return writeStoredPasswordToken(token)
+	if err := writeStoredPasswordToken(token); err != nil {
+		if prevErr == nil {
+			_ = writePrivateFile(passwordSessionAccountPath(), prev)
+		} else {
+			_ = os.Remove(passwordSessionAccountPath())
+		}
+		return err
+	}
+	return nil
 }
 
 // readStoredPasswordSession returns the saved token and its account digest.
+// A binding written for a different token cannot authorize the saved token.
 func readStoredPasswordSession() (token, binding string, err error) {
 	token, err = readStoredPasswordToken()
 	if err != nil || token == "" {
@@ -222,7 +248,11 @@ func readStoredPasswordSession() (token, binding string, err error) {
 	if berr != nil {
 		return "", "", fmt.Errorf("read saved password session account %s: %w", passwordSessionAccountPath(), berr)
 	}
-	return token, strings.TrimSpace(string(b)), nil
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(lines) != 2 || lines[0] == "" || strings.TrimSpace(lines[1]) != passwordSessionTokenDigest(token) {
+		return token, "", nil
+	}
+	return token, lines[0], nil
 }
 
 // removeStoredPasswordSession deletes the saved token and account digest.

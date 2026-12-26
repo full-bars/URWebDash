@@ -130,6 +130,48 @@ func TestReliabilityMigrationKeepsLegacyLatestWindow(t *testing.T) {
 	}
 }
 
+// A legacy key-fingerprint row does not return after an excuse when the next
+// dashboard read merges the legacy rows into the account user id.
+func TestExcusedBucketStaysOutAfterAccountMerge(t *testing.T) {
+	resetCredentialGlobals(t)
+	db := relDB(t)
+	key := testAPIKey('E')
+	legacy := apiKeyLegacyKey(key)
+	w := relWin(3, relNow, func(int) float64 { return 0.5 })
+	if _, err := storeReliability(db, legacy, w, relRaw(t, w), relNow); err != nil {
+		t.Fatalf("seed legacy: %v", err)
+	}
+	apiKeyIdentityFetch = func(string) (apiKeyIdentity, error) {
+		return apiKeyIdentity{UserID: "user-excuse", NetworkName: "net"}, nil
+	}
+	apiKeyNameAsync = func(f func()) { f() }
+
+	p, err := buildReliabilityPayload(db, reliabilityUser(db, key), 15, relNow)
+	if err != nil || p.History.Saved != 3 {
+		t.Fatalf("payload before excuse = saved %d err %v, want 3", p.History.Saved, err)
+	}
+	w.Excused = []bool{false, true, false}
+	if _, err := storeReliability(db, "user-excuse", w, relRaw(t, w), relNow); err != nil {
+		t.Fatalf("excuse: %v", err)
+	}
+	p, err = buildReliabilityPayload(db, reliabilityUser(db, key), 15, relNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.History.Saved != 2 {
+		t.Fatalf("excused bucket returned after merge: saved %d, want 2", p.History.Saved)
+	}
+	/* a later real value for the bucket clears the excuse */
+	w.Excused = []bool{false, false, false}
+	if _, err := storeReliability(db, "user-excuse", w, relRaw(t, w), relNow); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	p, err = buildReliabilityPayload(db, "user-excuse", 15, relNow)
+	if err != nil || p.History.Saved != 3 {
+		t.Fatalf("payload after restore = saved %d err %v, want 3", p.History.Saved, err)
+	}
+}
+
 // A lookup failure falls back to the old fingerprint key so the saved history
 // stays visible, and a later success moves it to the user id.
 func TestReliabilityAPIKeyLookupFailureKeepsLegacyHistory(t *testing.T) {

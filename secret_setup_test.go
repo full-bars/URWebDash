@@ -381,6 +381,52 @@ func TestServiceUnitsSecretFileEnv(t *testing.T) {
 	}
 }
 
+// Paths under /tmp and /var/tmp are refused: PrivateTmp gives each unit its
+// own private temporary directories, so a host file there is invisible.
+func TestServiceUnitsRejectPrivateTmpPaths(t *testing.T) {
+	clear := func(t *testing.T) {
+		for _, name := range []string{
+			"URNETWORK_API_KEY", apiKeyFileEnv, userAuthFileEnv, passwordFileEnv,
+			legacyUserAuthFileEnv, legacyPasswordFileEnv, "API_KEY_PATH", "URWEBDASH_HOME",
+		} {
+			t.Setenv(name, "")
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		env   string
+		value string
+		want  string
+	}{
+		{apiKeyFileEnv, apiKeyFileEnv, "/tmp/urnet_key", apiKeyFileEnv},
+		{userAuthFileEnv, userAuthFileEnv, "/tmp/urnet_user", userAuthFileEnv},
+		{passwordFileEnv, passwordFileEnv, "/var/tmp/urnet_password", passwordFileEnv},
+		{"API_KEY_PATH", "API_KEY_PATH", "/tmp/state/api_key", "API_KEY_PATH"},
+		{"URWEBDASH_HOME", "URWEBDASH_HOME", "/var/tmp/state", "URWEBDASH_HOME"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			clear(t)
+			t.Setenv(c.env, c.value)
+			lines, err := secretCredentialServiceEnv()
+			if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "/tmp") {
+				t.Fatalf("secretCredentialServiceEnv = %q, %v; want an error naming %s and /tmp", lines, err, c.want)
+			}
+		})
+	}
+	t.Run("paths outside tmp still accepted", func(t *testing.T) {
+		clear(t)
+		t.Setenv(apiKeyFileEnv, "/run/secrets/urnet_key")
+		t.Setenv("URWEBDASH_HOME", "/srv/urwebdash")
+		lines, err := secretCredentialServiceEnv()
+		if err != nil || len(lines) != 2 {
+			t.Fatalf("secretCredentialServiceEnv = %q, %v; want both paths", lines, err)
+		}
+		if checkUnitEnvValue(apiKeyFileEnv, "/tmpfoo/urnet_key") != nil {
+			t.Error("checkUnitEnvValue rejected a directory that only starts with /tmp")
+		}
+	})
+}
+
 // Uninstall never deletes the secret files named by the environment, and it
 // treats the saved password sign-in token as a dashboard-owned credential it
 // offers to delete beside the API key file.
@@ -425,6 +471,7 @@ func TestUninstallSecretFilesAndPasswordToken(t *testing.T) {
 		}
 		w.Env = append(os.Environ(),
 			"HOME="+home,
+			"PATH="+uninstallSafePath(t),
 			apiKeyFileEnv+"="+apiKeySecret,
 			userAuthFileEnv+"="+userSecret,
 			passwordFileEnv+"="+passwordSecret,

@@ -35,6 +35,9 @@ func newSecretTestEnv(t *testing.T) secretTestEnv {
 	t.Setenv("URNETWORK_API_KEY", "")
 	t.Setenv(apiKeyFileEnv, "")
 	t.Setenv("URNETWORK_AUTH_CODE", "")
+	for _, name := range []string{userAuthFileEnv, passwordFileEnv, legacyUserAuthFileEnv, legacyPasswordFileEnv} {
+		t.Setenv(name, "")
+	}
 	return e
 }
 

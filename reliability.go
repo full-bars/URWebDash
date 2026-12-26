@@ -193,8 +193,11 @@ func mergeReliabilityUser(db *sql.DB, from, to string) error {
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec(`INSERT OR IGNORE INTO reliability_buckets(user_key, bucket, time_ms, bucket_seconds, weight, clients, total_clients, saved_ms)
-		SELECT ?, bucket, time_ms, bucket_seconds, weight, clients, total_clients, saved_ms
-		FROM reliability_buckets WHERE user_key = ?`, to, from); err != nil {
+		SELECT ?, b.bucket, b.time_ms, b.bucket_seconds, b.weight, b.clients, b.total_clients, b.saved_ms
+		FROM reliability_buckets b
+		WHERE b.user_key = ?
+		  AND NOT EXISTS (SELECT 1 FROM reliability_excused e WHERE e.user_key IN (?, ?) AND e.bucket = b.bucket)`,
+		to, from, from, to); err != nil {
 		return err
 	}
 	/* the latest window is one row per account: keep the newer attempt */
@@ -245,6 +248,12 @@ func ensureReliabilitySchema(db *sql.DB) error {
 			attempt_ms INTEGER NOT NULL DEFAULT 0,
 			last_error TEXT NOT NULL DEFAULT ''
 		)`,
+		`CREATE TABLE IF NOT EXISTS reliability_excused (
+			user_key TEXT NOT NULL,
+			bucket INTEGER NOT NULL,
+			time_ms INTEGER NOT NULL,
+			PRIMARY KEY (user_key, bucket)
+		)`,
 	} {
 		if _, err := db.Exec(stmt); err != nil {
 			return fmt.Errorf("reliability schema: %w", err)
@@ -275,8 +284,14 @@ func storeReliability(db *sql.DB, user string, w *reliabilityWindow, raw []byte,
 	step := int64(w.BucketDurationSeconds) * 1000
 	n := 0
 	for i, weight := range w.ReliabilityWeights {
+		bucket := w.MinBucketNumber + int64(i)
 		if len(w.Excused) > 0 && w.Excused[i] {
-			if _, err := tx.Exec(`DELETE FROM reliability_buckets WHERE user_key = ? AND bucket = ?`, user, w.MinBucketNumber+int64(i)); err != nil {
+			if _, err := tx.Exec(`DELETE FROM reliability_buckets WHERE user_key = ? AND bucket = ?`, user, bucket); err != nil {
+				return 0, err
+			}
+			if _, err := tx.Exec(`INSERT INTO reliability_excused(user_key, bucket, time_ms) VALUES(?,?,?)
+				ON CONFLICT(user_key, bucket) DO UPDATE SET time_ms=excluded.time_ms`,
+				user, bucket, w.MinTimeUnixMilli+int64(i)*step); err != nil {
 				return 0, err
 			}
 			continue
@@ -284,7 +299,11 @@ func storeReliability(db *sql.DB, user string, w *reliabilityWindow, raw []byte,
 		if math.IsNaN(weight) || math.IsInf(weight, 0) {
 			continue
 		}
-		if _, err := stmt.Exec(user, w.MinBucketNumber+int64(i), w.MinTimeUnixMilli+int64(i)*step,
+		if _, err := tx.Exec(`DELETE FROM reliability_excused WHERE user_key = ? AND bucket = ?`, user, bucket); err != nil {
+			return 0, err
+		}
+		if _, err := stmt.Exec(user, bucket,
+			w.MinTimeUnixMilli+int64(i)*step,
 			w.BucketDurationSeconds, weight, w.ClientCounts[i], w.TotalClientCounts[i], now.UnixMilli()); err != nil {
 			return 0, err
 		}
@@ -292,6 +311,9 @@ func storeReliability(db *sql.DB, user string, w *reliabilityWindow, raw []byte,
 	}
 	cut := now.Add(-reliabilityKeepDays * 24 * time.Hour).UnixMilli()
 	if _, err := tx.Exec(`DELETE FROM reliability_buckets WHERE time_ms < ?`, cut); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(`DELETE FROM reliability_excused WHERE time_ms < ?`, cut); err != nil {
 		return 0, err
 	}
 	if _, err := tx.Exec(`INSERT INTO reliability_latest(user_key, body, fetched_ms, attempt_ms, last_error) VALUES(?,?,?,?, '')
@@ -489,8 +511,10 @@ func buildReliabilityPayload(db *sql.DB, user string, days int, now time.Time) (
 	p.Stale = p.FetchedMs == 0 || now.Sub(time.UnixMilli(p.FetchedMs)) > reliabilityStaleAfter
 	toMs := now.UnixMilli()
 	fromMs := now.Add(-time.Duration(days) * 24 * time.Hour).UnixMilli()
-	rows, err := db.Query(`SELECT time_ms, bucket_seconds, weight, clients, total_clients FROM reliability_buckets
-		WHERE user_key=? AND time_ms >= ? AND time_ms < ? ORDER BY time_ms`, user, fromMs, toMs)
+	rows, err := db.Query(`SELECT b.time_ms, b.bucket_seconds, b.weight, b.clients, b.total_clients FROM reliability_buckets b
+		WHERE b.user_key=? AND b.time_ms >= ? AND b.time_ms < ?
+		  AND NOT EXISTS (SELECT 1 FROM reliability_excused e WHERE e.user_key = b.user_key AND e.bucket = b.bucket)
+		ORDER BY b.time_ms`, user, fromMs, toMs)
 	if err != nil {
 		return p, err
 	}

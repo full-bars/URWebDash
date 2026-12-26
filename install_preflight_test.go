@@ -125,6 +125,31 @@ func TestInstallServicesChecksProposedCredentialFirst(t *testing.T) {
 		}
 	})
 
+	t.Run("credential paths under tmp are rejected before writing any unit", func(t *testing.T) {
+		for _, c := range []struct{ name, value string }{
+			{apiKeyFileEnv, "/tmp/urwebdash-key"},
+			{"URWEBDASH_HOME", "/var/tmp/urwebdash-state"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				clearServiceInstallEnv(t)
+				home := t.TempDir()
+				unitDir := t.TempDir()
+				t.Setenv(c.name, c.value)
+				run, calls := recorder()
+				err := installServices("op", home, "/opt/urw/urwebdash", unitDir, run)
+				if err == nil || !strings.Contains(err.Error(), "/tmp") {
+					t.Fatalf("installServices error = %v, want a /tmp refusal", err)
+				}
+				if entries, _ := os.ReadDir(unitDir); len(entries) != 0 {
+					t.Fatalf("units were written after a failed check: %v", entries)
+				}
+				if len(*calls) != 0 {
+					t.Fatalf("systemctl calls after refusal = %v, want none", *calls)
+				}
+			})
+		}
+	})
+
 	t.Run("first install without a token still works", func(t *testing.T) {
 		clearServiceInstallEnv(t)
 		home := t.TempDir()

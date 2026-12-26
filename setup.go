@@ -513,6 +513,12 @@ func checkUnitEnvValue(name, value string) error {
 	if value == "" || strings.ContainsAny(value, " 	\n\r\"'\\%$;&") {
 		return fmt.Errorf("cannot write %s into the services: move the secret file to a path without spaces or special characters", name)
 	}
+	cleaned := filepath.Clean(value)
+	for _, dir := range []string{"/tmp", "/var/tmp"} {
+		if cleaned == dir || strings.HasPrefix(cleaned, dir+"/") {
+			return fmt.Errorf("cannot use %s=%s in the services: PrivateTmp gives each service its own /tmp and /var/tmp; move it outside /tmp and /var/tmp", name, value)
+		}
+	}
 	return nil
 }
 
@@ -670,6 +676,12 @@ func parseServiceEnv(body string) map[string]string {
 	legacyOut := map[string]string{}
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(line)
+		if line == "Environment=" {
+			/* an empty assignment resets all earlier Environment= assignments */
+			out = map[string]string{}
+			legacyOut = map[string]string{}
+			continue
+		}
 		if !strings.HasPrefix(line, "Environment=") {
 			continue
 		}
@@ -689,9 +701,7 @@ func parseServiceEnv(body string) map[string]string {
 		if isLegacy {
 			target = legacyOut
 		}
-		if _, exists := target[canonical]; !exists {
-			target[canonical] = value
-		}
+		target[canonical] = value
 	}
 	for name, value := range legacyOut {
 		if _, exists := out[name]; !exists {

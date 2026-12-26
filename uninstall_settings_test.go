@@ -25,7 +25,7 @@ func runUninstallExtra(t *testing.T, home string, extraEnv []string, input strin
 	} else {
 		cmd = exec.Command("bash", "uninstall.sh")
 	}
-	cmd.Env = append(os.Environ(), "HOME="+home)
+	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+uninstallSafePath(t))
 	cmd.Env = append(cmd.Env, extraEnv...)
 	cmd.Stdin = strings.NewReader(input)
 	out, err := cmd.CombinedOutput()
@@ -128,6 +128,42 @@ func TestUninstallProtectsSuppliedSecretAtKeyPath(t *testing.T) {
 	}
 }
 
+// A symlink at the state key path that points at a custom API_KEY_PATH must
+// not hide the target from deletion.
+func TestUninstallRemovesSymlinkedStateKeyTarget(t *testing.T) {
+	home := t.TempDir()
+	state := filepath.Join(home, ".urwebdash")
+	if err := os.MkdirAll(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	targetDir := filepath.Join(home, "keys")
+	if err := os.MkdirAll(targetDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(targetDir, "dashboard-key")
+	if err := os.WriteFile(target, []byte(testAPIKey('T')), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stateKey := filepath.Join(state, "api_key")
+	if err := os.Symlink(target, stateKey); err != nil {
+		t.Fatal(err)
+	}
+	out := runUninstallExtra(t, home, []string{
+		"URWEBDASH_HOME=",
+		"API_KEY_PATH=" + target,
+		"URWEBDASH_UNIT_DIR=" + filepath.Join(home, "no-units"),
+	}, "y\n", true)
+	if _, err := os.Lstat(stateKey); !os.IsNotExist(err) {
+		t.Fatalf("state key symlink still exists: %v", err)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("configured API key target was left behind: %v", err)
+	}
+	if !strings.Contains(out, "Deleted saved API key file "+target) {
+		t.Fatalf("missing delete message for the configured key target:\n%s", out)
+	}
+}
+
 // Provider JWTs and JWT_PATH are protected even when a custom API_KEY_PATH
 // variable points at the same file.
 func TestUninstallProtectsProviderJWT(t *testing.T) {
@@ -176,7 +212,10 @@ func TestUninstallProtectsAliasedSecretPaths(t *testing.T) {
 	if err := os.WriteFile(webhook, []byte("https://discord.com/api/webhooks/synthetic"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	alias := filepath.Join(home, ".urwebdash", ".", "api_key")
+	alias := state + "/./api_key"
+	if alias == keyPath {
+		t.Fatalf("alias %q equals the plain path; the dot segment was removed", alias)
+	}
 	out := runUninstallExtra(t, home, []string{
 		apiKeyFileEnv + "=" + alias,
 		"URWEBDASH_HOME=",
@@ -194,6 +233,47 @@ func TestUninstallProtectsAliasedSecretPaths(t *testing.T) {
 	}
 	if strings.Contains(out, "Deleted saved API key file") || strings.Contains(out, key) {
 		t.Fatalf("aliased secret was listed or deleted:\n%s", out)
+	}
+}
+
+// A supplied secret path that is a symlink to the state key file protects the
+// key file and leaves the symlink alone.
+func TestUninstallProtectsSymlinkedSecretPaths(t *testing.T) {
+	home := t.TempDir()
+	state := filepath.Join(home, ".urwebdash")
+	if err := os.MkdirAll(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(state, "api_key")
+	key := testAPIKey('V')
+	if err := os.WriteFile(keyPath, []byte(key), 0600); err != nil {
+		t.Fatal(err)
+	}
+	webhook := filepath.Join(state, "discord_webhook")
+	if err := os.WriteFile(webhook, []byte("https://discord.com/api/webhooks/synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	symlink := filepath.Join(home, "key-link")
+	if err := os.Symlink(keyPath, symlink); err != nil {
+		t.Fatal(err)
+	}
+	out := runUninstallExtra(t, home, []string{
+		apiKeyFileEnv + "=" + symlink,
+		"URWEBDASH_HOME=",
+		"API_KEY_PATH=",
+		"URWEBDASH_UNIT_DIR=" + filepath.Join(home, "no-units"),
+	}, "yes\n", true)
+	if b, err := os.ReadFile(keyPath); err != nil || string(b) != key {
+		t.Fatalf("supplied secret via symlink was touched: %q, %v", b, err)
+	}
+	if _, err := os.Lstat(symlink); err != nil {
+		t.Fatalf("supplied secret symlink was removed: %v", err)
+	}
+	if _, err := os.Stat(webhook); !os.IsNotExist(err) {
+		t.Fatalf("state webhook still exists: %v", err)
+	}
+	if strings.Contains(out, "Deleted saved API key file") || strings.Contains(out, key) {
+		t.Fatalf("symlinked secret was listed or deleted:\n%s", out)
 	}
 }
 
@@ -216,7 +296,10 @@ func TestUninstallProtectsAliasedProviderJWT(t *testing.T) {
 	if err := os.WriteFile(signInState, []byte(`{"failures":1}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	alias := filepath.Join(home, ".urnetwork", ".", "jwt")
+	alias := legacy + "/./jwt"
+	if alias == jwtFile {
+		t.Fatalf("alias %q equals the plain path; the dot segment was removed", alias)
+	}
 	out := runUninstallExtra(t, home, []string{
 		"API_KEY_PATH=" + alias,
 		"URWEBDASH_HOME=",
@@ -231,6 +314,50 @@ func TestUninstallProtectsAliasedProviderJWT(t *testing.T) {
 	}
 	if strings.Contains(out, "Deleted saved API key file") {
 		t.Fatalf("claimed to delete the aliased provider JWT:\n%s", out)
+	}
+}
+
+// API_KEY_PATH pointing at a symlink to the provider JWT must not delete the
+// JWT or the symlink.
+func TestUninstallProtectsSymlinkedProviderJWT(t *testing.T) {
+	home := t.TempDir()
+	legacy := filepath.Join(home, ".urnetwork")
+	if err := os.MkdirAll(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	jwtFile := filepath.Join(legacy, "jwt")
+	if err := os.WriteFile(jwtFile, []byte("h.e30.synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(home, ".urwebdash")
+	if err := os.MkdirAll(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	signInState := filepath.Join(state, "password_signin.json")
+	if err := os.WriteFile(signInState, []byte(`{"failures":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	symlink := filepath.Join(home, "jwt-link")
+	if err := os.Symlink(jwtFile, symlink); err != nil {
+		t.Fatal(err)
+	}
+	out := runUninstallExtra(t, home, []string{
+		"API_KEY_PATH=" + symlink,
+		"URWEBDASH_HOME=",
+		apiKeyFileEnv + "=",
+		"URWEBDASH_UNIT_DIR=" + filepath.Join(home, "no-units"),
+	}, "yes\n", true)
+	if b, err := os.ReadFile(jwtFile); err != nil || string(b) != "h.e30.synthetic" {
+		t.Fatalf("provider JWT via symlinked API_KEY_PATH was touched: %q, %v", b, err)
+	}
+	if _, err := os.Lstat(symlink); err != nil {
+		t.Fatalf("symlinked API_KEY_PATH was removed: %v", err)
+	}
+	if _, err := os.Stat(signInState); !os.IsNotExist(err) {
+		t.Fatalf("current state file still exists: %v", err)
+	}
+	if strings.Contains(out, "Deleted saved API key file") {
+		t.Fatalf("claimed to delete the symlinked provider JWT:\n%s", out)
 	}
 }
 
