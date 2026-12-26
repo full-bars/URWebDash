@@ -72,7 +72,10 @@ if [ -n "$URNETWORK_API_KEY" ]; then
   rm -f "$API_KEY_FILE"
   (umask 077; printf '%s' "$URNETWORK_API_KEY" > "$API_KEY_FILE")
   chmod 600 "$API_KEY_FILE" 2>/dev/null || true
-  unset URNETWORK_API_KEY URNETWORK_AUTH_CODE
+  # The saved key is now the credential. Clear every lower-priority source so
+  # the child cannot pick a shadowed file variable ahead of the saved key.
+  unset URNETWORK_API_KEY URNETWORK_AUTH_CODE URNETWORK_API_KEY_FILE \
+    URNETWORK_USER_AUTH_FILE URNETWORK_PASSWORD_FILE
   echo "[entrypoint] API key saved to $API_KEY_FILE"
 elif [ -n "$URNETWORK_API_KEY_FILE" ]; then
   # A Docker/Swarm secret file or a mounted host file. The key is read only
@@ -89,6 +92,9 @@ elif [ -n "$URNETWORK_API_KEY_FILE" ]; then
     exit 1
   fi
   unset FILE_API_KEY
+  # The key file wins: clear lower-priority sources the child would prefer
+  # over it. Keep URNETWORK_API_KEY_FILE for the child to read in place.
+  unset URNETWORK_API_KEY URNETWORK_AUTH_CODE URNETWORK_USER_AUTH_FILE URNETWORK_PASSWORD_FILE
   if [ -s "$API_KEY_FILE" ] || [ -s "$JWT" ] || [ -s /host-jwt ]; then
     echo "[entrypoint] using URNETWORK_API_KEY_FILE; another saved credential is ignored while it is set" >&2
   fi
@@ -108,7 +114,7 @@ elif [ -n "$URNETWORK_USER_AUTH_FILE" ]; then
       exit 1
     fi
   done
-  unset secret_var secret_path
+  unset secret_var secret_path URNETWORK_AUTH_CODE URNETWORK_API_KEY URNETWORK_API_KEY_FILE
   if [ -s "$API_KEY_FILE" ] || [ -s "$JWT" ] || [ -s /host-jwt ]; then
     echo "[entrypoint] using the password secret files; another saved credential is ignored while they are set" >&2
   fi
@@ -118,6 +124,7 @@ elif [ -s "$API_KEY_FILE" ]; then
   if [ -n "${URNETWORK_AUTH_CODE:-}" ]; then
     echo "[entrypoint] saved API key wins over URNETWORK_AUTH_CODE; remove $API_KEY_FILE to go back to an auth code" >&2
   fi
+  unset URNETWORK_AUTH_CODE
 elif [ -s "$JWT" ]; then
   echo "[entrypoint] using existing JWT at $JWT"
 elif [ -s /host-jwt ]; then

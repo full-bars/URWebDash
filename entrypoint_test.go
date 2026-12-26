@@ -706,6 +706,130 @@ func TestEntrypointAPIKeyFile(t *testing.T) {
 			t.Fatalf("saved key = %q, want the env key", b)
 		}
 	})
+
+	// The child must inherit only the winning source's variables. A shadowed
+	// file variable used to stay exported and beat the saved key in the binary.
+	t.Run("winning branch clears shadowed credential variables", func(t *testing.T) {
+		t.Run("env key clears file and password variables", func(t *testing.T) {
+			root := t.TempDir()
+			writeIDStub(t, root)
+			missing := filepath.Join(root, "missing_key")
+			u := filepath.Join(root, "urnet_user")
+			p := filepath.Join(root, "urnet_password")
+			if err := os.WriteFile(u, []byte("synthetic-user@example.invalid\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("synthetic-password-value\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			keyFile := filepath.Join(root, "state", "api_key")
+			out, err := runEntrypointSh(t, root,
+				[]string{
+					"JWT_PATH=" + filepath.Join(root, "jwt"),
+					"API_KEY_PATH=" + keyFile,
+					"URNETWORK_API_KEY=" + key,
+					"URNETWORK_API_KEY_FILE=" + missing,
+					"URNETWORK_USER_AUTH_FILE=" + u,
+					"URNETWORK_PASSWORD_FILE=" + p,
+					"URNETWORK_AUTH_CODE=authcode123",
+				},
+				"sh", "-c", "env")
+			if err != nil {
+				t.Fatalf("entrypoint failed: %v\n%s", err, out)
+			}
+			if !strings.Contains(out, "wins over URNETWORK_API_KEY_FILE") {
+				t.Fatalf("missing shadow warning: %s", out)
+			}
+			for _, name := range []string{"URNETWORK_API_KEY", "URNETWORK_API_KEY_FILE", "URNETWORK_USER_AUTH_FILE", "URNETWORK_PASSWORD_FILE", "URNETWORK_AUTH_CODE"} {
+				if strings.Contains(out, name+"=") {
+					t.Fatalf("child env still has shadowed %s:\n%s", name, out)
+				}
+			}
+			if b, _ := os.ReadFile(keyFile); string(b) != key {
+				t.Fatalf("saved key = %q, want env key", b)
+			}
+		})
+
+		t.Run("api key file clears password and auth variables", func(t *testing.T) {
+			root := t.TempDir()
+			writeIDStub(t, root)
+			secret := filepath.Join(root, "urnet_key")
+			if err := os.WriteFile(secret, []byte(key+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			u := filepath.Join(root, "urnet_user")
+			p := filepath.Join(root, "urnet_password")
+			if err := os.WriteFile(u, []byte("synthetic-user@example.invalid\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("synthetic-password-value\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			keyFile := filepath.Join(root, "state", "api_key")
+			jwt := filepath.Join(root, "jwt")
+			out, err := runEntrypointSh(t, root,
+				[]string{
+					"JWT_PATH=" + jwt,
+					"API_KEY_PATH=" + keyFile,
+					"URNETWORK_API_KEY_FILE=" + secret,
+					"URNETWORK_USER_AUTH_FILE=" + u,
+					"URNETWORK_PASSWORD_FILE=" + p,
+					"URNETWORK_AUTH_CODE=authcode123",
+				},
+				"sh", "-c", "env")
+			if err != nil {
+				t.Fatalf("entrypoint failed: %v\n%s", err, out)
+			}
+			if !strings.Contains(out, "URNETWORK_API_KEY_FILE="+secret) {
+				t.Fatalf("winning file variable missing from child env: %s", out)
+			}
+			for _, name := range []string{"URNETWORK_API_KEY", "URNETWORK_USER_AUTH_FILE", "URNETWORK_PASSWORD_FILE", "URNETWORK_AUTH_CODE"} {
+				if strings.Contains(out, name+"=") {
+					t.Fatalf("child env still has shadowed %s:\n%s", name, out)
+				}
+			}
+			if strings.Contains(out, key) {
+				t.Fatalf("child env exposed the key:\n%s", out)
+			}
+			if _, statErr := os.Stat(keyFile); !os.IsNotExist(statErr) {
+				t.Fatalf("key file source wrote %s: %v", keyFile, statErr)
+			}
+			if _, statErr := os.Stat(jwt); !os.IsNotExist(statErr) {
+				t.Fatalf("key file source wrote %s: %v", jwt, statErr)
+			}
+		})
+
+		t.Run("password files clear auth code", func(t *testing.T) {
+			root := t.TempDir()
+			writeIDStub(t, root)
+			u := filepath.Join(root, "urnet_user")
+			p := filepath.Join(root, "urnet_password")
+			if err := os.WriteFile(u, []byte("synthetic-user@example.invalid\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("synthetic-password-value\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := runEntrypointSh(t, root,
+				[]string{
+					"JWT_PATH=" + filepath.Join(root, "jwt"),
+					"API_KEY_PATH=" + filepath.Join(root, "state", "api_key"),
+					"URNETWORK_USER_AUTH_FILE=" + u,
+					"URNETWORK_PASSWORD_FILE=" + p,
+					"URNETWORK_AUTH_CODE=authcode123",
+				},
+				"sh", "-c", "env")
+			if err != nil {
+				t.Fatalf("entrypoint failed: %v\n%s", err, out)
+			}
+			if !strings.Contains(out, "URNETWORK_USER_AUTH_FILE="+u) || !strings.Contains(out, "URNETWORK_PASSWORD_FILE="+p) {
+				t.Fatalf("winning password variables missing from child env: %s", out)
+			}
+			if strings.Contains(out, "URNETWORK_AUTH_CODE=") {
+				t.Fatalf("child env still has shadowed auth code:\n%s", out)
+			}
+		})
+	})
 }
 
 // Password sign-in through the two secret files: both or neither, readable and
