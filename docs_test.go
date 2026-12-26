@@ -213,6 +213,54 @@ func TestREADMEAutoRefreshWording(t *testing.T) {
 	}
 }
 
+// The corrected documentation must match the loader: only the selected source
+// has to load, the password pair check always applies, setup does not prompt
+// when a JWT exists, and recovery keeps the saved token.
+func TestSignInDocsMatchLoaderBehavior(t *testing.T) {
+	read := func(name string) string {
+		t.Helper()
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		return string(b)
+	}
+	readme := read("README.md")
+	for _, want := range []string{
+		"Only the selected source has to load",
+		"The password pair check always applies",
+		"when a JWT token file already exists, setup skips the prompt",
+		"Keep the JWT token file (`JWT_PATH`, Docker `/data/jwt`)",
+		"remove `URNETWORK_API_KEY`, `URNETWORK_API_KEY_FILE`, `USER_AUTH_FILE` and `PASSWORD_FILE`",
+	} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("README.md missing %q", want)
+		}
+	}
+	notes := read("releases/RELEASE_NOTES.md")
+	for _, want := range []string{
+		"Only the selected source has to load",
+		"`USER_AUTH_FILE` or `PASSWORD_FILE` set alone is always an error",
+		"clear the higher-priority sources, including the saved dashboard key file, and restart; keep the token file",
+	} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("releases/RELEASE_NOTES.md missing %q", want)
+		}
+	}
+	if strings.Contains(notes, "token file can be removed") {
+		t.Error("releases/RELEASE_NOTES.md still says the token file can be removed")
+	}
+	changelog := read("CHANGELOG.md")
+	for _, want := range []string{
+		"When it is the selected source, a set but missing, unreadable or wrong file is a clear error with no fallback",
+		"a higher-priority credential wins without reading it (the Docker entrypoint warns)",
+	} {
+		if !strings.Contains(changelog, want) {
+			t.Errorf("CHANGELOG.md missing %q", want)
+		}
+	}
+}
+
 // Secret-file docs: the API key file is used in place with no fallback, the
 // password files are both or neither, only the session token is stored, and the
 // password is named the most sensitive credential.
