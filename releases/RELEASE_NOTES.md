@@ -1,3 +1,25 @@
+# v0.0.39
+
+This release adds two more ways to sign in to URWebDash: a long-lived account API key, and your account email or phone with password from secret files. Auth code sign-in is unchanged.
+
+### Sign-in
+
+- **API key (new).** Create a key at https://ur.io/app/account/api-keys and paste it where `urwebdash setup` asks for an auth code or API key, or point `URNETWORK_API_KEY_FILE` at a read-only Docker or systemd secret file. The key is saved owner-only to `~/.urwebdash/api_key` (Docker `/data/.urwebdash/api_key`), or used in place from the secret file and never copied. It is sent only as the bearer token and never printed or put in a URL.
+- **Username and password (new).** Set `USER_AUTH_FILE` to a file holding your account email or phone and `PASSWORD_FILE` to a file holding the password. The dashboard signs in once and saves only the session token (`~/.urwebdash/password_session_token`, mode 0600; Docker `/data/.urwebdash/password_session_token`). There is no plain password environment variable.
+- **Auth code (unchanged).** The one-time code from https://ur.io works as before: run the installer or `urwebdash setup`, paste it at the prompt, and it is exchanged once for a session token at `~/.urnetwork/jwt` (`JWT_PATH`; Docker `/data/jwt`).
+- **Order when several are set.** `URNETWORK_API_KEY`, then `URNETWORK_API_KEY_FILE`, then `USER_AUTH_FILE` with `PASSWORD_FILE`, then the saved key file, then the credential file. A password file set alone is an error even when an API key is set. `URNETWORK_AUTH_CODE` is used only by setup or the Docker entrypoint when nothing higher is set.
+- **Secret files.** A set `URNETWORK_API_KEY_FILE`, `USER_AUTH_FILE` or `PASSWORD_FILE` is never ignored: a missing, unreadable or wrong file is a clear error with no fallback. Keep secret files outside the repository and Docker build context; plain Compose does not encrypt them.
+- **API key scope.** An API key gives full control of your URnetwork account, not only read access. It never expires and a password reset does not stop it. Anyone who gets it can change your payout wallet, create keys and sign-in methods, or delete the account. Agent keys do not work here. If it leaks, remove it at ur.io, reset your password, and check your keys, sign-in methods and payout wallet.
+- **Password scope.** A password gives full account access and works on the https://ur.io website. An API key is the better choice; use password sign-in only when an API key is not an option, and change the password at ur.io if it leaks.
+- **Services and uninstall.** `urwebdash setup --install-services` writes only the secret-file paths into the units and checks the credential before restarting them. `uninstall.sh` offers to delete the saved key file and password session token, never deletes your secret files, and reminds you to revoke the key or end the session at ur.io.
+
+### Upgrade notes
+
+- No setting or data change is needed for an auth code or JWT install.
+- To switch to an API key or password sign-in, follow the README; a saved API key or a set password pair wins over an existing auth code token, and the token file can be removed to go back.
+- A container or data folder that saves an API key holds a permanent account key; keep backups and the folder private.
+- `URNETWORK_API_KEY` in a container environment is visible in `docker inspect` until it is removed and the container is re-created. Prefer `URNETWORK_API_KEY_FILE`.
+
 # v0.0.38
 
 This release fixes payout figures, alerts, page refresh and setup problems that a code review found.

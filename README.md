@@ -58,23 +58,193 @@ curl -fsSL https://raw.githubusercontent.com/full-bars/URWebDash/master/install.
 
 The installer downloads the binary and runs `urwebdash setup` as your regular user (no sudo). Setup:
 
-1. Prompts for an auth code or a long-lived API key ([API keys](https://ur.io/app/account/api-keys)), but only if you have no credential file yet.
+1. Prompts for an auth code or a long-lived API key ([API keys](https://ur.io/app/account/api-keys)), but only if no credential is already configured or saved.
 2. Optionally asks for a Discord webhook URL and a traffic spike threshold. You can also add or change the webhook later in the dashboard under 🔔 Webhook.
 3. Auto-starts the poller and dashboard, and adds `~/.local/bin` to your PATH in your shell rc. If either one exits, the other is stopped too.
 
 When it finishes it starts the dashboard and prints the URL. The first poll happens immediately, so charts populate right away. The dashboard binds loopback only; for remote access see [Hosting options](#hosting-options).
 
+### Ways to sign in
+
+The dashboard signs in to URnetwork with one of three credentials. The API key and username and password methods are new. Auth code sign-in is unchanged.
+
+| Method | What you need | Where to get it |
+|---|---|---|
+| API key (new) | A `urn_...` account API key, not an agent key | https://ur.io/app/account/api-keys |
+| Username and password (new) | Your account email or phone and password, in two secret files | Your https://ur.io account |
+| Auth code (unchanged) | A one-time auth code | https://ur.io |
+
+When several are set, the dashboard uses the first one in this order:
+
+1. `URNETWORK_API_KEY` (environment value)
+2. `URNETWORK_API_KEY_FILE` (a file holding the API key)
+3. `USER_AUTH_FILE` with `PASSWORD_FILE` (password sign-in)
+4. the dashboard-owned saved key file (`API_KEY_PATH`)
+5. the credential file (`JWT_PATH`, default the provider's JWT)
+
+A password file variable set alone is always an error, even when an API key is set. `URNETWORK_AUTH_CODE` is used only by `urwebdash setup` and the Docker entrypoint, and only when none of the credentials above is set (in Docker, when there is also no saved token or `/host-jwt`). The running dashboard does not read `URNETWORK_AUTH_CODE`.
+
+Check any method: the dashboard opens at http://127.0.0.1:3001 and shows your network name; `curl -s http://127.0.0.1:3001/api/network` returns it as `{"network_name":"..."}`. Setup and container logs also name the credential in use (see each method below).
+
 ### Signing in with an API key
 
-Instead of a one-time auth code, paste a long-lived account API key from [https://ur.io/app/account/api-keys](https://ur.io/app/account/api-keys) where `urwebdash setup` asks for an auth code or API key, or set `URNETWORK_API_KEY=urn_...` for `urwebdash setup` or `docker`. The key is saved owner-only to its own credential file (`~/.urwebdash/api_key`, mode 0600; `API_KEY_PATH` overrides), separate from a provider JWT in `JWT_PATH`, and sent only in the `Authorization: Bearer` header; it is never printed or put in a URL. The dashboard uses it for the same coordinator calls as a JWT, reads the network name and account user id from `/network/user`, and keeps working when the old session expires. Reliability history is keyed by that user id, so switching between a JWT and an API key, or rotating a key, keeps the saved history; rows saved under an older key fingerprint are moved to the user id. Existing auth code and JWT sign-in is unchanged. If `URNETWORK_API_KEY` is set at runtime it wins over the file. To replace a key in the file, write the new one there and restart both processes. Revoking the key at ur.io ends this install's access.
+An API key is a long-lived `urn_...` credential from [https://ur.io/app/account/api-keys](https://ur.io/app/account/api-keys) (56 characters: `urn_` followed by 52 letters or digits). Create a separate key for this dashboard. Agent keys (keys with limits) do not work here.
+
+The key is saved owner-only to its own credential file (`~/.urwebdash/api_key`, mode 0600; `API_KEY_PATH` overrides), separate from a provider JWT in `JWT_PATH`, and sent only in the `Authorization: Bearer` header; it is never printed or put in a URL. The dashboard uses it for the same coordinator calls as a JWT, reads the network name and account user id from `/network/user`, and keeps working when the old session expires. Reliability history is keyed by that user id, so switching between a JWT and an API key, or rotating a key, keeps the saved history; rows saved under an older key fingerprint are moved to the user id. Auth code and JWT sign-in are unchanged. If `URNETWORK_API_KEY` is set at runtime it wins over the file. Revoking the key at ur.io ends this install's access.
+
+**Script install.** Run the installer and paste the key at `auth code or API key (blank to skip):`; the input is hidden and the key is saved to `~/.urwebdash/api_key` (mode 0600):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/full-bars/URWebDash/master/install.sh | bash
+```
+
+To use a secret file and skip the prompt instead:
+
+```bash
+export URNETWORK_API_KEY_FILE=/etc/urwebdash/urnet_key
+curl -fsSL https://raw.githubusercontent.com/full-bars/URWebDash/master/install.sh | bash
+```
+
+**Manual binary.** With a release archive or a local build (`./urwebdash`; if it is on your PATH, `urwebdash`), run `./urwebdash setup` and paste the key at the same prompt, or save it yourself owner-only and then run setup:
+
+```bash
+mkdir -p -m 700 ~/.urwebdash
+install -m 600 /dev/null ~/.urwebdash/api_key
+$EDITOR ~/.urwebdash/api_key    # paste the key, save, quit
+./urwebdash setup
+```
+
+With a secret file, set `URNETWORK_API_KEY_FILE` as above and run `./urwebdash setup`; for systemd services pass the file path to `setup --install-services` (see [System services](#system-services)). You can also set `URNETWORK_API_KEY` in the environment of `urwebdash setup` (without `--install-services`) or `docker`; it is validated and saved to the key file. Do not commit it or leave it in shell history.
+
+**Docker.** Prefer a read-only secret file; the complete Compose and `docker run` examples are in [Docker](#docker). Put the key in a host file outside the project, make it readable by the container user, and point `URNETWORK_API_KEY_FILE` at `/run/secrets/urnet_key`:
+
+```bash
+chown 1000:1000 /etc/urwebdash/urnet_key && chmod 0400 /etc/urwebdash/urnet_key
+```
+
+Mount that host file at `/run/secrets/urnet_key` read-only and set `URNETWORK_API_KEY_FILE=/run/secrets/urnet_key`. Avoid `URNETWORK_API_KEY` in the command line or `.env`: `docker inspect` exposes it until you remove the variable and re-create the container, and a backup of the data folder then holds a permanent key. If a container does start with `URNETWORK_API_KEY`, the entrypoint saves it to `/data/.urwebdash/api_key` (mode 0600), so the variable can be removed afterwards.
+
+**Check it worked.** Setup prints `[setup] API key saved to <path>` (pasted or environment key) or `[setup] API key found in <path> (URNETWORK_API_KEY_FILE)`. The saved file is mode 0600 (`ls -l ~/.urwebdash/api_key`). Docker logs show `[entrypoint] using API key from /run/secrets/urnet_key` or `[entrypoint] API key saved to /data/.urwebdash/api_key`. The dashboard then opens and shows your network name.
+
+**Switch or remove.** `urwebdash setup` keeps an existing key file and does not prompt again. To replace a key in the file, write the new one there and restart both processes, or delete the key file and run `urwebdash setup` again. To go back to an auth code or JWT, delete the key file (`~/.urwebdash/api_key`, or `API_KEY_PATH`; in Docker `/data/.urwebdash/api_key`), remove `URNETWORK_API_KEY` and `URNETWORK_API_KEY_FILE` from the environment, unit or container, and restart. While the key file exists, `URNETWORK_AUTH_CODE` is ignored (in Docker a new code is not used at all), and a saved key wins over an existing JWT file. Revoke any key you stop using at https://ur.io/app/account/api-keys.
 
 An API key gives full control of your URnetwork account, not only read access. It never expires, and a password reset does not stop it. Anyone who gets it can change your payout wallet, create more keys and sign-in methods, or delete the account. Create a separate key for this dashboard. If it leaks, remove it at ur.io, reset your password, and check your API keys, sign-in methods and payout wallet. Agent keys (keys with limits) do not work here.
 
 While `URNETWORK_API_KEY` is set, it is visible in `docker inspect` (and to anyone who can read the process environment) until you remove the variable and re-create the container. A backup of the data folder now holds a permanent key, so keep backups private. Point `JWT_PATH` at an API key file only if no provider uses that file; the default `~/.urnetwork/jwt` is the provider's own session token.
 
-`urwebdash setup` keeps an existing key file and does not prompt again. To go back to an auth code or JWT, delete the key file (`~/.urwebdash/api_key`, or `API_KEY_PATH`; in Docker `/data/.urwebdash/api_key`), remove `URNETWORK_API_KEY`, and restart. While the key file exists, `URNETWORK_AUTH_CODE` is ignored (in Docker a new code is not used at all), and a saved key wins over an existing JWT file.
-
 Instead of putting the value in the environment, point `URNETWORK_API_KEY_FILE` at a file holding the key (for example a Docker secret at `/run/secrets/urnet_key`; see [Signing in from secret files](#signing-in-from-secret-files)). The key is read straight from that file and is never copied into the data folder, exported or logged.
+
+**Common errors.**
+
+| Message | Fix |
+|---|---|
+| `URNETWORK_API_KEY is not a valid API key (expected urn_ followed by 52 letters or digits)` (Docker: `[entrypoint] URNETWORK_API_KEY is not a valid API key`) | The value is not a full account key. Copy the whole `urn_...` key; no quotes or spaces. |
+| `URNETWORK_API_KEY_FILE: read <path>: no such file or directory` (Docker: `[entrypoint] URNETWORK_API_KEY_FILE <path> is not a readable file.`) | The path is wrong or the user or container cannot read the file. Fix the path or permissions (the container user is uid/gid 1000 or `PUID`/`PGID`) and restart. |
+| `URNETWORK_API_KEY_FILE: <path> does not hold a valid API key` (Docker: `API key in URNETWORK_API_KEY_FILE <path> is not a valid API key`) | The file holds something other than one `urn_...` key (a placeholder, extra text or an agent key). Put only the key in it. |
+| `API key in <path> is not valid (expected urn_ followed by 52 letters or digits)` | The saved key file is damaged or wrong. Replace its contents with a valid key, or delete it and run setup again. |
+| `[entrypoint] URNETWORK_API_KEY wins over URNETWORK_API_KEY_FILE; <path> is ignored` | Both are set. Remove `URNETWORK_API_KEY` to use the file. |
+| API errors after a while, or HTTP 401 or 403 | The key was revoked or disabled, or is an agent key. Check it still lists at https://ur.io/app/account/api-keys, create a new key, replace it and restart. |
+
+### Signing in with username and password
+
+Password sign-in uses two secret files: `USER_AUTH_FILE` holds your URnetwork account email or phone, and `PASSWORD_FILE` holds your account password. Set both or neither; one alone is a clear error. There is no plain password environment variable. Get the account details from your https://ur.io account. Use an API key instead when you can: a password is the most sensitive credential because it gives full account access and works on the https://ur.io website. Keep both files owner-only, and change your password at https://ur.io if either leaks.
+
+**Script install.** Create the two files owner-only, outside the repository and Docker build context, then run the installer with both paths set:
+
+```bash
+umask 077
+mkdir -p ~/.config/urwebdash-secrets
+printf '%s\n' 'you@example.com' > ~/.config/urwebdash-secrets/urnet_user
+install -m 600 /dev/null ~/.config/urwebdash-secrets/urnet_password
+$EDITOR ~/.config/urwebdash-secrets/urnet_password   # type the password, save, quit
+export USER_AUTH_FILE="$HOME/.config/urwebdash-secrets/urnet_user"
+export PASSWORD_FILE="$HOME/.config/urwebdash-secrets/urnet_password"
+curl -fsSL https://raw.githubusercontent.com/full-bars/URWebDash/master/install.sh | bash
+```
+
+The user auth file is trimmed. In the password file one final newline (`\n` or `\r\n`) is removed and every other byte is kept, so leading or trailing spaces and tabs are part of the password.
+
+**Manual binary.** Use the same two files and environment, then run `./urwebdash setup` (or `urwebdash setup` if the binary is on your PATH):
+
+```bash
+export USER_AUTH_FILE="$HOME/.config/urwebdash-secrets/urnet_user"
+export PASSWORD_FILE="$HOME/.config/urwebdash-secrets/urnet_password"
+./urwebdash setup
+```
+
+For systemd services, pass both paths: `sudo -E USER_AUTH_FILE="$HOME/.config/urwebdash-secrets/urnet_user" PASSWORD_FILE="$HOME/.config/urwebdash-secrets/urnet_password" ~/.local/bin/urwebdash setup --install-services` (or pass them without `-E`: `sudo USER_AUTH_FILE=... PASSWORD_FILE=... ...`). The units get only the paths, and the service user must be able to read the files.
+
+**Docker.** Use the complete Compose file or `docker run` example in [Docker](#docker) with `USER_AUTH_FILE=/run/secrets/urnet_user` and `PASSWORD_FILE=/run/secrets/urnet_password`. Prepare the two host files outside the project:
+
+```bash
+chown 1000:1000 /etc/urwebdash/urnet_user /etc/urwebdash/urnet_password
+chmod 0400 /etc/urwebdash/urnet_user /etc/urwebdash/urnet_password
+```
+
+Mount them read-only at `/run/secrets/urnet_user` and `/run/secrets/urnet_password` (the Compose example uses `file:` secrets; plain Compose does not encrypt them). The dashboard signs in once and saves only the session token at `/data/.urwebdash/password_session_token` (mode 0600).
+
+**Check it worked.** Setup prints `[setup] password sign-in configured from <user file> (USER_AUTH_FILE) and <password file> (PASSWORD_FILE)`. Docker logs show `[entrypoint] using password sign-in from USER_AUTH_FILE and PASSWORD_FILE`. On the first start the dashboard signs in and saves only the session token to `~/.urwebdash/password_session_token` (mode 0600; Docker `/data/.urwebdash/password_session_token`); `ls -l` shows `-rw-------`. It never stores the password or user name. The dashboard then opens and shows your network name. If the sign-in fails, the process prints `FATAL: <reason>` and exits; see the errors below.
+
+**Switch or remove.** Remove `USER_AUTH_FILE` and `PASSWORD_FILE` from the environment, systemd unit or container (both together), delete the saved session files `~/.urwebdash/password_session_token` and `~/.urwebdash/password_session_account` (Docker `/data/.urwebdash/...`), and restart. To clear a failed-sign-in wait or rejection, delete `~/.urwebdash/password_signin.json`. Modifying either secret file also allows a fresh try and invalidates the saved token. Deleting the token file does not end the session at ur.io: sign out sessions or change the password there. Delete your two secret files yourself; uninstall never removes them. To switch to an API key, set it as above and remove the password variables.
+
+**Common errors.**
+
+| Message | Fix |
+|---|---|
+| `USER_AUTH_FILE and PASSWORD_FILE must both be set, or neither` (Docker: `[entrypoint] ...` same text) | Set both variables or remove both. One alone is always an error, even with an API key set. |
+| `USER_AUTH_FILE: read <path>: no such file or directory` or `USER_AUTH_FILE: <path> is empty` (same for `PASSWORD_FILE`; Docker: `[entrypoint] USER_AUTH_FILE <path> is not a readable non-empty file.`) | Fix the path, permissions or empty file. The service user or container user must be able to read both files. |
+| `sign-in refused: invalid user or password` or `sign-in refused: invalid user auth` | Wrong account email or phone, or wrong password. Fix the secret files and restart. Sign-in is not retried while the secret files are unchanged; change a file or remove `~/.urwebdash/password_signin.json` after fixing the account. |
+| `sign-in requires a verification code for this account; verify the address, then retry, or use an API key instead` | Verify the email or phone at https://ur.io, then remove `~/.urwebdash/password_signin.json` or change a secret file and restart. |
+| `sign-in refused: the account is at its session limit (Account → Sessions); sign out old sessions, or use an API key` | Sign out old sessions in Account → Sessions at https://ur.io, then retry. |
+| `sign-in rate limited; retry in N minutes` or `password sign-in is waiting ... before the next attempt after a failed sign-in` | Wait for the saved wait to end, or fix the cause and remove `~/.urwebdash/password_signin.json`; restart to retry at once. |
+| `sign-in failed: HTTP <n>` or `sign-in request failed: ...` | The coordinator could not be reached or returned an error; retry later. |
+
+### Signing in with an auth code (unchanged)
+
+Auth code sign-in is unchanged: the same one-time code from https://ur.io, the same exchange on first start and the same saved session token. The other two methods are additions; when one of them is set, it wins over a saved auth-code token.
+
+**Script install.** Run the installer and paste the code at `auth code or API key (blank to skip):`; the input is hidden. Setup exchanges the code once and saves the session token to `~/.urnetwork/jwt` (mode 0600; `JWT_PATH` overrides):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/full-bars/URWebDash/master/install.sh | bash
+```
+
+`urwebdash setup` also accepts `URNETWORK_AUTH_CODE` in its environment. Paste at the prompt when you can, so the code does not stay in shell history.
+
+**Manual binary.** Run `./urwebdash setup` (or `urwebdash setup` if the binary is on your PATH) and paste the code at the prompt:
+
+```bash
+./urwebdash setup
+```
+
+For systemd services, run `./urwebdash setup` first, then `sudo ~/.local/bin/urwebdash setup --install-services` (use the full path; sudo does not see `~/.local/bin`). The services use the service user's `~/.urnetwork/jwt`; `--install-services` does not write `JWT_PATH` into the units.
+
+**Docker.** Pass the code once; it is exchanged on first start and saved to `/data/jwt`, then removable from the container settings:
+
+```bash
+docker run -d --name urwebdash \
+  -p 127.0.0.1:3001:3001 \
+  -v urwebdash-data:/data \
+  -e URNETWORK_AUTH_CODE='AUTH_CODE_HERE' \
+  ghcr.io/full-bars/urwebdash
+```
+
+Replace `AUTH_CODE_HERE` with a real code from https://ur.io (keep the single quotes). With Compose, set `URNETWORK_AUTH_CODE` in `.env`. Instead of a code, you can mount `~/.urnetwork/jwt:/host-jwt:ro`; it is copied into `/data/jwt` once and the host copy is never written.
+
+**Check it worked.** Setup prints `[setup] session token saved to <path>`. If the token file already exists, setup prints `[setup] token found at <path>` and skips the prompt. Docker logs show `[entrypoint] exchanging URNETWORK_AUTH_CODE for a session token...` then `[entrypoint] session token saved to /data/jwt` (or `[entrypoint] using existing JWT at /data/jwt`). The token file is mode 0600. The dashboard then opens and shows your network name.
+
+**Switch or remove.** A saved API key or the password secret files win over a saved auth-code token. To switch to one of them, set it as described above and restart. To use a new auth code when a token already exists, remove the token file first (Docker: `docker exec urwebdash rm -f /data/jwt`, then recreate the container with the new code); for a binary install delete the file at `JWT_PATH`. The default `JWT_PATH` is the provider's own `~/.urnetwork/jwt`; deleting it removes the provider's session too, so point `JWT_PATH` at a dashboard-only file before using a separate auth-code token. To stop using an auth-code sign-in, remove `URNETWORK_AUTH_CODE` from the container or `.env` and delete the saved token file.
+
+**Common errors.**
+
+| Message | Fix |
+|---|---|
+| `URNETWORK_AUTH_CODE contains unexpected characters` (Docker) | The code has characters other than letters, digits, `.`, `_`, `=`, `+` or `-`. Copy it again from https://ur.io. |
+| `auth code rejected` or `auth code <server message>` (Docker: `[entrypoint] auth code rejected by the API`) | The code expired or was already used. Get a new code at https://ur.io and start again. |
+| `code-login request failed: ...` (Docker: `[entrypoint] auth code exchange failed`) | The coordinator could not be reached; check the network and retry. |
+| A new code is ignored; setup prints `[setup] token found at <path>` or Docker prints `[entrypoint] using existing JWT at /data/jwt` | A saved token already exists. Remove it first (see Switch or remove), then start with the new code. |
+| `read jwt: open <path>: no such file or directory` | No token at `~/.urnetwork/jwt`. Run the installer or setup with an auth code, or copy a token from your provider machine. |
+| API errors after a while | The session token expired or was rotated. Get a fresh auth code or token and restart, or switch to an API key. |
 
 
 ### Signing in from secret files
@@ -85,13 +255,7 @@ Docker Swarm secrets, Compose `secrets:`, Kubernetes secret mounts and systemd c
 export URNETWORK_API_KEY_FILE=/run/secrets/urnet_key
 ```
 
-Order of preference:
-
-1. `URNETWORK_API_KEY` (environment value)
-2. `URNETWORK_API_KEY_FILE` (a file holding the API key)
-3. `USER_AUTH_FILE` with `PASSWORD_FILE` (password sign-in)
-4. the dashboard-owned saved key file (`API_KEY_PATH`)
-5. the credential file (`JWT_PATH`, default the provider's JWT)
+The order when several are set is in [Ways to sign in](#ways-to-sign-in).
 
 A set secret-file variable is never ignored: a missing, unreadable or wrong file is a clear error, with no fallback to another credential. Keep the secret files outside the repository and Docker build context; `.gitignore` and `.dockerignore` also exclude the documented names `urnet_key`, `urnet_user` and `urnet_password` as a safety net. Surrounding whitespace in the API key and user auth files is trimmed and the API key shape is checked. The password file is different: one final line ending (`\n` or `\r\n`) is removed and every other byte is kept, so leading or trailing spaces and tabs are part of the password. The API key read from `URNETWORK_API_KEY_FILE` is used in place: it is never copied into the data folder, exported into the environment of any process, or logged. `urwebdash setup` reports the file and does not prompt or copy it, `setup --install-services` writes the three file-path variables into the units (paths only) and the service user must be able to read the files, and `uninstall` never deletes the secret files you provided.
 
@@ -137,7 +301,7 @@ sudo systemctl status urwebdash-run urwebdash-serve
 sudo systemctl restart urwebdash-run urwebdash-serve
 ```
 
-For secret files with the services, pass the file-path variables to the installer, for example `sudo -E URNETWORK_API_KEY_FILE=/etc/urwebdash/urnet_key ~/.local/bin/urwebdash setup --install-services` (or `sudo URNETWORK_API_KEY_FILE=... ~/.local/bin/urwebdash setup --install-services`). The installer writes only those paths into the units as `Environment=` lines; the service user must be able to read the files. A plain `URNETWORK_API_KEY` value is not written into the units: save it first with `urwebdash setup`, or use a secret file.
+For secret files with the services, pass the file-path variables to the installer, for example `sudo -E URNETWORK_API_KEY_FILE=/etc/urwebdash/urnet_key ~/.local/bin/urwebdash setup --install-services` or `sudo -E USER_AUTH_FILE=/etc/urwebdash/urnet_user PASSWORD_FILE=/etc/urwebdash/urnet_password ~/.local/bin/urwebdash setup --install-services` (or pass them without `-E`: `sudo USER_AUTH_FILE=... PASSWORD_FILE=... ~/.local/bin/urwebdash setup --install-services`). The installer writes only those paths into the units as `Environment=` lines; the service user must be able to read the files. A plain `URNETWORK_API_KEY` value is not written into the units: save it first with `urwebdash setup`, or use a secret file. `JWT_PATH` is not written into the units either: the services read the service user's `~/.urnetwork/jwt`.
 
 ## Hosting options
 
@@ -188,7 +352,7 @@ docker run -d --name urwebdash \
   ghcr.io/full-bars/urwebdash
 ```
 
-Replace `AUTH_CODE_HERE` with a real code from https://ur.io (keep the single quotes). The code is exchanged once on first start, then removable from the container config.
+Replace `AUTH_CODE_HERE` with a real code from https://ur.io (keep the single quotes). Auth code sign-in is unchanged: the code is exchanged once on first start, then removable from the container config. Check `docker logs urwebdash`; it names the credential in use (for example `[entrypoint] session token saved to /data/jwt`, `[entrypoint] using API key from /run/secrets/urnet_key`, or `[entrypoint] using password sign-in from USER_AUTH_FILE and PASSWORD_FILE`), and the dashboard opens at http://127.0.0.1:3001.
 
 For a long-lived account API key, prefer the read-only key-file example below with `URNETWORK_API_KEY_FILE`: the key stays in a host file, never in the command line or `.env`, and is never copied into the data volume. If a container does start with `URNETWORK_API_KEY` in its environment (for example from `urwebdash setup`), the entrypoint saves it owner-only to `/data/.urwebdash/api_key` (mode 0600), so the env var can be removed afterwards. While the variable is set it is visible in `docker inspect` until it is removed and the container is re-created; a backup of the data volume now holds a permanent key. The saved key wins over later auth codes or a host JWT: delete `/data/.urwebdash/api_key` to go back to `URNETWORK_AUTH_CODE` or `/host-jwt`, and revoke any key you no longer use at https://ur.io/app/account/api-keys. An API key gives full account control, never expires, and is not stopped by a password reset; see [Signing in with an API key](#signing-in-with-an-api-key).
 
@@ -346,6 +510,7 @@ Environment variables:
 | `UPDATE_CHECK` | `on` | Set to `off` to disable automatic release checks |
 | `STATS_INTERVAL` | `1h` | Polling interval, minimum 1m. The server reports served bytes about hourly, so a shorter interval mostly repeats the same figure |
 | `JWT_PATH` | `~/.urnetwork/jwt` | URnetwork session token file. An API key in this file also works, but only point `JWT_PATH` at a file no provider uses: the default is the provider's own token file |
+| `URNETWORK_AUTH_CODE` | *(unset)* | One-time auth code from https://ur.io for `urwebdash setup` and the Docker entrypoint. Exchanged once for a session token in `JWT_PATH` (Docker `/data/jwt`); ignored when an API key, password secret files or an existing token is present. The running dashboard does not read it |
 | `API_KEY_PATH` | `~/.urwebdash/api_key` | Dashboard-owned file for a long-lived API key (Docker: `/data/.urwebdash/api_key`), mode 0600. Read before `JWT_PATH` |
 | `URNETWORK_API_KEY` | *(unset)* | Optional long-lived account API key (`urn_...`) from https://ur.io/app/account/api-keys. When set it wins over the files; `urwebdash setup` or the Docker entrypoint saves it to `API_KEY_PATH` (mode 0600). Never share or commit it |
 | `URNETWORK_API_KEY_FILE` | *(unset)* | Path to a file holding a long-lived API key, for example a Docker secret at `/run/secrets/urnet_key`. Read in place: never copied into the data folder, exported or logged. A set but missing, unreadable or malformed file is an error with no fallback. The container/service user must be able to read it |
@@ -525,7 +690,7 @@ Troubleshooting:
 
 | Symptom | Fix |
 |---|---|
-| `read jwt: no such file or directory` | No credential at `~/.urnetwork/jwt`. Re-run the installer, paste an API key, or copy a token from your provider machine. |
+| `read jwt: open <path>: no such file or directory` | No credential at `~/.urnetwork/jwt`. Re-run the installer, paste an API key, or copy a token from your provider machine. |
 | `URNETWORK_API_KEY_FILE ... is not a readable file` | The dashboard or container user cannot read the secret file. Make it readable by that user (Docker image uid/gid 1000 or `PUID`/`PGID`; Compose ignores `uid`, `gid` and `mode` for file secrets), then restart. |
 | Empty charts | The poller fetches immediately on start. If still empty, wait for the next hour or lower `STATS_INTERVAL`. |
 | API errors after a while | JWT expired or rotated. Get a fresh one and restart. With an API key, check it still lists at https://ur.io/app/account/api-keys, replace it, and restart. |
