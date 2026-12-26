@@ -547,39 +547,87 @@ func resolveServiceEnvValue(name, value, base string) (string, error) {
 	return resolved, nil
 }
 
-func effectiveServiceEnv(name string, preserved map[string]string) (value string, preservedVal bool) {
-	if v := os.Getenv(name); v != "" {
-		return v, false
-	}
-	if preserved != nil {
-		if v := preserved[name]; v != "" {
-			return v, true
-		}
-	}
-	return "", false
+type serviceEnvSetting struct {
+	value     string
+	preserved bool
 }
 
-func effectiveServiceEnvResolved(name string, preserved map[string]string) (string, error) {
-	v, fromPreserved := effectiveServiceEnv(name, preserved)
-	if v == "" {
+// effectiveServiceEnvSettings merges explicit environment values with path
+// settings preserved from installed units. An explicit credential source in
+// the environment is an explicit source switch: it drops the other source
+// preserved from the old unit, so an old URNETWORK_API_KEY_FILE does not win
+// over a newly supplied password pair, and old password files do not survive
+// an explicit key file.
+func effectiveServiceEnvSettings(preserved map[string]string) map[string]serviceEnvSetting {
+	settings := map[string]serviceEnvSetting{}
+	for _, name := range serviceEnvNames {
+		if v := os.Getenv(name); v != "" {
+			settings[name] = serviceEnvSetting{value: v}
+		}
+	}
+	_, envKeyFile := settings[apiKeyFileEnv]
+	_, envUser := settings[userAuthFileEnv]
+	_, envPass := settings[passwordFileEnv]
+	envAnyPassword := envUser || envPass
+	envPasswordPair := envUser && envPass
+	if preserved != nil {
+		for _, name := range serviceEnvNames {
+			if _, exists := settings[name]; exists {
+				continue
+			}
+			v := preserved[name]
+			if v == "" {
+				continue
+			}
+			if envPasswordPair && name == apiKeyFileEnv {
+				continue
+			}
+			if envKeyFile && (name == userAuthFileEnv || name == passwordFileEnv) {
+				continue
+			}
+			if envAnyPassword && (name == userAuthFileEnv || name == passwordFileEnv) {
+				continue
+			}
+			settings[name] = serviceEnvSetting{value: v, preserved: true}
+		}
+	}
+	return settings
+}
+
+func resolveServiceEnvSetting(name string, s serviceEnvSetting) (string, error) {
+	if s.value == "" {
 		return "", nil
 	}
 	base := ""
-	if fromPreserved {
+	if s.preserved {
 		/* an old unit ran with systemd's default working directory / */
 		base = "/"
 	}
-	return resolveServiceEnvValue(name, v, base)
+	return resolveServiceEnvValue(name, s.value, base)
+}
+
+func effectiveServiceSettingResolved(settings map[string]serviceEnvSetting, name string) (string, error) {
+	s, ok := settings[name]
+	if !ok {
+		return "", nil
+	}
+	return resolveServiceEnvSetting(name, s)
 }
 
 // serviceEnvLines returns Environment= lines for the path variables set at
 // install time, so the units find the files and state. Only paths are written,
 // never a secret value. Missing variables fall back to values preserved from
-// existing units.
+// existing units, except that an explicit credential source replaces the old
+// one.
 func serviceEnvLines(preserved map[string]string) ([]string, error) {
+	settings := effectiveServiceEnvSettings(preserved)
 	var lines []string
 	for _, name := range serviceEnvNames {
-		v, err := effectiveServiceEnvResolved(name, preserved)
+		s, ok := settings[name]
+		if !ok {
+			continue
+		}
+		v, err := resolveServiceEnvSetting(name, s)
 		if err != nil {
 			return nil, err
 		}
@@ -738,27 +786,28 @@ func checkInstalledCredentialConfigWith(preserved map[string]string) error {
 	if (envU == "") != (envP == "") {
 		return fmt.Errorf("%s and %s must both be set, or neither", userAuthFileEnv, passwordFileEnv)
 	}
-	uRaw, _ := effectiveServiceEnv(userAuthFileEnv, preserved)
-	pRaw, _ := effectiveServiceEnv(passwordFileEnv, preserved)
-	if (uRaw == "") != (pRaw == "") {
+	settings := effectiveServiceEnvSettings(preserved)
+	userRaw := settings[userAuthFileEnv].value
+	passRaw := settings[passwordFileEnv].value
+	if (userRaw == "") != (passRaw == "") {
 		return fmt.Errorf("%s and %s must both be set, or neither", userAuthFileEnv, passwordFileEnv)
 	}
-	apiFile, err := effectiveServiceEnvResolved(apiKeyFileEnv, preserved)
+	apiFile, err := effectiveServiceSettingResolved(settings, apiKeyFileEnv)
 	if err != nil {
 		return err
 	}
-	userFile, err := effectiveServiceEnvResolved(userAuthFileEnv, preserved)
+	userFile, err := effectiveServiceSettingResolved(settings, userAuthFileEnv)
 	if err != nil {
 		return err
 	}
-	passwordFile, err := effectiveServiceEnvResolved(passwordFileEnv, preserved)
+	passwordFile, err := effectiveServiceSettingResolved(settings, passwordFileEnv)
 	if err != nil {
 		return err
 	}
-	if _, err := effectiveServiceEnvResolved("API_KEY_PATH", preserved); err != nil {
+	if _, err := effectiveServiceSettingResolved(settings, "API_KEY_PATH"); err != nil {
 		return err
 	}
-	if _, err := effectiveServiceEnvResolved("URWEBDASH_HOME", preserved); err != nil {
+	if _, err := effectiveServiceSettingResolved(settings, "URWEBDASH_HOME"); err != nil {
 		return err
 	}
 	if key := strings.TrimSpace(os.Getenv("URNETWORK_API_KEY")); key != "" {
@@ -792,15 +841,27 @@ func installedCredential(home string) bool {
 	return installedCredentialWith(home, nil)
 }
 
+// installedCredentialWith follows readJWT's selection using the effective
+// service environment: a selected API key file stops before the JWT when it
+// is unreadable or malformed, an explicit API_KEY_PATH is the only saved key
+// path tried, and an empty or missing saved key falls through to the JWT.
 func installedCredentialWith(home string, preserved map[string]string) bool {
-	if apiFile, err := effectiveServiceEnvResolved(apiKeyFileEnv, preserved); err == nil && apiFile != "" {
+	settings := effectiveServiceEnvSettings(preserved)
+	apiFile, err := effectiveServiceSettingResolved(settings, apiKeyFileEnv)
+	if err != nil {
+		return false
+	}
+	if apiFile != "" {
 		_, readErr := readAPIKeyFileAt(apiFile)
 		return readErr == nil
 	}
-	userFile, errU := effectiveServiceEnvResolved(userAuthFileEnv, preserved)
-	passwordFile, errP := effectiveServiceEnvResolved(passwordFileEnv, preserved)
+	userFile, errU := effectiveServiceSettingResolved(settings, userAuthFileEnv)
+	passwordFile, errP := effectiveServiceSettingResolved(settings, passwordFileEnv)
+	if errU != nil || errP != nil {
+		return false
+	}
 	if userFile != "" || passwordFile != "" {
-		if errU != nil || errP != nil || userFile == "" || passwordFile == "" {
+		if userFile == "" || passwordFile == "" {
 			return false
 		}
 		if _, err := readSecretValue(userAuthFileEnv, userFile); err != nil {
@@ -811,36 +872,56 @@ func installedCredentialWith(home string, preserved map[string]string) bool {
 		}
 		return true
 	}
-	var keyPaths []string
-	if p, err := effectiveServiceEnvResolved("API_KEY_PATH", preserved); err == nil && p != "" {
-		keyPaths = append(keyPaths, p)
+	apiKeyPath, err := effectiveServiceSettingResolved(settings, "API_KEY_PATH")
+	if err != nil {
+		return false
 	}
-	if d, err := effectiveServiceEnvResolved("URWEBDASH_HOME", preserved); err == nil && d != "" {
-		keyPaths = append(keyPaths, filepath.Join(d, "api_key"))
-	} else {
-		keyPaths = append(keyPaths, filepath.Join(home, ".urwebdash", "api_key"))
+	stateHome, err := effectiveServiceSettingResolved(settings, "URWEBDASH_HOME")
+	if err != nil {
+		return false
 	}
-	keyPaths = append(keyPaths, filepath.Join(home, ".urwebdash", "api_key"))
-	seen := map[string]bool{}
-	for _, path := range keyPaths {
-		if seen[path] {
-			continue
-		}
-		seen[path] = true
-		b, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		key := strings.TrimSpace(string(b))
-		if validAPIKey(key) {
-			return true
+	keyPath := apiKeyPath
+	if keyPath == "" {
+		if stateHome != "" {
+			keyPath = filepath.Join(stateHome, "api_key")
+		} else {
+			keyPath = filepath.Join(home, ".urwebdash", "api_key")
 		}
 	}
-	/* a provider or saved session token is still a usable saved source */
-	if b, err := os.ReadFile(filepath.Join(home, ".urnetwork", "jwt")); err == nil && strings.TrimSpace(string(b)) != "" {
+	keyUsable := false
+	b, err := os.ReadFile(keyPath)
+	switch {
+	case err == nil:
+		if key := strings.TrimSpace(string(b)); key != "" {
+			if !validAPIKey(key) {
+				/* a malformed selected key stops runtime before the JWT */
+				return false
+			}
+			keyUsable = true
+		}
+	case errors.Is(err, fs.ErrNotExist):
+		/* runtime falls through to the credential file */
+	default:
+		return false
+	}
+	if keyUsable {
 		return true
 	}
-	return false
+	/* the credential file (JWT_PATH is not written into the units, so the
+	   service user's default provider file is the one the units read) */
+	jwtFile := filepath.Join(home, ".urnetwork", "jwt")
+	b, err = os.ReadFile(jwtFile)
+	if err != nil {
+		return false
+	}
+	credential := strings.TrimSpace(string(b))
+	if credential == "" {
+		return false
+	}
+	if isAPIKeyCredential(credential) && !validAPIKey(credential) {
+		return false
+	}
+	return true
 }
 
 // serviceCommands enables the units at boot, and restarts them when a token
