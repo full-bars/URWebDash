@@ -254,6 +254,12 @@ var errSetupSkipped = errors.New("token setup skipped")
 // setupTokenTo is setupToken with its output, prompt, environment and
 // exchange passed in. It never prints a credential or an API key.
 func setupTokenTo(d setupTokenDeps) error {
+	/* both password secret files or neither, checked before any credential */
+	userAuthFile := d.getenv(userAuthFileEnv)
+	passwordFile := d.getenv(passwordFileEnv)
+	if (userAuthFile == "") != (passwordFile == "") {
+		return fmt.Errorf("%s and %s must both be set, or neither", userAuthFileEnv, passwordFileEnv)
+	}
 	if key := strings.TrimSpace(d.getenv("URNETWORK_API_KEY")); key != "" {
 		if !validAPIKey(key) {
 			return errors.New("URNETWORK_API_KEY is not a valid API key (expected urn_ followed by 52 letters or digits)")
@@ -264,9 +270,27 @@ func setupTokenTo(d setupTokenDeps) error {
 		fmt.Fprintf(d.out, "[setup] API key saved to %s\n", d.apiKeyPath)
 		return nil
 	}
-
-	b, err := os.ReadFile(d.apiKeyPath)
-	if err == nil {
+	/* a secret file is used in place: validated, never copied into the data
+	   folder and never printed */
+	if path := d.getenv(apiKeyFileEnv); path != "" {
+		if _, err := readAPIKeyFileAt(path); err != nil {
+			return err
+		}
+		fmt.Fprintf(d.out, "[setup] API key found in %s (%s)\n", path, apiKeyFileEnv)
+		return nil
+	}
+	if userAuthFile != "" {
+		if _, err := readSecretValue(userAuthFileEnv, userAuthFile); err != nil {
+			return err
+		}
+		if _, err := readSecretValue(passwordFileEnv, passwordFile); err != nil {
+			return err
+		}
+		fmt.Fprintf(d.out, "[setup] password sign-in configured from %s (%s) and %s (%s)\n",
+			userAuthFile, userAuthFileEnv, passwordFile, passwordFileEnv)
+		return nil
+	}
+	if b, err := os.ReadFile(d.apiKeyPath); err == nil {
 		if key := strings.TrimSpace(string(b)); key != "" {
 			if !validAPIKey(key) {
 				return fmt.Errorf("API key in %s is not valid (expected urn_ followed by 52 letters or digits)", d.apiKeyPath)
@@ -449,7 +473,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=%s
-ExecStart=%s run
+%sExecStart=%s run
 Restart=on-failure
 RestartSec=30
 
@@ -470,7 +494,7 @@ Wants=network-online.target urwebdash-run.service
 Type=simple
 User=%s
 Environment=HOST=127.0.0.1
-ExecStart=%s serve 3001
+%sExecStart=%s serve 3001
 Restart=on-failure
 RestartSec=30
 
@@ -489,10 +513,37 @@ func checkUnitPath(path string) error {
 	return nil
 }
 
-func serviceUnits(user, binPath string) map[string]string {
+// checkUnitEnvValue refuses a secret-file path a systemd unit cannot carry.
+func checkUnitEnvValue(name, value string) error {
+	if value == "" || strings.ContainsAny(value, " 	\n\r\"'\\%$;&") {
+		return fmt.Errorf("cannot write %s into the services: move the secret file to a path without spaces or special characters", name)
+	}
+	return nil
+}
+
+// secretCredentialServiceEnv returns Environment= lines for the secret-file
+// variables set at install time, so the units find the mounted files. Only
+// file paths are written, never a secret value.
+func secretCredentialServiceEnv() ([]string, error) {
+	var lines []string
+	for _, name := range []string{apiKeyFileEnv, userAuthFileEnv, passwordFileEnv} {
+		v := os.Getenv(name)
+		if v == "" {
+			continue
+		}
+		if err := checkUnitEnvValue(name, v); err != nil {
+			return nil, err
+		}
+		lines = append(lines, "Environment="+name+"="+v+"\n")
+	}
+	return lines, nil
+}
+
+func serviceUnits(user, binPath string, envLines ...string) map[string]string {
+	env := strings.Join(envLines, "")
 	return map[string]string{
-		"urwebdash-run.service":   fmt.Sprintf(unitRunTemplate, user, binPath),
-		"urwebdash-serve.service": fmt.Sprintf(unitServeTemplate, user, binPath),
+		"urwebdash-run.service":   fmt.Sprintf(unitRunTemplate, user, env, binPath),
+		"urwebdash-serve.service": fmt.Sprintf(unitServeTemplate, user, env, binPath),
 	}
 }
 
@@ -520,7 +571,22 @@ func setupInstallServices() {
 		fatal("cannot resolve home for user %q: %v", user, err)
 	}
 
-	units := serviceUnits(user, binPath)
+	/* a set but broken secret file is a clear error before any unit is written */
+	if err := checkInstalledCredentialConfig(); err != nil {
+		fatal("%v", err)
+	}
+	envLines, err := secretCredentialServiceEnv()
+	if err != nil {
+		fatal("%v", err)
+	}
+	if strings.TrimSpace(os.Getenv("URNETWORK_API_KEY")) != "" && len(envLines) == 0 {
+		fmt.Println("[setup] note: URNETWORK_API_KEY is not written into the service units; save it first with `urwebdash setup`, or point URNETWORK_API_KEY_FILE at a file")
+	}
+	if len(envLines) > 0 {
+		fmt.Printf("[setup] the services read the secret files as user %s; make sure %s can read them\n", user, user)
+	}
+
+	units := serviceUnits(user, binPath, envLines...)
 	for name, body := range units {
 		path := filepath.Join("/etc/systemd/system", name)
 		if err := os.WriteFile(path, []byte(body), 0644); err != nil {
@@ -550,9 +616,54 @@ func setupInstallServices() {
 	fmt.Println("[setup] done. dashboard: http://127.0.0.1:3001")
 }
 
+// checkInstalledCredentialConfig validates any credential configured through
+// the environment before services are installed: a half password pair or a
+// missing, unreadable or malformed secret file is a clear error.
+func checkInstalledCredentialConfig() error {
+	if _, _, err := passwordSecretConfigFromEnv(); err != nil {
+		return err
+	}
+	if key := strings.TrimSpace(os.Getenv("URNETWORK_API_KEY")); key != "" {
+		if !validAPIKey(key) {
+			return errors.New("URNETWORK_API_KEY is not a valid API key (expected urn_ followed by 52 letters or digits)")
+		}
+		return nil
+	}
+	if _, set, err := readAPIKeyFileSecret(); err != nil {
+		return err
+	} else if set {
+		return nil
+	}
+	if cfg, set, err := passwordSecretConfigFromEnv(); err != nil {
+		return err
+	} else if set {
+		if _, err := readSecretValue(userAuthFileEnv, cfg.userAuthFile); err != nil {
+			return err
+		}
+		if _, err := readSecretValue(passwordFileEnv, cfg.passwordFile); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // installedCredential reports whether home has a saved session token or a
-// dashboard-owned API key file, so a key-only install starts the units too.
+// dashboard-owned API key file, or the environment names a credential source
+// (API key or secret files), so a key-only install starts the units too.
 func installedCredential(home string) bool {
+	if strings.TrimSpace(os.Getenv("URNETWORK_API_KEY")) != "" {
+		return true
+	}
+	if _, set, err := readAPIKeyFileSecret(); err == nil && set {
+		return true
+	}
+	if cfg, set, err := passwordSecretConfigFromEnv(); err == nil && set {
+		if _, err := readSecretValue(userAuthFileEnv, cfg.userAuthFile); err == nil {
+			if _, err := readSecretValue(passwordFileEnv, cfg.passwordFile); err == nil {
+				return true
+			}
+		}
+	}
 	for _, path := range []string{
 		filepath.Join(home, ".urnetwork", "jwt"),
 		filepath.Join(home, ".urwebdash", "api_key"),

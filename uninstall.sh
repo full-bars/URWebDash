@@ -31,17 +31,24 @@ fi
 # --- data (opt-in) ---------------------------------------------------------
 DATA_DIR="$HOME/.urnetwork"
 API_KEY_FILE="$HOME/.urwebdash/api_key"
+PASSWORD_TOKEN_FILE="$HOME/.urwebdash/password_session_token"
 HAS_KEY_FILE=0
-if [ -f "$API_KEY_FILE" ]; then
-  HAS_KEY_FILE=1
-fi
-if [ -d "$DATA_DIR" ] || [ -f "$DATA_DIR" ] || [ "$HAS_KEY_FILE" -eq 1 ]; then
+[ -f "$API_KEY_FILE" ] && HAS_KEY_FILE=1
+HAS_PASSWORD_TOKEN=0
+[ -f "$PASSWORD_TOKEN_FILE" ] && HAS_PASSWORD_TOKEN=1
+if [ -d "$DATA_DIR" ] || [ -f "$DATA_DIR" ] || [ "$HAS_KEY_FILE" -eq 1 ] || [ "$HAS_PASSWORD_TOKEN" -eq 1 ]; then
   echo
-  if [ "$HAS_KEY_FILE" -eq 1 ]; then
-    printf "Delete URWebDash data (%s) and the saved API key file (%s)? This cannot be undone. [y/N] " "$DATA_DIR" "$API_KEY_FILE"
+  WHAT="Delete all URWebDash data ($DATA_DIR)?"
+  if [ "$HAS_KEY_FILE" -eq 1 ] && [ "$HAS_PASSWORD_TOKEN" -eq 1 ]; then
+    WHAT="Delete URWebDash data ($DATA_DIR). This also deletes the dashboard-owned saved API key file ($API_KEY_FILE) and saved password sign-in token ($PASSWORD_TOKEN_FILE). This cannot be undone. [y/N] "
+  elif [ "$HAS_KEY_FILE" -eq 1 ]; then
+    WHAT="Delete URWebDash data ($DATA_DIR) and the saved API key file ($API_KEY_FILE)? This cannot be undone. [y/N] "
+  elif [ "$HAS_PASSWORD_TOKEN" -eq 1 ]; then
+    WHAT="Delete URWebDash data ($DATA_DIR) and the saved password sign-in token ($PASSWORD_TOKEN_FILE)? This cannot be undone. [y/N] "
   else
-    printf "Delete all URWebDash data (%s)? This cannot be undone. [y/N] " "$DATA_DIR"
+    WHAT="Delete all URWebDash data ($DATA_DIR)? This cannot be undone. [y/N] "
   fi
+  printf '%s' "$WHAT"
   if [ -t 0 ]; then
     read -r ANSWER
     ANSWER="${ANSWER:-n}"
@@ -62,17 +69,35 @@ if [ -d "$DATA_DIR" ] || [ -f "$DATA_DIR" ] || [ "$HAS_KEY_FILE" -eq 1 ]; then
         rmdir "$HOME/.urwebdash" 2>/dev/null || true
         log "Deleted saved API key file $API_KEY_FILE"
       fi
+      if [ "$HAS_PASSWORD_TOKEN" -eq 1 ]; then
+        rm -f "$PASSWORD_TOKEN_FILE"
+        rmdir "$HOME/.urwebdash" 2>/dev/null || true
+        log "Deleted saved password sign-in token $PASSWORD_TOKEN_FILE"
+      fi
       ;;
     *)
       log "Kept $DATA_DIR"
       if [ "$HAS_KEY_FILE" -eq 1 ]; then
         log "Kept saved API key file $API_KEY_FILE"
       fi
+      if [ "$HAS_PASSWORD_TOKEN" -eq 1 ]; then
+        log "Kept saved password sign-in token $PASSWORD_TOKEN_FILE"
+      fi
       ;;
   esac
   if [ "$HAS_KEY_FILE" -eq 1 ]; then
     log "Remove the API key at https://ur.io/app/account/api-keys even if the file is deleted; deleting the file does not revoke it."
   fi
+  if [ "$HAS_PASSWORD_TOKEN" -eq 1 ]; then
+    log "Remove the password sign-in token's session or change the account password at https://ur.io even if the token file is deleted; deleting the file does not revoke the session."
+  fi
+fi
+
+# The secret files named by URNETWORK_API_KEY_FILE, URNETWORK_USER_AUTH_FILE and
+# URNETWORK_PASSWORD_FILE are the user's own files, wherever they live. This
+# script never reads, deletes or changes them.
+if [ -n "${URNETWORK_API_KEY_FILE:-}" ] || [ -n "${URNETWORK_USER_AUTH_FILE:-}" ] || [ -n "${URNETWORK_PASSWORD_FILE:-}" ]; then
+  log "The secret files you provided (URNETWORK_API_KEY_FILE, URNETWORK_USER_AUTH_FILE, URNETWORK_PASSWORD_FILE) were not touched. Delete them yourself, and revoke the API key or change the password at https://ur.io."
 fi
 
 echo

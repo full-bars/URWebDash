@@ -14,6 +14,11 @@ import (
 
 // Both saved credential forms count, so a key-only install starts its units.
 func TestInstalledCredentialChecksJWTAndAPIKey(t *testing.T) {
+	/* only the saved files are under test here */
+	t.Setenv("URNETWORK_API_KEY", "")
+	t.Setenv(apiKeyFileEnv, "")
+	t.Setenv(userAuthFileEnv, "")
+	t.Setenv(passwordFileEnv, "")
 	for _, c := range []struct {
 		name string
 		jwt  string
