@@ -17,9 +17,10 @@ This release adds two more ways to sign in to URWebDash: a long-lived account AP
 
 #### Docker Compose
 
-1. Put your API key in a file and lock it down:
+1. Make a folder for it, then put your API key in a file and lock it down:
 
 ```
+mkdir -p ~/urwebdash && cd ~/urwebdash
 nano urnet_key
 sudo chown 1000:1000 urnet_key && sudo chmod 400 urnet_key
 ```
@@ -49,9 +50,10 @@ secrets:
 
 #### Docker run
 
-Same key file as step 1:
+Same folder and key file as step 1 above:
 
 ```
+cd ~/urwebdash
 docker run -d --name urwebdash --restart unless-stopped \
   -p 127.0.0.1:3001:3001 \
   -v "$PWD/data:/data" \
@@ -62,9 +64,10 @@ docker run -d --name urwebdash --restart unless-stopped \
 
 #### Username and password with Docker Compose
 
-1. Put each in its own file and lock them down:
+1. In the same folder, put each in its own file and lock them down:
 
 ```
+mkdir -p ~/urwebdash && cd ~/urwebdash
 nano urnet_user
 nano urnet_password
 sudo chown 1000:1000 urnet_user urnet_password && sudo chmod 400 urnet_user urnet_password
