@@ -179,8 +179,9 @@ func passwordCredentialBinding(userAuth, password string) string {
 }
 
 // writePrivateFile replaces path with data owner-only, even when an existing
-// file at path was less restricted. A new file is 0600 before its replacement
-// is published.
+// file at path was less restricted. The temporary file is created owner-only
+// and is never widened to the old file's mode, so the new secret stays
+// unreadable to other users through the write, sync and rename.
 func writePrivateFile(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
@@ -194,7 +195,7 @@ func writePrivateFile(path string, data []byte) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return writeFileAtomic(path, data, 0600)
+	return writeFileAtomicMode(path, data, 0600, false)
 }
 
 // writeStoredPasswordSession saves the account digest binding the token to

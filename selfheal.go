@@ -345,25 +345,47 @@ func tokenAccount(token string) (user, networkID, networkName string) {
 
 // ---- files ----
 
+/* test hook, called after the temporary file's mode is set and before sync */
+var writeFileAtomicCheck = func(path string) {}
+
 // writeFileAtomic replaces path with data so that a full disk or a power loss
 // leaves the old content, never an empty or half-written file. The mode and
 // owner of an existing file are kept. A file that cannot be replaced by a
 // rename, such as a single-file bind mount, is written in place.
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	return writeFileAtomicMode(path, data, perm, true)
+}
+
+// writeFileAtomicMode is writeFileAtomic with keepMode choosing whether an
+// existing file's mode is copied onto the temporary file. With keepMode false
+// the temporary file stays at perm from creation through sync and rename, so
+// a wider mode on the old file never reaches a new secret.
+func writeFileAtomicMode(path string, data []byte, perm os.FileMode, keepMode bool) error {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		path = real
 	}
 	uid, gid := -1, -1
 	if fi, err := os.Stat(path); err == nil {
-		perm = fi.Mode().Perm()
+		if keepMode {
+			perm = fi.Mode().Perm()
+		}
 		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
 			uid, gid = int(st.Uid), int(st.Gid)
 		}
 	}
+	writeInPlace := func() error {
+		if !keepMode {
+			// os.WriteFile applies perm only when it creates the file.
+			if err := os.Chmod(path, perm); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		return os.WriteFile(path, data, perm)
+	}
 	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
 	if err != nil {
 		if os.IsPermission(err) {
-			return os.WriteFile(path, data, perm)
+			return writeInPlace()
 		}
 		return err
 	}
@@ -373,11 +395,14 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err == nil {
 		err = f.Chmod(perm)
 	}
+	if err == nil {
+		writeFileAtomicCheck(tmp)
+	}
 	if err == nil && uid >= 0 && (uid != os.Geteuid() || gid != os.Getegid()) {
 		if cerr := f.Chown(uid, gid); cerr != nil {
 			// a rename would change who can read the file
 			f.Close()
-			return os.WriteFile(path, data, perm)
+			return writeInPlace()
 		}
 	}
 	if err == nil {
@@ -393,7 +418,7 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		// only a mount point cannot be renamed over; anything else, such as
 		// a full disk, must leave the old content alone
 		if errors.Is(err, syscall.EBUSY) || errors.Is(err, syscall.EXDEV) {
-			return os.WriteFile(path, data, perm)
+			return writeInPlace()
 		}
 		return err
 	}

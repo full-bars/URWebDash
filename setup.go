@@ -394,12 +394,7 @@ func writeTokenFile(path, tok string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	if err := writeFileAtomic(path, []byte(strings.TrimSpace(tok)), 0600); err != nil {
-		return err
-	}
-	/* writeFileAtomic keeps an existing file's mode; a credential is always
-	   owner-only, whichever file held the previous token. */
-	if err := os.Chmod(path, 0600); err != nil {
+	if err := writePrivateFile(path, []byte(strings.TrimSpace(tok))); err != nil {
 		return err
 	}
 	cachedJWT = "" // force re-read on next use
@@ -442,7 +437,7 @@ func setupWebhookTo(out io.Writer, ask func(string) string) bool {
 		saveFailed("webhook", whPath, err)
 		return false
 	}
-	if err := writeFileAtomic(whPath, []byte(url), 0600); err != nil {
+	if err := writePrivateFile(whPath, []byte(url)); err != nil {
 		saveFailed("webhook", whPath, err)
 		return false
 	}

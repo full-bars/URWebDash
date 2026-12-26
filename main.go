@@ -1938,7 +1938,7 @@ func syncEnvConfigToVolume() {
 		path := filepath.Join(dir, "discord_webhook")
 		old, err := os.ReadFile(path)
 		if err != nil || strings.TrimSpace(string(old)) != strings.TrimSpace(url) {
-			if err := writeFileAtomic(path, []byte(strings.TrimSpace(url)), 0600); err == nil {
+			if err := writePrivateFile(path, []byte(strings.TrimSpace(url))); err == nil {
 				fmt.Printf("[config] saved DISCORD_WEBHOOK_URL to %s\n", path)
 			}
 		}
@@ -2441,7 +2441,7 @@ func handleWebhook(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, err.Error())
 			return
 		}
-		if err := writeFileAtomic(path, []byte(url), 0600); err != nil {
+		if err := writePrivateFile(path, []byte(url)); err != nil {
 			jsonError(w, err.Error())
 			return
 		}

@@ -77,10 +77,23 @@ if [ -n "$URNETWORK_API_KEY" ]; then
     echo "[entrypoint] URNETWORK_API_KEY wins over URNETWORK_API_KEY_FILE; $URNETWORK_API_KEY_FILE is ignored" >&2
   fi
   (umask 077; mkdir -p "$(dirname "$API_KEY_FILE")")
-  # Remove any old file first, so a wider mode or symlink is never written to.
-  rm -f "$API_KEY_FILE"
-  (umask 077; printf '%s' "$URNETWORK_API_KEY" > "$API_KEY_FILE")
-  chmod 600 "$API_KEY_FILE" 2>/dev/null || true
+  # Write a private temporary file in the same directory and rename it over
+  # the destination only after a successful write, so a failed write leaves
+  # any saved key untouched and a rename replaces an old symlink instead of
+  # writing through it.
+  key_tmp="$(umask 077; mktemp "$(dirname "$API_KEY_FILE")/.api_key.XXXXXX")"
+  trap 'rm -f "$key_tmp"' EXIT
+  if ! printf '%s' "$URNETWORK_API_KEY" > "$key_tmp"; then
+    rm -f "$key_tmp"
+    echo "[entrypoint] could not save the API key to $API_KEY_FILE" >&2
+    exit 1
+  fi
+  chmod 600 "$key_tmp" 2>/dev/null || true
+  if ! mv -f "$key_tmp" "$API_KEY_FILE"; then
+    rm -f "$key_tmp"
+    echo "[entrypoint] could not save the API key to $API_KEY_FILE" >&2
+    exit 1
+  fi
   # The saved key is now the credential. Clear every lower-priority source so
   # the child cannot pick a shadowed file variable ahead of the saved key.
   unset URNETWORK_API_KEY URNETWORK_AUTH_CODE URNETWORK_API_KEY_FILE \
