@@ -588,12 +588,12 @@ func readJWT() (string, error) {
 		return cachedJWT, nil
 	}
 	if passwordSet {
-		token, legacy, err := passwordCredential(passwordCfg, passwordNow())
+		token, err := passwordCredential(passwordCfg, passwordNow())
 		if err != nil {
 			return "", err
 		}
 		cachedJWT = token
-		liveToken.startPassword(cachedJWT, legacy, passwordCfg)
+		liveToken.startPassword(cachedJWT, passwordCfg)
 		return cachedJWT, nil
 	}
 	if b, err := os.ReadFile(apiKeyPath()); err == nil {

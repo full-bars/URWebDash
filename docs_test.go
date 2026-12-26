@@ -337,32 +337,6 @@ func TestExampleEnvAvoidsLiteralKeyPlaceholder(t *testing.T) {
 	}
 }
 
-// The upgrade notes explain the earlier password build's unbound token and
-// session-limit recovery, and the removal reset a running process now honors.
-func TestUpgradeDocsExplainLegacySessionAndRecovery(t *testing.T) {
-	raw, err := os.ReadFile("README.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	readme := string(raw)
-	for _, want := range []string{
-		"Upgrading from an earlier password sign-in build",
-		"without the account digest",
-		"session limit (HTTP 409)",
-		"Account -> Sessions",
-		"`password_signin.json` is removed after the wait ends",
-		"To force a fresh confirmation, remove `~/.urwebdash/password_session_token`",
-		"a running process honors that removal once the current wait ends",
-		"restarting both services retries at once",
-		"the running dashboard retries the confirmation after the saved backoff",
-		"a session token for the configured account is accepted and saved",
-	} {
-		if !strings.Contains(readme, want) {
-			t.Errorf("README missing %q", want)
-		}
-	}
-}
-
 // Docker command examples keep secret values out of arguments and .env; the
 // password Compose example is a complete file and variables are forwarded by
 // name alone.

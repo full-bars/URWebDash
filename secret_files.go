@@ -178,43 +178,34 @@ func passwordCredentialBinding(userAuth, password string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// writeStoredPasswordSession saves the token and the account digest binding it
-// to the configured secret files, owner-only. The previous token is put back
-// when the binding cannot be written, so the saved session changes only after
-// both writes succeed.
-func writeStoredPasswordSession(token, binding string) error {
-	tokenPath := passwordTokenPath()
-	prevToken, prevErr := os.ReadFile(tokenPath)
-	hadPrev := prevErr == nil
-	if prevErr != nil && !errors.Is(prevErr, fs.ErrNotExist) {
-		return fmt.Errorf("read saved password session token %s: %w", tokenPath, prevErr)
+// writePrivateFile replaces path with data owner-only, even when an existing
+// file at path was less restricted. A new file is 0600 before its replacement
+// is published.
+func writePrivateFile(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
 	}
-	restoreToken := func(cause error) error {
-		var rerr error
-		if hadPrev {
-			rerr = writeFileAtomic(tokenPath, prevToken, 0600)
-		} else {
-			rerr = os.Remove(tokenPath)
-			if errors.Is(rerr, fs.ErrNotExist) {
-				rerr = nil
+	if fi, err := os.Stat(path); err == nil {
+		if !fi.IsDir() && fi.Mode().Perm() != 0600 {
+			if err := os.Chmod(path, 0600); err != nil {
+				return err
 			}
 		}
-		if rerr != nil {
-			return fmt.Errorf("%w (also could not restore the previous password session token: %v)", cause, rerr)
-		}
-		return cause
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	if err := writeStoredPasswordToken(token); err != nil {
-		return restoreToken(err)
+	return writeFileAtomic(path, data, 0600)
+}
+
+// writeStoredPasswordSession saves the account digest binding the token to
+// the configured secret files, then the token itself, both owner-only. The
+// binding is written first so a failed save leaves the previous token on disk
+// and needs no rollback write to keep it.
+func writeStoredPasswordSession(token, binding string) error {
+	if err := writePrivateFile(passwordSessionAccountPath(), []byte(binding)); err != nil {
+		return err
 	}
-	path := passwordSessionAccountPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return restoreToken(err)
-	}
-	if err := writeFileAtomic(path, []byte(binding), 0600); err != nil {
-		return restoreToken(err)
-	}
-	return nil
+	return writeStoredPasswordToken(token)
 }
 
 // readStoredPasswordSession returns the saved token and its account digest.
@@ -284,14 +275,7 @@ func readStoredPasswordToken() (string, error) {
 
 // writeStoredPasswordToken saves only the session token, owner-only.
 func writeStoredPasswordToken(token string) error {
-	path := passwordTokenPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	if err := writeFileAtomic(path, []byte(token), 0600); err != nil {
-		return err
-	}
-	return os.Chmod(path, 0600)
+	return writePrivateFile(passwordTokenPath(), []byte(token))
 }
 
 // jwtExpiry reads the exp claim from a session JWT.
@@ -542,8 +526,7 @@ func clearPasswordSignInBackoff() {
 }
 
 // passwordSignInRejectedMessage explains why a rejected credential is not
-// retried while the secret files stay unchanged. It is marked rejected so a
-// saved unbound session is never used as a fallback for rejected credentials.
+// retried while the secret files stay unchanged.
 func passwordSignInRejectedMessage(st passwordSignInBackoff) error {
 	msg := st.Message
 	if msg == "" {
@@ -791,51 +774,33 @@ func attemptPasswordSignInLocked(expected, userAuth, password, binding string, n
 // Both secret files are validated first, so a set but broken file is a clear
 // error with no fallback to another credential. When a proactive sign-in fails
 // but the saved token is still unexpired, that token is used until it expires.
-// legacy reports that the returned token is an unbound session saved by an
-// earlier build, classified with the token under the same lock.
-func passwordCredential(cfg passwordSecretConfig, now time.Time) (token string, legacy bool, err error) {
+func passwordCredential(cfg passwordSecretConfig, now time.Time) (string, error) {
 	unlock, err := lockPasswordSignInState()
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	defer unlock()
 	userAuth, err := readSecretValue(userAuthFileEnv, cfg.userAuthFile)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	password, err := readPasswordSecretValue(passwordFileEnv, cfg.passwordFile)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	binding := passwordCredentialBinding(userAuth, password)
 	token, bound, err := readStoredPasswordSession()
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
-	if token != "" && bound != "" && bound != binding {
-		/* the configured account changed: never reuse the previous account's
-		   token and never fall back to it */
+	if token != "" && bound != binding {
+		/* the saved session is not bound to the configured account: never
+		   reuse it, sign in again with the configured password */
 		removeStoredPasswordSession()
 		token = ""
 	}
-	if token != "" && bound == "" {
-		/* Earlier password builds saved only the token, with no account
-		   digest. Keep that unbound session apart: try to confirm the
-		   configured login and replace it, never return it as bound, and
-		   never delete it before a replacement is saved. It may still serve
-		   as a fallback until it expires when sign-in is only postponed. */
-		fresh, err := attemptPasswordSignInLocked("", userAuth, password, binding, now)
-		if err == nil {
-			return fresh, false, nil
-		}
-		if exp, ok := jwtExpiry(token); ok && now.Before(exp) && !passwordSignInWasRejected(err) {
-			fmt.Printf("[auth] password sign-in could not confirm the saved session (%v); keeping the unverified session saved by an earlier version until it expires\n", err)
-			return token, true, nil
-		}
-		return "", false, err
-	}
 	if token != "" && !passwordTokenNearExpiry(token, now) {
-		return token, false, nil
+		return token, nil
 	}
 	/* An expired token cannot be used, so never make a fresh sign-in match
 	   it: a renamed or legacy account would discard every new session. */
@@ -847,15 +812,15 @@ func passwordCredential(cfg passwordSecretConfig, now time.Time) (token string, 
 	}
 	fresh, err := attemptPasswordSignInLocked(expected, userAuth, password, binding, now)
 	if err == nil {
-		return fresh, false, nil
+		return fresh, nil
 	}
 	if token != "" {
 		if exp, ok := jwtExpiry(token); ok && now.Before(exp) {
 			fmt.Printf("[auth] password sign-in refresh failed (%v); using the saved session token until it expires\n", err)
-			return token, false, nil
+			return token, nil
 		}
 	}
-	return "", false, err
+	return "", err
 }
 
 // passwordRefreshToken is the runtime refresh for a password sign-in token:
@@ -863,22 +828,13 @@ func passwordCredential(cfg passwordSecretConfig, now time.Time) (token string, 
 // wait when the backoff window is open or a token minted moments ago was
 // refused again (which backs off instead of looping).
 func passwordRefreshToken(cfg passwordSecretConfig, now, lastSignIn time.Time) (string, error) {
-	return passwordRefreshTokenForSession("", false, cfg, now, lastSignIn)
+	return passwordRefreshTokenFor("", cfg, now, lastSignIn)
 }
 
 // passwordRefreshTokenFor is passwordRefreshToken keeping the running
 // session's account: a refresh never replaces it with another account's token.
 // Under the shared lock it first uses a fresh session another process saved.
 func passwordRefreshTokenFor(current string, cfg passwordSecretConfig, now, lastSignIn time.Time) (string, error) {
-	return passwordRefreshTokenForSession(current, false, cfg, now, lastSignIn)
-}
-
-// passwordRefreshTokenForSession is passwordRefreshTokenFor with legacyFallback
-// telling that current served as the unbound session saved by an earlier
-// password build. Such a token is never the expected account: the configured
-// login is attempted and the session token it returns is accepted and saved.
-// Any other running account stays the expected account.
-func passwordRefreshTokenForSession(current string, legacyFallback bool, cfg passwordSecretConfig, now, lastSignIn time.Time) (string, error) {
 	unlock, err := lockPasswordSignInState()
 	if err != nil {
 		return "", err
@@ -898,19 +854,15 @@ func passwordRefreshTokenForSession(current string, legacyFallback bool, cfg pas
 		return "", err
 	}
 	removedOtherAccount := false
-	if saved != "" && bound != "" && bound != binding {
+	if saved != "" && bound != binding {
 		/* the configured account changed: never reuse the previous account's
 		   token and never fall back to it */
 		removeStoredPasswordSession()
 		saved = ""
 		removedOtherAccount = true
 	}
-	legacyUnbound := legacyFallback || (saved != "" && bound == "" && saved == current)
-	if saved != "" && bound != "" && saved != current && !passwordTokenNearExpiry(saved, now) {
-		/* the sibling process already signed in and saved this token. It is
-		   bound to the configured secret files, so it is the configured
-		   account even when current was an unbound fallback or an older
-		   account. */
+	if saved != "" && saved != current && !passwordTokenNearExpiry(saved, now) {
+		/* the sibling process already signed in and saved this token */
 		return saved, nil
 	}
 	if _, blocked := passwordSignInBlocked(now); blocked {
@@ -923,9 +875,9 @@ func passwordRefreshTokenForSession(current string, legacyFallback bool, cfg pas
 		return "", nil
 	}
 	expected := current
-	if legacyUnbound || removedOtherAccount {
+	if removedOtherAccount {
 		expected = ""
-	} else if saved != "" && bound != "" && saved != current {
+	} else if saved != "" && saved != current {
 		expected = saved
 	}
 	return attemptPasswordSignInLocked(expected, userAuth, password, binding, now)

@@ -100,7 +100,7 @@ func TestFollowersAcceptNetworkRename(t *testing.T) {
 		coordBaseURL = srv.srv.URL
 		passwordNow = func() time.Time { return now }
 		var f tokenFollower
-		f.startPassword(old, false, cfg)
+		f.startPassword(old, cfg)
 		f.markAuthRefused(old)
 		if got := f.get(old, now); got != renewed {
 			t.Fatalf("password follower after rename = %q, want renewed token %q", got, renewed)
@@ -128,7 +128,7 @@ func TestFollowersAcceptNetworkRename(t *testing.T) {
 		})
 		coordBaseURL = srv.srv.URL
 		passwordNow = func() time.Time { return now }
-		got, _, err := passwordCredential(passwordSecretConfig{userAuthFile, passwordFile}, now)
+		got, err := passwordCredential(passwordSecretConfig{userAuthFile, passwordFile}, now)
 		if err != nil || got != renewed {
 			t.Fatalf("passwordCredential after rename = %q, %v; want %q", got, err, renewed)
 		}
@@ -137,154 +137,6 @@ func TestFollowersAcceptNetworkRename(t *testing.T) {
 		}
 		if tok, _, err := readStoredPasswordSession(); err != nil || tok != renewed {
 			t.Fatalf("stored session after rename = %q, %v", tok, err)
-		}
-	})
-}
-
-// A session saved by an earlier password build has no account digest. It is
-// kept apart: sign-in tries to confirm and replace it, a failed confirmation
-// keeps the file intact, and a successful one writes the binding sidecar.
-func TestUnboundLegacySessionKeptUntilReplacement(t *testing.T) {
-	const userAuth = "synthetic-user@example.invalid"
-	const password = "synthetic-password-value"
-	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
-	old := syntheticSessionToken("synthetic-net", "user-1", now.Add(24*time.Hour))
-	binding := passwordCredentialBinding(userAuth, password)
-
-	t.Run("session limit keeps the legacy token and retries later", func(t *testing.T) {
-		resetCredentialGlobals(t)
-		e := newSecretTestEnv(t)
-		u, p := passwordSecretEnv(t, e, userAuth, password)
-		if err := os.MkdirAll(e.stateDir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(passwordTokenPath(), []byte(old), 0600); err != nil {
-			t.Fatal(err)
-		}
-		fresh := syntheticSessionTokenID("network-1", "synthetic-net", "user-1", now.Add(30*24*time.Hour))
-		srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {
-			if n == 1 {
-				w.WriteHeader(http.StatusConflict)
-				return
-			}
-			writeSignInJSON(w, fresh)
-		})
-		coordBaseURL = srv.srv.URL
-		passwordNow = func() time.Time { return now }
-		cfg := passwordSecretConfig{u, p}
-		var got string
-		var err error
-		out := captureStdout(t, func() {
-			got, _, err = passwordCredential(cfg, now)
-		})
-		if err != nil || got != old {
-			t.Fatalf("passwordCredential at session limit = %q, %v; want the kept legacy token", got, err)
-		}
-		if !strings.Contains(out, "unverified session saved by an earlier version") {
-			t.Fatalf("fallback was silent: %q", out)
-		}
-		if b, statErr := os.ReadFile(passwordTokenPath()); statErr != nil || string(b) != old {
-			t.Fatalf("legacy token after failed confirmation = %q, %v", b, statErr)
-		}
-		if _, statErr := os.Stat(passwordSessionAccountPath()); !os.IsNotExist(statErr) {
-			t.Fatalf("unconfirmed token got a binding sidecar: %v", statErr)
-		}
-		if srv.callCount() != 1 {
-			t.Fatalf("sign-in calls = %d, want 1", srv.callCount())
-		}
-
-		later := now.Add(2 * time.Hour)
-		passwordNow = func() time.Time { return later }
-		got, _, err = passwordCredential(cfg, later)
-		if err != nil || got != fresh {
-			t.Fatalf("passwordCredential after confirmation = %q, %v; want %q", got, err, fresh)
-		}
-		if srv.callCount() != 2 {
-			t.Fatalf("sign-in calls after retry = %d, want 2", srv.callCount())
-		}
-		if tok, bound, readErr := readStoredPasswordSession(); readErr != nil || tok != fresh || bound != binding {
-			t.Fatalf("saved session after migration = %q/%q, %v", tok, bound, readErr)
-		}
-	})
-
-	t.Run("timeout keeps the legacy token", func(t *testing.T) {
-		resetCredentialGlobals(t)
-		e := newSecretTestEnv(t)
-		u, p := passwordSecretEnv(t, e, userAuth, password)
-		if err := os.MkdirAll(e.stateDir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(passwordTokenPath(), []byte(old), 0600); err != nil {
-			t.Fatal(err)
-		}
-		srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {
-			http.Error(w, "down", http.StatusInternalServerError)
-		})
-		coordBaseURL = srv.srv.URL
-		passwordNow = func() time.Time { return now }
-		got, _, err := passwordCredential(passwordSecretConfig{u, p}, now)
-		if err != nil || got != old {
-			t.Fatalf("passwordCredential on timeout = %q, %v; want the kept legacy token", got, err)
-		}
-		if b, statErr := os.ReadFile(passwordTokenPath()); statErr != nil || string(b) != old {
-			t.Fatalf("legacy token after timeout = %q, %v", b, statErr)
-		}
-		if srv.callCount() != 1 {
-			t.Fatalf("sign-in calls = %d, want 1", srv.callCount())
-		}
-	})
-
-	t.Run("rejected credentials never fall back to the legacy token", func(t *testing.T) {
-		resetCredentialGlobals(t)
-		e := newSecretTestEnv(t)
-		u, p := passwordSecretEnv(t, e, userAuth, password)
-		if err := os.MkdirAll(e.stateDir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(passwordTokenPath(), []byte(old), 0600); err != nil {
-			t.Fatal(err)
-		}
-		srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"error":{"message":"Invalid user or password."}}`))
-		})
-		coordBaseURL = srv.srv.URL
-		passwordNow = func() time.Time { return now }
-		got, _, err := passwordCredential(passwordSecretConfig{u, p}, now)
-		if err == nil || got != "" || !strings.Contains(err.Error(), "invalid user or password") {
-			t.Fatalf("passwordCredential with rejected credentials = %q, %v", got, err)
-		}
-		if b, statErr := os.ReadFile(passwordTokenPath()); statErr != nil || string(b) != old {
-			t.Fatalf("legacy token after rejected confirmation = %q, %v", b, statErr)
-		}
-	})
-
-	t.Run("a fresh unbound token is confirmed by sign-in first", func(t *testing.T) {
-		resetCredentialGlobals(t)
-		e := newSecretTestEnv(t)
-		u, p := passwordSecretEnv(t, e, userAuth, password)
-		if err := os.MkdirAll(e.stateDir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		freshLegacy := syntheticSessionToken("synthetic-net", "user-0", now.Add(30*24*time.Hour))
-		if err := os.WriteFile(passwordTokenPath(), []byte(freshLegacy), 0600); err != nil {
-			t.Fatal(err)
-		}
-		fresh := syntheticSessionTokenID("network-1", "synthetic-net", "user-0", now.Add(30*24*time.Hour))
-		srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {
-			writeSignInJSON(w, fresh)
-		})
-		coordBaseURL = srv.srv.URL
-		passwordNow = func() time.Time { return now }
-		got, _, err := passwordCredential(passwordSecretConfig{u, p}, now)
-		if err != nil || got != fresh {
-			t.Fatalf("passwordCredential = %q, %v; want confirmed token %q", got, err, fresh)
-		}
-		if srv.callCount() != 1 {
-			t.Fatalf("sign-in calls = %d, want 1", srv.callCount())
-		}
-		if tok, bound, readErr := readStoredPasswordSession(); readErr != nil || tok != fresh || bound != binding {
-			t.Fatalf("saved session after confirmation = %q/%q, %v", tok, bound, readErr)
 		}
 	})
 }

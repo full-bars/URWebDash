@@ -14,7 +14,7 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ### Fixed
 
-- Password sign-in follows a network rename by its stable user and network ids and keeps a legacy session saved by an earlier password build apart until a fresh sign-in confirms the account and writes the binding, instead of deleting it on a failed sign-in. Removing `password_signin.json` after the wait ends now lets a running process retry.
+- Password sign-in follows a network rename by its stable user and network ids. Removing `password_signin.json` after the wait ends now lets a running process retry.
 - `urwebdash setup --install-services` checks the credential the units will actually select before restarting them, and an explicit password pair or key file replaces the credential source preserved from old units.
 - `uninstall.sh` compares file identity, protects supplied secret files named in installed units, and runs on Bash 3.2.
 - `example.env` points API key setups at a read-only secret file instead of a literal key placeholder in `.env`.

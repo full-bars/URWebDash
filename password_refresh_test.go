@@ -31,7 +31,7 @@ func TestPasswordTokenFollowerRefresh(t *testing.T) {
 		})
 		coordBaseURL = srv.srv.URL
 		var f tokenFollower
-		f.startPassword(oldToken, false, cfg)
+		f.startPassword(oldToken, cfg)
 
 		if got := f.get(oldToken, now); got != newToken {
 			t.Fatalf("get near expiry = %q, want the refreshed token", got)
@@ -63,7 +63,7 @@ func TestPasswordTokenFollowerRefresh(t *testing.T) {
 		})
 		coordBaseURL = srv.srv.URL
 		var f tokenFollower
-		f.startPassword(oldToken, false, cfg)
+		f.startPassword(oldToken, cfg)
 
 		if got := f.get(oldToken, now); got != oldToken {
 			t.Fatalf("get with a valid token = %q, want the original", got)
@@ -93,7 +93,7 @@ func TestPasswordTokenFollowerRefresh(t *testing.T) {
 		clock := now
 		passwordNow = func() time.Time { return clock }
 		var f tokenFollower
-		f.startPassword(oldToken, false, cfg)
+		f.startPassword(oldToken, cfg)
 
 		f.get(oldToken, now)
 		if srv.callCount() != 1 {
@@ -139,7 +139,7 @@ func TestPasswordTokenFollowerRefresh(t *testing.T) {
 		})
 		coordBaseURL = srv.srv.URL
 		var f tokenFollower
-		f.startPassword(oldToken, false, cfg)
+		f.startPassword(oldToken, cfg)
 
 		if got := f.get(oldToken, now); got != newToken {
 			t.Fatalf("refresh = %q, want new token", got)
@@ -203,7 +203,7 @@ func TestNoteAuthRefused(t *testing.T) {
 	cfg, _, _ := passwordSecretConfigFromEnv()
 	tok := syntheticSessionToken("synthetic-net", "user-1", time.Now().Add(30*24*time.Hour))
 
-	liveToken.startPassword(tok, false, cfg)
+	liveToken.startPassword(tok, cfg)
 	noteAuthRefused(tok, http.StatusBadRequest)
 	if liveToken.authRefused != "" {
 		t.Fatal("a 400 marked the token refused")
@@ -249,7 +249,7 @@ func TestPasswordRefreshLogNeverPrintsSecrets(t *testing.T) {
 
 	out := captureStdout(t, func() {
 		var f tokenFollower
-		f.startPassword(oldToken, false, cfg)
+		f.startPassword(oldToken, cfg)
 		f.get(oldToken, time.Now())
 	})
 	if strings.Contains(out, password) || strings.Contains(out, userAuth) {
@@ -286,7 +286,7 @@ func TestCoordinator401MarksPasswordTokenRefused(t *testing.T) {
 	}))
 	defer srv.Close()
 	coordBaseURL = srv.URL
-	liveToken.startPassword(tok, false, cfg)
+	liveToken.startPassword(tok, cfg)
 
 	var out struct{}
 	err := fetchJSON(coordBaseURL+"/network/user", tok, &out)
