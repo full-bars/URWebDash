@@ -213,6 +213,18 @@ func readStoredPasswordSession() (token, binding string, err error) {
 	return token, strings.TrimSpace(string(b)), nil
 }
 
+// unboundStoredPasswordSession reports whether token is the saved session
+// token from an earlier password sign-in build with no account digest. It may
+// serve as a temporary fallback, but it is not bound to the configured
+// credentials and must never become the expected account.
+func unboundStoredPasswordSession(token string) bool {
+	if token == "" {
+		return false
+	}
+	saved, binding, err := readStoredPasswordSession()
+	return err == nil && saved == token && binding == ""
+}
+
 // removeStoredPasswordSession deletes the saved token and account digest.
 func removeStoredPasswordSession() {
 	_ = os.Remove(passwordTokenPath())
@@ -841,13 +853,22 @@ func passwordCredential(cfg passwordSecretConfig, now time.Time) (string, error)
 // wait when the backoff window is open or a token minted moments ago was
 // refused again (which backs off instead of looping).
 func passwordRefreshToken(cfg passwordSecretConfig, now, lastSignIn time.Time) (string, error) {
-	return passwordRefreshTokenFor("", cfg, now, lastSignIn)
+	return passwordRefreshTokenForSession("", false, cfg, now, lastSignIn)
 }
 
 // passwordRefreshTokenFor is passwordRefreshToken keeping the running
 // session's account: a refresh never replaces it with another account's token.
 // Under the shared lock it first uses a fresh session another process saved.
 func passwordRefreshTokenFor(current string, cfg passwordSecretConfig, now, lastSignIn time.Time) (string, error) {
+	return passwordRefreshTokenForSession(current, false, cfg, now, lastSignIn)
+}
+
+// passwordRefreshTokenForSession is passwordRefreshTokenFor with legacyFallback
+// telling that current served as the unbound session saved by an earlier
+// password build. Such a token is never the expected account: the configured
+// login is attempted and the session token it returns is accepted and saved.
+// Any other running account stays the expected account.
+func passwordRefreshTokenForSession(current string, legacyFallback bool, cfg passwordSecretConfig, now, lastSignIn time.Time) (string, error) {
 	unlock, err := lockPasswordSignInState()
 	if err != nil {
 		return "", err
@@ -862,20 +883,25 @@ func passwordRefreshTokenFor(current string, cfg passwordSecretConfig, now, last
 		return "", err
 	}
 	binding := passwordCredentialBinding(userAuth, password)
-	token, bound, err := readStoredPasswordSession()
+	saved, bound, err := readStoredPasswordSession()
 	if err != nil {
 		return "", err
 	}
-	if token != "" && bound != "" && bound != binding {
+	removedOtherAccount := false
+	if saved != "" && bound != "" && bound != binding {
+		/* the configured account changed: never reuse the previous account's
+		   token and never fall back to it */
 		removeStoredPasswordSession()
-		token = ""
+		saved = ""
+		removedOtherAccount = true
 	}
-	if token != "" && bound != "" && token != current && !passwordTokenNearExpiry(token, now) {
-		/* the sibling process already signed in and saved this token */
-		if current == "" || sameAccount(current, token) {
-			return token, nil
-		}
-		return "", errors.New("saved password session belongs to another account")
+	legacyUnbound := legacyFallback || (saved != "" && bound == "" && saved == current)
+	if saved != "" && bound != "" && saved != current && !passwordTokenNearExpiry(saved, now) {
+		/* the sibling process already signed in and saved this token. It is
+		   bound to the configured secret files, so it is the configured
+		   account even when current was an unbound fallback or an older
+		   account. */
+		return saved, nil
 	}
 	if _, blocked := passwordSignInBlocked(now); blocked {
 		return "", nil
@@ -886,7 +912,13 @@ func passwordRefreshTokenFor(current string, cfg passwordSecretConfig, now, last
 		}
 		return "", nil
 	}
-	return attemptPasswordSignInLocked(current, userAuth, password, binding, now)
+	expected := current
+	if legacyUnbound || removedOtherAccount {
+		expected = ""
+	} else if saved != "" && bound != "" && saved != current {
+		expected = saved
+	}
+	return attemptPasswordSignInLocked(expected, userAuth, password, binding, now)
 }
 
 // credentialLockFile is shared by the poller and dashboard processes so only

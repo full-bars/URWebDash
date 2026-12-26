@@ -164,11 +164,13 @@ type tokenFollower struct {
 	// password mode: the token came from password sign-in, so it is refreshed
 	// by signing in again when refused or near expiry, never by following
 	// JWT_PATH.
-	password    bool
-	passwordCfg passwordSecretConfig
-	authRefused string // token the coordinator answered 401 for
-	refreshing  bool
-	lastSignIn  time.Time
+	password       bool
+	passwordCfg    passwordSecretConfig
+	authRefused    string // token the coordinator answered 401 for
+	refreshing     bool
+	lastSignIn     time.Time
+	legacyFallback bool      // current is an unbound session from an earlier build
+	legacyNext     time.Time // earliest next confirmation of that fallback
 }
 
 const tokenCheckEvery = 10 * time.Second
@@ -181,14 +183,19 @@ func (f *tokenFollower) start(token string) {
 	f.first, f.current, f.refused, f.checked = token, token, "", time.Now()
 	f.password, f.passwordCfg = false, passwordSecretConfig{}
 	f.authRefused, f.refreshing, f.lastSignIn = "", false, time.Time{}
+	f.legacyFallback, f.legacyNext = false, time.Time{}
 }
 
 // startPassword starts following a token obtained by password sign-in, so the
-// follower renews it by signing in again instead of reading JWT_PATH.
+// follower renews it by signing in again instead of reading JWT_PATH. A token
+// saved without the account digest by an earlier build is an unbound fallback:
+// the configured login is confirmed after its backoff and replaces it.
 func (f *tokenFollower) startPassword(token string, cfg passwordSecretConfig) {
+	legacy := unboundStoredPasswordSession(token)
 	f.start(token)
 	f.mu.Lock()
 	f.password, f.passwordCfg = true, cfg
+	f.legacyFallback, f.legacyNext = legacy, time.Time{}
 	f.mu.Unlock()
 }
 
@@ -248,9 +255,10 @@ func (f *tokenFollower) get(token string, now time.Time) string {
 }
 
 // getPasswordLocked renews a password sign-in token when it was refused or is
-// near expiry. The caller holds f.mu; the lock is released before returning.
-// Only one refresh runs at a time, and a failed or too-soon attempt waits
-// (passwordRefreshToken enforces the backoff).
+// near expiry, and retries the configured login for an unbound legacy
+// fallback once its backoff ends. The caller holds f.mu; the lock is released
+// before returning. Only one refresh runs at a time, and a failed or too-soon
+// attempt waits (passwordRefreshToken enforces the backoff).
 func (f *tokenFollower) getPasswordLocked(now time.Time) string {
 	if f.refreshing {
 		cur := f.current
@@ -258,7 +266,8 @@ func (f *tokenFollower) getPasswordLocked(now time.Time) string {
 		return cur
 	}
 	refused := f.authRefused != "" && f.authRefused == f.current
-	if !refused && !passwordTokenNearExpiry(f.current, now) {
+	legacyRetry := f.legacyFallback && (f.legacyNext.IsZero() || !now.Before(f.legacyNext))
+	if !refused && !legacyRetry && !passwordTokenNearExpiry(f.current, now) {
 		cur := f.current
 		f.mu.Unlock()
 		return cur
@@ -266,20 +275,33 @@ func (f *tokenFollower) getPasswordLocked(now time.Time) string {
 	f.refreshing = true
 	cfg := f.passwordCfg
 	lastSignIn := f.lastSignIn
+	legacy := f.legacyFallback
+	current := f.current
 	f.mu.Unlock()
 
-	newToken, err := passwordRefreshTokenFor(f.current, cfg, now, lastSignIn)
+	newToken, err := passwordRefreshTokenForSession(current, legacy, cfg, now, lastSignIn)
 
 	f.mu.Lock()
 	f.refreshing = false
 	if err == nil && newToken != "" {
-		if !sameAccount(f.current, newToken) {
+		if !sameAccount(f.current, newToken) && !legacy {
 			err = errors.New("password sign-in returned a session token for another account")
 		} else {
 			f.current = newToken
 			f.authRefused = ""
 			f.lastSignIn = now
+			f.legacyFallback = false
+			f.legacyNext = time.Time{}
 			fmt.Println("[auth] password sign-in refreshed the session token")
+		}
+	}
+	if f.legacyFallback {
+		/* keep the fallback until the configured login replaces it, and do
+		   not retry before the saved backoff ends */
+		if wait, blocked := passwordSignInBlocked(now); blocked {
+			f.legacyNext = now.Add(wait)
+		} else {
+			f.legacyNext = now.Add(passwordSignInBaseBackoff)
 		}
 	}
 	if err != nil {

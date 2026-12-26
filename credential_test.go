@@ -28,6 +28,7 @@ func resetCredentialGlobals(t *testing.T) {
 	oldFirst, oldCurrent, oldRefused, oldChecked := liveToken.first, liveToken.current, liveToken.refused, liveToken.checked
 	oldPassword, oldCfg := liveToken.password, liveToken.passwordCfg
 	oldAuthRefused, oldRefreshing, oldLastSignIn := liveToken.authRefused, liveToken.refreshing, liveToken.lastSignIn
+	oldLegacyFallback, oldLegacyNext := liveToken.legacyFallback, liveToken.legacyNext
 	liveToken.mu.Unlock()
 	oldCached := cachedJWT
 	oldFetch := apiKeyIdentityFetch
@@ -40,6 +41,7 @@ func resetCredentialGlobals(t *testing.T) {
 		liveToken.first, liveToken.current, liveToken.refused, liveToken.checked = oldFirst, oldCurrent, oldRefused, oldChecked
 		liveToken.password, liveToken.passwordCfg = oldPassword, oldCfg
 		liveToken.authRefused, liveToken.refreshing, liveToken.lastSignIn = oldAuthRefused, oldRefreshing, oldLastSignIn
+		liveToken.legacyFallback, liveToken.legacyNext = oldLegacyFallback, oldLegacyNext
 		liveToken.mu.Unlock()
 		cachedJWT = oldCached
 		apiKeyIdentityFetch = oldFetch
@@ -56,6 +58,7 @@ func resetCredentialGlobals(t *testing.T) {
 	liveToken.first, liveToken.current, liveToken.refused, liveToken.checked = "", "", "", time.Time{}
 	liveToken.password, liveToken.passwordCfg = false, passwordSecretConfig{}
 	liveToken.authRefused, liveToken.refreshing, liveToken.lastSignIn = "", false, time.Time{}
+	liveToken.legacyFallback, liveToken.legacyNext = false, time.Time{}
 	liveToken.mu.Unlock()
 	cachedJWT = ""
 	passwordNow = time.Now
