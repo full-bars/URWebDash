@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -328,6 +329,144 @@ assert(grid.includes('aria-label="'+svDhDayLabel(L(2026,8,4))+', 24.00 GB"'), 'a
 assert(!/See Archive|Today|legend|●|>A</.test(grid+fullInfo+partInfo+noneInfo), 'rejected chrome appeared in the calendar');
 assert(!grid.includes('data-sv="dh-0"'), 'a future day is not a button');
 `)
+}
+
+// A midnight DST change must not double a day: every adjacent local date is
+// built from year, month and day in both directions and page jumps, so day
+// bounds meet, no interval is counted twice, and cards and calendar agree.
+func TestDailyHistoryDSTDayBounds(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	cases := []struct {
+		tz        string
+		y, m, day int
+	}{
+		{"America/Santiago", 2026, 8, 6},
+		{"America/Havana", 2026, 2, 8},
+		{"America/Los_Angeles", 2026, 2, 8},
+	}
+	for _, tc := range cases {
+		harness := `const assert=(b,m)=>{ if(!b) throw Error(m); };
+const window={};
+const fetch=()=>new Promise(()=>{});
+` + dailyHistoryJS(t) + `
+const H=3600e3;
+const Y=__Y__, M=__M__, DAY=__DAY__;
+const C=(y,m,d)=>new Date(y,m,d).getTime();
+const L=(y,m,d,h,mi)=>{ const x=new Date(y,m,d,h||0,mi||0,0,0); return x.getTime(); };
+const iv=(from,to,bytes,kind)=>Object.assign({fromMillis:from,toMillis:to,bytes:bytes,bytesPerSec:1,kind:kind||'interval'});
+const dayKey=ms=>{ const x=new Date(ms); return x.getFullYear()+'-'+SV_P(x.getMonth()+1)+'-'+SV_P(x.getDate()); };
+
+/* adjacent day bounds meet forward and backward across the DST day */
+const spring=C(Y,M,DAY);
+const endDay=svDayStart(spring+12*H);
+assert(endDay===spring, 'day start of the transition day: '+new Date(endDay));
+const starts=svDayStarts(endDay,7);
+for(let i=0;i<7;i++){
+  assert(starts[i]===C(Y,M,DAY-i), 'card start '+i+' must be local midnight of day '+(DAY-i)+': '+new Date(starts[i])+' vs '+new Date(C(Y,M,DAY-i)));
+}
+for(let i=1;i<7;i++){
+  assert(svNextDay(starts[i])===starts[i-1], 'adjacent bounds must meet: '+new Date(svNextDay(starts[i]))+' vs '+new Date(starts[i-1]));
+}
+assert(svNextDay(spring)===C(Y,M,DAY+1), 'forward step across the transition day: '+new Date(svNextDay(spring)));
+
+/* report reproduction: hourly intervals ending at :30, only the interval
+   ending at 00:30 on the day after the transition carries 100 bytes */
+const newest=L(Y,M,DAY+2,12,30);
+const ivs=[];
+for(let t=C(Y,M,DAY-7)+30*60e3; t<=newest; t+=H){
+  ivs.push(iv(t-H,t,t===C(Y,M,DAY+1)+30*60e3?100:0));
+}
+let D={served:{block:{asOfMillis:newest,blockStartMillis:C(Y,M,DAY+1),blockNumber:1,blockEpoch:1,blockBytes:1},intervals:ivs}};
+window.__srvdPage=0;
+let cards=svDays(ivs);
+assert(cards.length===7,'seven cards');
+const onDay=cards.find(d=>d.start===C(Y,M,DAY));
+const nextDay=cards.find(d=>d.start===C(Y,M,DAY+1));
+assert(onDay&&nextDay, 'cards for the transition day and the day after');
+assert(onDay.bytes===0, 'the transition day must not take the next day interval: '+onDay.bytes);
+assert(nextDay.bytes===100, 'the day after the transition must take its own interval: '+nextDay.bytes);
+let sum=0; for(const d of cards) sum+=d.bytes==null?0:d.bytes;
+assert(sum===100,'cards week total must be 100: '+sum);
+
+/* calendar bounds meet and the calendar agrees with every card */
+const monthKey=svMonthKey(newest);
+const calStarts=svMonthStarts(monthKey);
+for(let i=1;i<calStarts.length;i++){
+  assert(svNextDay(calStarts[i-1])===calStarts[i], 'calendar bounds must meet: '+new Date(calStarts[i-1])+' -> '+new Date(calStarts[i]));
+}
+const cal=svDayGroups(ivs,calStarts);
+const byKey={}; for(const d of cal) byKey[dayKey(d.start)]=d;
+for(const d of cards){
+  const c=byKey[dayKey(d.start)];
+  assert(c&&c.start===d.start, 'calendar day must have the same start as the card: '+dayKey(d.start)+' '+new Date(c&&c.start)+' vs '+new Date(d.start));
+  assert(c.bytes===d.bytes&&c.ms===d.ms, 'calendar day must carry the card figure: '+dayKey(d.start)+' card='+d.bytes+' cal='+c.bytes);
+}
+const calOn=byKey[dayKey(spring)], calNext=byKey[dayKey(C(Y,M,DAY+1))];
+assert(calOn.bytes===0&&calNext.bytes===100, 'calendar shows 0 on the transition day and 100 on the next: '+calOn.bytes+' '+calNext.bytes);
+assert(calOn.end===C(Y,M,DAY+1), 'transition day ends at the next midnight');
+assert(calOn.lenHours===23, 'transition day is 23 hours: '+calOn.lenHours);
+
+/* no interval counted twice: every interval carries one byte */
+const unitIvs=ivs.map(i=>Object.assign({},i,{bytes:1}));
+D.served.intervals=unitIvs;
+cards=svDays(unitIvs);
+const oldest=cards[cards.length-1].start, newestEnd=svNextDay(cards[0].start);
+for(let i=1;i<7;i++) assert(cards[i].end===cards[i-1].start, 'card bounds must meet with no overlap');
+let totalMs=0, totalBytes=0, expectedBytes=0;
+for(const d of cards){ totalMs+=d.ms; totalBytes+=d.bytes==null?0:d.bytes; }
+for(const i of unitIvs) if(i.toMillis>oldest&&i.toMillis<=newestEnd) expectedBytes+=i.bytes;
+assert(totalBytes===expectedBytes, 'no interval counted twice: cards='+totalBytes+' expected='+expectedBytes);
+for(const i of unitIvs){
+  if(i.toMillis<=oldest||i.toMillis>newestEnd) continue;
+  let hits=0; for(const d of cards) if(i.toMillis>d.start&&i.toMillis<=d.end) hits++;
+  assert(hits===1, 'interval ending '+new Date(i.toMillis)+' hit '+hits+' cards');
+}
+let covered=0;
+for(const i of unitIvs){ const a=Math.max(i.fromMillis,oldest), b=Math.min(i.toMillis,newestEnd); if(b>a) covered+=b-a; }
+assert(totalMs===covered, 'coverage counted once: cards='+totalMs+' union='+covered);
+const calUnit=svDayGroups(unitIvs,calStarts);
+let calSum=0; for(const c of calUnit) calSum+=c.bytes==null?0:c.bytes;
+let calExpected=0; const mStart=C(Y,M,1), mEnd=C(Y,M+1,1);
+for(const i of unitIvs) if(i.toMillis>mStart&&i.toMillis<=mEnd) calExpected+=i.bytes;
+assert(calSum===calExpected, 'calendar no double count: '+calSum+' expected='+calExpected);
+
+/* page jumps build the same local dates in both the cards and the dialog */
+const springIvs=[];
+for(let t=C(Y,M,DAY-15)+30*60e3; t<=L(Y,M,DAY,12,30); t+=H) springIvs.push(iv(t-H,t,1));
+D={served:{block:{asOfMillis:L(Y,M,DAY,12,30)},intervals:springIvs}};
+window.__srvdPage=0;
+let p0=svDays(springIvs);
+assert(p0[0].start===spring, 'newest card is the transition day start');
+window.__srvdPage=1;
+let p1=svDays(springIvs);
+for(let i=0;i<7;i++) assert(p1[i].start===C(Y,M,DAY-7-i), 'page 1 card '+i+' start: '+new Date(p1[i].start)+' want '+new Date(C(Y,M,DAY-7-i)));
+for(let i=1;i<7;i++) assert(svNextDay(p1[i].start)===p1[i-1].start, 'page 1 bounds meet: '+new Date(svNextDay(p1[i].start))+' vs '+new Date(p1[i-1].start));
+let p1Sum=0; for(const d of p1) p1Sum+=d.bytes==null?0:d.bytes;
+let p1Expected=0; const p1Oldest=p1[6].start, p1End=svNextDay(p1[0].start);
+for(const i of springIvs) if(i.toMillis>p1Oldest&&i.toMillis<=p1End) p1Expected+=i.bytes;
+assert(p1Sum===p1Expected, 'page 1 no double count: '+p1Sum+' expected='+p1Expected);
+const fakeEl=()=>({open:false,disabled:false,textContent:'',innerHTML:'',showModal(){this.open=true;},setAttribute(){},removeAttribute(){},close(){}});
+const els={};
+['svdh-dialog','svdh-grid','svdh-info','svdh-month','svdh-prev','svdh-next','svdh-close'].forEach(id=>{ els[id]=fakeEl(); });
+const document={getElementById:id=>els[id]||null, querySelector:()=>null};
+function setHTML(el,html){ if(el.innerHTML===html) return false; el.innerHTML=html; return true; }
+const realNow=Date.now;
+Date.now=()=>L(Y,M,DAY+2,12);
+window.__srvdPage=1;
+svDhOpen();
+assert(svDhState.sel===C(Y,M,DAY-7), 'dialog page-1 selection must be local midnight: '+new Date(svDhState.sel)+' want '+new Date(C(Y,M,DAY-7)));
+Date.now=realNow;
+`
+		harness = strings.NewReplacer(
+			"__Y__", fmt.Sprint(tc.y),
+			"__M__", fmt.Sprint(tc.m),
+			"__DAY__", fmt.Sprint(tc.day),
+		).Replace(harness)
+		runNodeTZ(t, node, tc.tz, harness)
+	}
 }
 
 // The dialog opens on the week being viewed, never nests, steps months, picks

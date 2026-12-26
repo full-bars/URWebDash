@@ -4453,8 +4453,9 @@ function tpHour(h){
   return clockFormat(d,is12?'en-US':'en-GB',{timeZone:'UTC',hour:is12?'numeric':'2-digit',minute:'2-digit'},is12?'12h':'24h').replace(/[\u202f\u00a0]/g,' ');
 }
 function svTz(){ try{ return new Intl.DateTimeFormat(undefined,{timeZoneName:'short'}).formatToParts(new Date()).find(p=>p.type==='timeZoneName').value; }catch(e){ return 'local'; } }
-function svDayStart(ms){ const d=new Date(ms); d.setHours(0,0,0,0); return d.getTime(); }
-function svNextDay(ms){ const d=new Date(ms); d.setDate(d.getDate()+1); return d.getTime(); }
+function svDayStart(ms){ const d=new Date(ms); return new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime(); }
+function svAddDays(ms, days){ const d=new Date(ms); return new Date(d.getFullYear(),d.getMonth(),d.getDate()+days).getTime(); }
+function svNextDay(ms){ return svAddDays(ms,1); }
 
 /* ---- daily history ---- */
 /* One date grouping helper for the cards and the calendar. Bytes are credited
@@ -4503,7 +4504,7 @@ function svDayStarts(newest, count){
   let s=newest;
   for(let d=0; d<count; d++){
     out.push(s);
-    const prev=new Date(s); prev.setDate(prev.getDate()-1); s=prev.getTime();
+    s=svAddDays(s,-1);
   }
   return out;
 }
@@ -4605,7 +4606,7 @@ function svDays(ivs){
   const page=window.__srvdPage||0;
   const newest=ivs[ivs.length-1].toMillis;
   let endDay=svDayStart(newest);
-  if(page>0){ const d=new Date(endDay); d.setDate(d.getDate()-7*page); endDay=d.getTime(); }
+  if(page>0) endDay=svAddDays(endDay,-7*page);
   const starts=svDayStarts(endDay,7);
   const P=svDhPayload();
   let src;
@@ -4768,8 +4769,7 @@ function svDhOpen(){
   const S=D&&D.served, ivs=(S&&S.intervals)||[];
   const newest=ivs.length?ivs[ivs.length-1].toMillis:(S&&S.block?S.block.asOfMillis:Date.now());
   const page=window.__srvdPage||0;
-  const d=new Date(svDayStart(newest)); d.setDate(d.getDate()-7*page);
-  svDhState.sel=d.getTime();
+  svDhState.sel=svAddDays(svDayStart(newest),-7*page);
   svDhState.month=svMonthKey(svDhState.sel);
   svDhState.open=true; svDhState.focusSel=true;
   delete svDhFailed[svDhState.month];
