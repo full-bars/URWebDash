@@ -263,7 +263,7 @@ func TestDockerSecretFileDocs(t *testing.T) {
 	for _, want := range []string{
 		"URNETWORK_API_KEY_FILE=/run/secrets/urnet_key",
 		"secrets:",
-		"file: ./urnet_key",
+		"/etc/urwebdash/urnet_key",
 		"With plain Compose (not Swarm) a `file:` secret is only a mounted host file at `/run/secrets/...` that is **not encrypted**",
 		"Only Swarm encrypts secrets",
 		"Compose ignores `uid`, `gid` and `mode` for file secrets, so the container user must be able to read the file",
