@@ -351,6 +351,7 @@ func TestUpgradeDocsExplainLegacySessionAndRecovery(t *testing.T) {
 		"session limit (HTTP 409)",
 		"Account -> Sessions",
 		"`password_signin.json` is removed after the wait ends",
+		"To force a fresh confirmation, remove `~/.urwebdash/password_session_token`",
 		"a running process honors that removal once the current wait ends",
 		"restarting both services retries at once",
 	} {
