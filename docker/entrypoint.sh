@@ -4,9 +4,10 @@
 # key, or a user auth/password pair in secret files. Order of preference:
 #   1. URNETWORK_API_KEY env var (validated, saved owner-only)
 #   2. URNETWORK_API_KEY_FILE file (validated, used in place, never copied)
-#   3. credential already in the data volume (survives restarts)
-#   4. host jwt bind-mounted at /host-jwt (copied in once)
-#   5. URNETWORK_AUTH_CODE env var, exchanged for a session token once
+#   3. USER_AUTH_FILE and PASSWORD_FILE secret files (password sign-in)
+#   4. credential already in the data volume (survives restarts)
+#   5. host jwt bind-mounted at /host-jwt (copied in once)
+#   6. URNETWORK_AUTH_CODE env var, exchanged for a session token once
 set -eu
 
 # If running as root (default), take ownership of a possibly root-created bind

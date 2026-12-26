@@ -354,6 +354,8 @@ func TestUpgradeDocsExplainLegacySessionAndRecovery(t *testing.T) {
 		"To force a fresh confirmation, remove `~/.urwebdash/password_session_token`",
 		"a running process honors that removal once the current wait ends",
 		"restarting both services retries at once",
+		"the running dashboard retries the confirmation after the saved backoff",
+		"a session token for the configured account is accepted and saved",
 	} {
 		if !strings.Contains(readme, want) {
 			t.Errorf("README missing %q", want)
