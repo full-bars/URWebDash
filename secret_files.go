@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -643,9 +644,15 @@ func savePasswordSignInFailure(st passwordSignInBackoff, receipt time.Time, retr
 
 // attemptPasswordSignInFor signs in and saves the token only when the returned
 // session names the same account as expected (when expected is non-empty).
-// A shared retry window is written durably before the POST, so a crash, a
-// restart or an unwritable state path cannot remove the backoff.
+// The read, decision, sign-in and save run under the shared lock; a retry
+// window is written durably before the POST, so a crash, a restart or an
+// unwritable state path cannot remove the backoff.
 func attemptPasswordSignInFor(cfg passwordSecretConfig, expected string, now time.Time) (string, error) {
+	unlock, err := lockPasswordSignInState()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	userAuth, err := readSecretValue(userAuthFileEnv, cfg.userAuthFile)
 	if err != nil {
 		return "", err
@@ -655,7 +662,11 @@ func attemptPasswordSignInFor(cfg passwordSecretConfig, expected string, now tim
 		return "", err
 	}
 	binding := passwordCredentialBinding(userAuth, password)
+	return attemptPasswordSignInLocked(expected, userAuth, password, binding, now)
+}
 
+// attemptPasswordSignInLocked performs the sign-in with the shared lock held.
+func attemptPasswordSignInLocked(expected, userAuth, password, binding string, now time.Time) (string, error) {
 	st, loadErr := loadPasswordSignInBackoff()
 	mem, memOK := passwordSignInMemoryGet()
 	if loadErr != nil {
@@ -740,6 +751,11 @@ func attemptPasswordSignInFor(cfg passwordSecretConfig, expected string, now tim
 // error with no fallback to another credential. When a proactive sign-in fails
 // but the saved token is still unexpired, that token is used until it expires.
 func passwordCredential(cfg passwordSecretConfig, now time.Time) (string, error) {
+	unlock, err := lockPasswordSignInState()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	userAuth, err := readSecretValue(userAuthFileEnv, cfg.userAuthFile)
 	if err != nil {
 		return "", err
@@ -762,7 +778,7 @@ func passwordCredential(cfg passwordSecretConfig, now time.Time) (string, error)
 	if token != "" && !passwordTokenNearExpiry(token, now) {
 		return token, nil
 	}
-	fresh, err := attemptPasswordSignInFor(cfg, token, now)
+	fresh, err := attemptPasswordSignInLocked(token, userAuth, password, binding, now)
 	if err == nil {
 		return fresh, nil
 	}
@@ -785,7 +801,37 @@ func passwordRefreshToken(cfg passwordSecretConfig, now, lastSignIn time.Time) (
 
 // passwordRefreshTokenFor is passwordRefreshToken keeping the running
 // session's account: a refresh never replaces it with another account's token.
+// Under the shared lock it first uses a fresh session another process saved.
 func passwordRefreshTokenFor(current string, cfg passwordSecretConfig, now, lastSignIn time.Time) (string, error) {
+	unlock, err := lockPasswordSignInState()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	userAuth, err := readSecretValue(userAuthFileEnv, cfg.userAuthFile)
+	if err != nil {
+		return "", err
+	}
+	password, err := readPasswordSecretValue(passwordFileEnv, cfg.passwordFile)
+	if err != nil {
+		return "", err
+	}
+	binding := passwordCredentialBinding(userAuth, password)
+	token, bound, err := readStoredPasswordSession()
+	if err != nil {
+		return "", err
+	}
+	if token != "" && bound != binding {
+		removeStoredPasswordSession()
+		token = ""
+	}
+	if token != "" && token != current && !passwordTokenNearExpiry(token, now) {
+		/* the sibling process already signed in and saved this token */
+		if current == "" || sameAccount(current, token) {
+			return token, nil
+		}
+		return "", errors.New("saved password session belongs to another account")
+	}
 	if _, blocked := passwordSignInBlocked(now); blocked {
 		return "", nil
 	}
@@ -795,5 +841,39 @@ func passwordRefreshTokenFor(current string, cfg passwordSecretConfig, now, last
 		}
 		return "", nil
 	}
-	return attemptPasswordSignInFor(cfg, current, now)
+	return attemptPasswordSignInLocked(current, userAuth, password, binding, now)
+}
+
+// credentialLockFile is shared by the poller and dashboard processes so only
+// one decides and signs in at a time.
+func credentialLockFile() string {
+	return filepath.Join(stateDir(), "password_signin.lock")
+}
+
+// lockPasswordSignInState takes an exclusive cross-process lock around the
+// password session read, decision, sign-in and save. Two processes starting
+// at once must not each mint a session for the same state.
+func lockPasswordSignInState() (func(), error) {
+	if err := os.MkdirAll(stateDir(), 0700); err != nil {
+		return nil, fmt.Errorf("create password state dir: %w", err)
+	}
+	path := credentialLockFile()
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("open password state lock %s: %w", path, err)
+	}
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("lock password state %s: %w", path, err)
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		f.Close()
+	}, nil
 }

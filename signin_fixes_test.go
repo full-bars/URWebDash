@@ -436,3 +436,99 @@ func TestPasswordSignInRetryState(t *testing.T) {
 		}
 	})
 }
+
+// The poller and dashboard share state: concurrent calls and a second process
+// whose sibling already refreshed must not sign in twice.
+func TestPasswordSignInSerializedAcrossProcesses(t *testing.T) {
+	const userAuth = "synthetic-user@example.invalid"
+	const password = "synthetic-password-value"
+	now := time.Now()
+
+	t.Run("concurrent calls mint one session", func(t *testing.T) {
+		resetCredentialGlobals(t)
+		e := newSecretTestEnv(t)
+		u, p := passwordSecretEnv(t, e, userAuth, password)
+		token := syntheticSessionToken("synthetic-net", "user-1", now.Add(30*24*time.Hour))
+		started := make(chan struct{})
+		release := make(chan struct{})
+		once := false
+		srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {
+			if !once {
+				once = true
+				close(started)
+				<-release
+			}
+			writeSignInJSON(w, token)
+		})
+		coordBaseURL = srv.srv.URL
+		passwordNow = func() time.Time { return now }
+		cfg := passwordSecretConfig{u, p}
+		type res struct {
+			tok string
+			err error
+		}
+		done := make(chan res, 2)
+		go func() {
+			tok, err := passwordCredential(cfg, now)
+			done <- res{tok, err}
+		}()
+		select {
+		case <-started:
+		case <-time.After(3 * time.Second):
+			t.Fatal("first sign-in never started")
+		}
+		secondStarted := make(chan struct{})
+		go func() {
+			close(secondStarted)
+			tok, err := passwordCredential(cfg, now)
+			done <- res{tok, err}
+		}()
+		<-secondStarted
+		close(release)
+		for range 2 {
+			select {
+			case r := <-done:
+				if r.err != nil || r.tok != token {
+					t.Fatalf("passwordCredential = %q, %v; want %q", r.tok, r.err, token)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("concurrent passwordCredential did not finish")
+			}
+		}
+		if srv.callCount() != 1 {
+			t.Fatalf("concurrent sign-in calls = %d, want 1", srv.callCount())
+		}
+	})
+
+	t.Run("sibling uses the token the other process refreshed", func(t *testing.T) {
+		resetCredentialGlobals(t)
+		e := newSecretTestEnv(t)
+		passwordSecretEnv(t, e, userAuth, password)
+		cfg, _, err := passwordSecretConfigFromEnv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := syntheticSessionToken("synthetic-net", "user-1", now.Add(6*24*time.Hour))
+		newTok := syntheticSessionToken("synthetic-net", "user-1", now.Add(30*24*time.Hour))
+		srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {
+			writeSignInJSON(w, newTok)
+		})
+		coordBaseURL = srv.srv.URL
+		passwordNow = func() time.Time { return now }
+		var f1, f2 tokenFollower
+		f1.startPassword(old, cfg)
+		f2.startPassword(old, cfg)
+		if got := f1.get(old, now); got != newTok {
+			t.Fatalf("first follower = %q, want refreshed token", got)
+		}
+		if srv.callCount() != 1 {
+			t.Fatalf("first refresh calls = %d, want 1", srv.callCount())
+		}
+		if got := f2.get(old, now); got != newTok {
+			t.Fatalf("second follower = %q, want the sibling's refreshed token", got)
+		}
+		if srv.callCount() != 1 {
+			t.Fatalf("second process signed in again: calls = %d, want 1", srv.callCount())
+		}
+	})
+}
