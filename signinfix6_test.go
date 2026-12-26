@@ -129,7 +129,9 @@ func TestEntrypointFailedKeyWriteKeepsSavedKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	newKey := "urn_" + strings.Repeat("N", 52)
-	cmd := exec.Command("sh", "-c", `ulimit -f 0; exec sh "$1" true`, "sh", entrypointScript)
+	// Ignore SIGXFSZ so the write returns an error, as on a full disk. Under
+	// dash the signal would kill the shell before its cleanup runs.
+	cmd := exec.Command("sh", "-c", `trap "" XFSZ; ulimit -f 0; exec sh "$1" true`, "sh", entrypointScript)
 	cmd.Env = append(os.Environ(),
 		"PATH="+root+":"+os.Getenv("PATH"),
 		"JWT_PATH="+filepath.Join(root, "jwt"),
