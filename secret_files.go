@@ -510,13 +510,14 @@ func clearPasswordSignInBackoff() {
 }
 
 // passwordSignInRejectedMessage explains why a rejected credential is not
-// retried while the secret files stay unchanged.
+// retried while the secret files stay unchanged. It is marked rejected so a
+// saved unbound session is never used as a fallback for rejected credentials.
 func passwordSignInRejectedMessage(st passwordSignInBackoff) error {
 	msg := st.Message
 	if msg == "" {
 		msg = "sign-in credentials were rejected"
 	}
-	return fmt.Errorf("%s; not retried while the secret files are unchanged. Update the secret files, or remove %s after fixing the account", msg, passwordBackoffPath())
+	return &passwordSignInRejectedError{msg: fmt.Sprintf("%s; not retried while the secret files are unchanged. Update the secret files, or remove %s after fixing the account", msg, passwordBackoffPath())}
 }
 
 // passwordSignInHTTPClient refuses redirects so the password body is never
@@ -769,11 +770,27 @@ func passwordCredential(cfg passwordSecretConfig, now time.Time) (string, error)
 	if err != nil {
 		return "", err
 	}
-	if token != "" && bound != binding {
+	if token != "" && bound != "" && bound != binding {
 		/* the configured account changed: never reuse the previous account's
 		   token and never fall back to it */
 		removeStoredPasswordSession()
 		token = ""
+	}
+	if token != "" && bound == "" {
+		/* Earlier password builds saved only the token, with no account
+		   digest. Keep that unbound session apart: try to confirm the
+		   configured login and replace it, never return it as bound, and
+		   never delete it before a replacement is saved. It may still serve
+		   as a fallback until it expires when sign-in is only postponed. */
+		fresh, err := attemptPasswordSignInLocked("", userAuth, password, binding, now)
+		if err == nil {
+			return fresh, nil
+		}
+		if exp, ok := jwtExpiry(token); ok && now.Before(exp) && !passwordSignInWasRejected(err) {
+			fmt.Printf("[auth] password sign-in could not confirm the saved session (%v); keeping the unverified session saved by an earlier version until it expires\n", err)
+			return token, nil
+		}
+		return "", err
 	}
 	if token != "" && !passwordTokenNearExpiry(token, now) {
 		return token, nil
@@ -829,11 +846,11 @@ func passwordRefreshTokenFor(current string, cfg passwordSecretConfig, now, last
 	if err != nil {
 		return "", err
 	}
-	if token != "" && bound != binding {
+	if token != "" && bound != "" && bound != binding {
 		removeStoredPasswordSession()
 		token = ""
 	}
-	if token != "" && token != current && !passwordTokenNearExpiry(token, now) {
+	if token != "" && bound != "" && token != current && !passwordTokenNearExpiry(token, now) {
 		/* the sibling process already signed in and saved this token */
 		if current == "" || sameAccount(current, token) {
 			return token, nil
