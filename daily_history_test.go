@@ -69,12 +69,30 @@ const after=svDayGroup([cross], d0, svNextDay(d0));
 assert(before.bytes===null && before.hours===1 && before.carry===false, 'the day a span starts in gets no bytes: '+JSON.stringify(before));
 assert(after.bytes===5e9 && after.hours===1 && after.carry===true && after.whole===false, 'the day a span ends in carries it: '+JSON.stringify(after));
 
+/* a day whose last hourly span runs past midnight is whole in coverage but
+   carries a span out; the next day carries it in */
+const outIvs=[];
+for(let h=0;h<23;h++) outIvs.push(iv(L(2026,0,14,h), L(2026,0,14,h)+H, 1e9));
+outIvs.push(iv(L(2026,0,14,23), L(2026,0,15,1), 4e9));
+const outDay=svDayGroup(outIvs, L(2026,0,14), svNextDay(L(2026,0,14)));
+const inDay=svDayGroup(outIvs, L(2026,0,15), svNextDay(L(2026,0,15)));
+assert(outDay.bytes===23e9 && outDay.hours===24 && outDay.whole===true && outDay.carried===true && outDay.carry===false, 'the day a span leaves: '+JSON.stringify(outDay));
+assert(inDay.bytes===4e9 && inDay.hours===1 && inDay.carry===true && inDay.carried===false && inDay.whole===false, 'the day a span enters: '+JSON.stringify(inDay));
+assert(svDhNote(outDay, null)==='a span ends the next day', 'note of the leaving day: '+svDhNote(outDay, null));
+assert(svDhNote(inDay, null)==='1.0 h counted · includes a span from the day before', 'note of the entering day: '+svDhNote(inDay, null));
+assert(svDayCardSub(outDay)==='spans two days', 'card of the leaving day: '+svDayCardSub(outDay));
+assert(svDayCardSub(inDay)==='1.0 h counted · spans two days', 'card of the entering day: '+svDayCardSub(inDay));
+
 /* a long span over three days is clipped per day and never split */
 const long=iv(L(2026,0,10,22), L(2026,0,12,2), 9e9);
 const days3=svDayGroups([long], [L(2026,0,10), L(2026,0,11), L(2026,0,12)]);
 assert(days3[0].bytes===null && days3[0].hours===2, 'first day of a long span: '+JSON.stringify(days3[0]));
 assert(days3[1].bytes===null && days3[1].hours===24, 'middle day of a long span: '+JSON.stringify(days3[1]));
 assert(days3[2].bytes===9e9 && days3[2].hours===2 && days3[2].carry===true, 'ending day of a long span: '+JSON.stringify(days3[2]));
+
+/* the middle day of a long span has coverage but no figure of its own */
+assert(days3[1].bytes===null && days3[1].whole===true, 'middle day is covered');
+assert(svDhNote(days3[1], null)==='included in a later day', 'middle day note: '+svDhNote(days3[1], null));
 
 /* a 23 hour day fully covered is whole; one hour short is not */
 const springIvs=[];
@@ -112,6 +130,8 @@ const part=all.map((d,i)=>i===0?mk(50e9,false,12):d);
 assert(svDayTotalText(part)==='7 days: 650.00 GB · partial', 'partial week: '+svDayTotalText(part));
 const missing=all.map((d,i)=>i===2?mk(null,false,0):d);
 assert(svDayTotalText(missing)==='6 of 7 days: 600.00 GB', 'missing day: '+svDayTotalText(missing));
+const carriedDay=all.map((d,i)=>i===0?{start:0,end:1,bytes:100e9,whole:true,hours:24,carry:false,carried:true}:d);
+assert(svDayTotalText(carriedDay)==='7 days: 700.00 GB · partial', 'a carried span marks the total partial: '+svDayTotalText(carriedDay));
 const both=part.map((d,i)=>i===2?mk(null,false,0):d);
 assert(svDayTotalText(both)==='6 of 7 days: 550.00 GB · partial', 'missing and partial: '+svDayTotalText(both));
 assert(svDayTotalText(all.map(()=>mk(null,false,0)))==='0 of 7 days: —', 'no figure at all: '+svDayTotalText(all.map(()=>mk(null,false,0))));
@@ -433,6 +453,7 @@ assert(html.includes('data-sv="day-history" onclick="svDhOpen()"'), 'Daily histo
 assert(html.includes('Per day ('), 'the Per day label stays on the left');
 assert(html.includes('>+12.00 GB<'), 'the newest card shows its figure: '+html.slice(idx('data-sv="day0"')-12, idx('data-sv="day0"')+60));
 assert(html.includes('>12.0 h counted<'), 'the newest card says how much of the day is counted');
+assert((html.match(/>whole day counted</g)||[]).length===6, 'the six full days say whole day counted: '+(html.match(/>whole day counted</g)||[]).length);
 
 /* paging back: Latest appears after the arrows and before Daily history, and
    the paging position is kept across a rebuild */

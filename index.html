@@ -4463,7 +4463,7 @@ function svNextDay(ms){ const d=new Date(ms); d.setDate(d.getDate()+1); return d
    each day, so a long span counts only the hours it really covers in a day.
    Day bounds come from the local calendar, so 23 and 25 hour days work. */
 function svDayGroup(ivs, start, end){
-  let bytes=0, ms=0, n=0, carry=false;
+  let bytes=0, ms=0, n=0, carry=false, carried=false;
   for(const i of ivs){
     if(i.kind!=='interval'||i.bytes==null) continue;
     const a=Math.max(i.fromMillis,start), b=Math.min(i.toMillis,end);
@@ -4471,11 +4471,11 @@ function svDayGroup(ivs, start, end){
     if(i.toMillis>start&&i.toMillis<=end){
       bytes+=i.bytes; n++;
       if(i.fromMillis<start) carry=true;
-    }
+    } else if(i.fromMillis>=start&&i.fromMillis<end&&i.toMillis>end) carried=true;
   }
   const len=end-start;
   return {start:start, end:end, bytes:n?bytes:null, ms:ms, hours:ms/3600e3,
-          lenHours:len/3600e3, whole:ms>=len-1800e3, carry:carry};
+          lenHours:len/3600e3, whole:ms>=len-1800e3, carry:carry, carried:carried};
 }
 function svDayGroups(ivs, starts){ return starts.map(s=>svDayGroup(ivs, s, svNextDay(s))); }
 function svDayStarts(newest, count){
@@ -4612,7 +4612,7 @@ function svDays(ivs){
 function svDayTotalText(days){
   const have=days.filter(d=>d.bytes!=null);
   const sum=have.reduce((s,d)=>s+d.bytes,0);
-  const partial=have.some(d=>!d.whole);
+  const partial=have.some(d=>!d.whole||d.carry||d.carried);
   let t=(have.length===days.length?days.length:have.length+' of '+days.length)+' days: '+(have.length?svBytes(sum):'—');
   if(partial) t+=' · partial';
   return t;
@@ -4649,14 +4649,28 @@ function svDhDayLabel(ms){ return new Date(ms).toLocaleDateString(undefined,{wee
 /* A short note only when a day's figure is partial or uncertain. */
 function svDhNote(d, meta){
   if(d.bytes==null){
+    if(d.ms>0) return 'included in a later day';
     if(meta&&meta.archiveEnd&&d.end<=meta.archiveEnd) return 'old counters only';
     if(meta&&meta.firstAsOf&&d.end<=meta.firstAsOf) return 'before the first reading';
     if(meta&&meta.latestAsOf&&d.start>meta.latestAsOf) return 'after the last reading';
     return 'no readings';
   }
   const parts=[];
-  if(!d.whole) parts.push(d.hours.toFixed(1)+' h counted');
+  if(d.ms<d.lenHours*3600e3-1800e3) parts.push(d.hours.toFixed(1)+' h counted');
   if(d.carry) parts.push('includes a span from the day before');
+  if(d.carried) parts.push('a span ends the next day');
+  return parts.join(' · ');
+}
+/* The card under a day says the same in a few words. */
+function svDayCardSub(d){
+  if(d.loading) return 'Loading…';
+  if(d.failed) return 'Load failed';
+  if(d.bytes==null) return 'no samples';
+  const short=d.ms<d.lenHours*3600e3-1800e3;
+  if(!short&&!d.carry&&!d.carried) return 'whole day counted';
+  const parts=[];
+  if(short) parts.push(d.hours.toFixed(1)+' h counted');
+  if(d.carry||d.carried) parts.push('spans two days');
   return parts.join(' · ');
 }
 function svDhGridHTML(days, sel, meta){
@@ -5079,7 +5093,7 @@ function servedPanelHTML(D,withCards){
   const dayCards=days.map((d,i)=>{
     const dt=new Date(d.start);
     const label=dt.toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'})+(d.today?' · latest':'');
-    const sub=d.loading?'Loading…':(d.failed?'Load failed':(d.bytes==null?'no samples':(d.whole?'whole day counted':d.hours.toFixed(1)+' h counted')));
+    const sub=svDayCardSub(d);
     return '<div class="srvd-card"><div class="srvd-k">'+label+'</div><div class="srvd-v" data-sv="day'+i+'">'+(d.bytes==null?'—':'+'+svBytes(d.bytes))+'</div><div class="srvd-s">'+sub+'</div></div>';
   }).join('');
   const displayed=ivs.slice(-24).reverse();
