@@ -13,6 +13,82 @@ This release adds two more ways to sign in to URWebDash: a long-lived account AP
 - **Password scope.** A password gives full account access and works on the https://ur.io website. An API key is the better choice; use password sign-in only when an API key is not an option, and change the password at ur.io if it leaks.
 - **Services and uninstall.** `urwebdash setup --install-services` writes only the secret-file paths into the units and checks the credential before restarting them. `uninstall.sh` offers to delete the saved key file and password session token, never deletes your secret files, and reminds you to revoke the key or end the session at ur.io.
 
+### Using it with Docker
+
+#### Docker Compose
+
+1. Put your API key in a file and lock it down:
+
+```
+nano urnet_key
+sudo chown 1000:1000 urnet_key && sudo chmod 400 urnet_key
+```
+
+2. In the same folder, create `docker-compose.yml`:
+
+```yaml
+services:
+  urwebdash:
+    image: ghcr.io/full-bars/urwebdash
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - ./data:/data
+    secrets:
+      - urnet_key
+    environment:
+      - URNETWORK_API_KEY_FILE=/run/secrets/urnet_key
+
+secrets:
+  urnet_key:
+    file: ./urnet_key
+```
+
+3. Start it with `docker compose up -d`.
+
+#### Docker run
+
+Same key file as step 1:
+
+```
+docker run -d --name urwebdash --restart unless-stopped \
+  -p 127.0.0.1:3001:3001 \
+  -v "$PWD/data:/data" \
+  -v "$PWD/urnet_key:/run/secrets/urnet_key:ro" \
+  -e URNETWORK_API_KEY_FILE=/run/secrets/urnet_key \
+  ghcr.io/full-bars/urwebdash
+```
+
+#### Username and password with Docker Compose
+
+1. Put each in its own file and lock them down:
+
+```
+nano urnet_user
+nano urnet_password
+sudo chown 1000:1000 urnet_user urnet_password && sudo chmod 400 urnet_user urnet_password
+```
+
+2. In `docker-compose.yml` above, replace the `secrets` and `environment` parts:
+
+```yaml
+    secrets:
+      - urnet_user
+      - urnet_password
+    environment:
+      - USER_AUTH_FILE=/run/secrets/urnet_user
+      - PASSWORD_FILE=/run/secrets/urnet_password
+
+secrets:
+  urnet_user:
+    file: ./urnet_user
+  urnet_password:
+    file: ./urnet_password
+```
+
+3. Start it with `docker compose up -d`.
+
 ### Dashboard
 
 - **Daily history (new).** The Data Stats page shows recent days with a 7-day total, and a Daily history calendar for looking further back.
