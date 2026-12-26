@@ -66,7 +66,13 @@ When it finishes it starts the dashboard and prints the URL. The first poll happ
 
 ### Signing in with an API key
 
-Instead of a one-time auth code, paste a long-lived account API key from [https://ur.io/app/account/api-keys](https://ur.io/app/account/api-keys) where `urwebdash setup` asks for an auth code or API key, or set `URNETWORK_API_KEY=urn_...` for `urwebdash setup` or `docker`. The key is saved owner-only to its own credential file (`~/.urwebdash/api_key`, mode 0600; `API_KEY_PATH` overrides), separate from a provider JWT in `JWT_PATH`, and sent only in the `Authorization: Bearer` header; it is never printed or put in a URL. The dashboard uses it for the same coordinator calls as a JWT, reads the network name from `/network/user`, and keeps working when the old session expires. Existing auth code and JWT sign-in is unchanged. If `URNETWORK_API_KEY` is set at runtime it wins over the file. To replace a key in the file, write the new one there and restart. Revoking the key at ur.io ends this install's access.
+Instead of a one-time auth code, paste a long-lived account API key from [https://ur.io/app/account/api-keys](https://ur.io/app/account/api-keys) where `urwebdash setup` asks for an auth code or API key, or set `URNETWORK_API_KEY=urn_...` for `urwebdash setup` or `docker`. The key is saved owner-only to its own credential file (`~/.urwebdash/api_key`, mode 0600; `API_KEY_PATH` overrides), separate from a provider JWT in `JWT_PATH`, and sent only in the `Authorization: Bearer` header; it is never printed or put in a URL. The dashboard uses it for the same coordinator calls as a JWT, reads the network name and account user id from `/network/user`, and keeps working when the old session expires. Reliability history is keyed by that user id, so switching between a JWT and an API key, or rotating a key, keeps the saved history; rows saved under an older key fingerprint are moved to the user id. Existing auth code and JWT sign-in is unchanged. If `URNETWORK_API_KEY` is set at runtime it wins over the file. To replace a key in the file, write the new one there and restart both processes. Revoking the key at ur.io ends this install's access.
+
+An API key gives full control of your URnetwork account, not only read access. It never expires, and a password reset does not stop it. Anyone who gets it can change your payout wallet, create more keys and sign-in methods, or delete the account. Create a separate key for this dashboard. If it leaks, remove it at ur.io, reset your password, and check your API keys, sign-in methods and payout wallet. Agent keys (keys with limits) do not work here.
+
+While `URNETWORK_API_KEY` is set, it is visible in `docker inspect` (and to anyone who can read the process environment) until you remove the variable and re-create the container. A backup of the data folder now holds a permanent key, so keep backups private. Point `JWT_PATH` at an API key file only if no provider uses that file; the default `~/.urnetwork/jwt` is the provider's own session token.
+
+`urwebdash setup` keeps an existing key file and does not prompt again. To go back to an auth code or JWT, delete the key file (`~/.urwebdash/api_key`, or `API_KEY_PATH`; in Docker `/data/.urwebdash/api_key`), remove `URNETWORK_API_KEY`, and restart. While the key file exists, `URNETWORK_AUTH_CODE` is ignored (in Docker a new code is not used at all), and a saved key wins over an existing JWT file.
 
 
 ### Updating
@@ -87,7 +93,7 @@ For a container started with `docker run`, pull the image, then recreate the con
 curl -fsSL https://raw.githubusercontent.com/full-bars/URWebDash/master/uninstall.sh | bash
 ```
 
-It asks before deleting data and never touches your URnetwork credential.
+It asks before deleting data and never touches the provider's JWT in `~/.urnetwork/jwt`. It offers to delete the dashboard-owned API key file (`~/.urwebdash/api_key`); whether you keep or delete it, revoke any key you used at https://ur.io/app/account/api-keys.
 
 ## System services
 
@@ -157,7 +163,7 @@ docker run -d --name urwebdash \
 
 Replace `AUTH_CODE_HERE` with a real code from https://ur.io (keep the single quotes). The code is exchanged once on first start, then removable from the container config.
 
-Or use a long-lived account API key instead: replace `-e URNETWORK_AUTH_CODE=...` with `-e URNETWORK_API_KEY='urn_...'` (create one at https://ur.io/app/account/api-keys). The entrypoint saves it owner-only to `/data/.urwebdash/api_key` (mode 0600), so the env var can be removed afterwards.
+Or use a long-lived account API key instead: replace `-e URNETWORK_AUTH_CODE=...` with `-e URNETWORK_API_KEY='urn_...'` (create one at https://ur.io/app/account/api-keys). The entrypoint saves it owner-only to `/data/.urwebdash/api_key` (mode 0600), so the env var can be removed afterwards. While the variable is set it is visible in `docker inspect` until it is removed and the container is re-created; a backup of the data volume now holds a permanent key. The saved key wins over later auth codes or a host JWT: delete `/data/.urwebdash/api_key` to go back to `URNETWORK_AUTH_CODE` or `/host-jwt`, and revoke any key you no longer use at https://ur.io/app/account/api-keys. An API key gives full account control, never expires, and is not stopped by a password reset; see [Signing in with an API key](#signing-in-with-an-api-key).
 
 The Discord webhook can be set in `.env` (`DISCORD_WEBHOOK_URL`) or configured later in the dashboard's 🔔 Webhook section — the URL is saved to `/data/.urwebdash/discord_webhook` and persists in the volume across container recreation. If both are set, the env var wins.
 
@@ -173,7 +179,7 @@ docker compose up -d
 
 Auth options in Compose (pick one):
 
-1. Set `URNETWORK_API_KEY` in `.env` (create one at https://ur.io/app/account/api-keys). It is saved owner-only to `/data/.urwebdash/api_key`, so it can be removed from `.env` afterwards.
+1. Set `URNETWORK_API_KEY` in `.env` (create one at https://ur.io/app/account/api-keys). It is saved owner-only to `/data/.urwebdash/api_key`, so it can be removed from `.env` afterwards. Delete that saved file to switch to another option.
 2. Set `URNETWORK_AUTH_CODE` in `.env`.
 3. Uncomment the `~/.urnetwork/jwt:/host-jwt:ro` mount. The file is copied into the volume once; the host copy is never written.
 
@@ -233,7 +239,7 @@ Environment variables:
 |---|---|---|
 | `UPDATE_CHECK` | `on` | Set to `off` to disable automatic release checks |
 | `STATS_INTERVAL` | `1h` | Polling interval, minimum 1m. The server reports served bytes about hourly, so a shorter interval mostly repeats the same figure |
-| `JWT_PATH` | `~/.urnetwork/jwt` | URnetwork session token file (a long-lived API key in this file also works) |
+| `JWT_PATH` | `~/.urnetwork/jwt` | URnetwork session token file. An API key in this file also works, but only point `JWT_PATH` at a file no provider uses: the default is the provider's own token file |
 | `API_KEY_PATH` | `~/.urwebdash/api_key` | Dashboard-owned file for a long-lived API key (Docker: `/data/.urwebdash/api_key`), mode 0600. Read before `JWT_PATH` |
 | `URNETWORK_API_KEY` | *(unset)* | Optional long-lived account API key (`urn_...`) from https://ur.io/app/account/api-keys. When set it wins over the files; `urwebdash setup` or the Docker entrypoint saves it to `API_KEY_PATH` (mode 0600). Never share or commit it |
 | `URWEBDASH_HOME` | `~/.urwebdash` | Directory for dashboard-owned state: webhook URL, spike threshold, webhook style, timezone and the payout dedup store. `STATS_DB` overrides the database path inside it |

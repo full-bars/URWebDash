@@ -1,0 +1,3 @@
+# Docker build context: never send local secrets or runtime data to the daemon.
+.env
+data/

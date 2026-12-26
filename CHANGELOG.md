@@ -6,7 +6,9 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ### Added
 
-- Sign in with a long-lived URnetwork account API key from https://ur.io/app/account/api-keys instead of an auth code. `urwebdash setup` accepts a pasted key or `URNETWORK_API_KEY`, and the Docker entrypoint saves `URNETWORK_API_KEY` owner-only to the dashboard's own `API_KEY_PATH` file. The key is sent only as the bearer token and never logged or put in a URL; the network name is read from `/network/user`. Auth code and JWT sign-in still work.
+- Sign in with a long-lived URnetwork account API key from https://ur.io/app/account/api-keys instead of an auth code. `urwebdash setup` accepts a pasted key or `URNETWORK_API_KEY`, and the Docker entrypoint saves `URNETWORK_API_KEY` owner-only to the dashboard's own `API_KEY_PATH` file. The key is sent only as the bearer token and never logged or put in a URL; the network name and account user id are read from `/network/user`. Auth code and JWT sign-in still work.
+- Reliability history is keyed by the account user id from `/network/user`, so a JWT and an API key for the same account, or a rotated key, share one history; rows saved under an older key fingerprint are moved to the user id.
+- An API key is documented as full account control that never expires and is not stopped by a password reset. `uninstall.sh` offers to delete the dashboard's saved key file and tells the user to remove the key at ur.io either way. `urwebdash setup --install-services` starts the units for a key-only install.
 
 ## v0.0.38 - 2026-12-22
 

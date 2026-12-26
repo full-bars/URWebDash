@@ -44,6 +44,150 @@ func TestDocumentedEnvVarsMatchExampleEnv(t *testing.T) {
 	}
 }
 
+// readmeSection returns the README text from heading to the next heading.
+func readmeSection(t *testing.T, heading string) string {
+	t.Helper()
+	raw, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatalf("read README.md: %v", err)
+	}
+	s := string(raw)
+	start := strings.Index(s, heading+"\n")
+	if start < 0 {
+		t.Fatalf("README.md has no %q section", heading)
+	}
+	rest := s[start+len(heading):]
+	if end := strings.Index(rest, "\n#"); end >= 0 {
+		rest = rest[:end]
+	}
+	return rest
+}
+
+// The API key section and example.env must warn that the key is permanent
+// full account control, not just a read-only or short-lived credential.
+func TestAPIKeyDocsStateFullAccountControl(t *testing.T) {
+	sec := readmeSection(t, "### Signing in with an API key")
+	for _, want := range []string{
+		"full control of your URnetwork account, not only read access",
+		"never expires, and a password reset does not stop it",
+		"change your payout wallet, create more keys and sign-in methods, or delete the account",
+		"Agent keys (keys with limits) do not work here",
+		"visible in `docker inspect`",
+		"backup of the data folder now holds a permanent key",
+	} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("README API key section missing %q", want)
+		}
+	}
+	example, err := os.ReadFile("example.env")
+	if err != nil {
+		t.Fatalf("read example.env: %v", err)
+	}
+	for _, want := range []string{
+		"full control of your URnetwork account, not only read access",
+		"never expires, and a password reset does not stop it",
+		"change your payout wallet, create more keys and sign-in methods, or delete",
+		"agent keys (keys with limits) do not",
+		"docker inspect",
+		"backup of the data folder holds",
+		"delete",
+		"/data/.urwebdash/api_key to go back to an auth code",
+	} {
+		if !strings.Contains(string(example), want) {
+			t.Errorf("example.env missing %q", want)
+		}
+	}
+}
+
+// Uninstall docs must promise only the provider's JWT is untouched, and say
+// the dashboard's key file is offered for deletion and the key revoked.
+func TestUninstallDocsForAPIKey(t *testing.T) {
+	sec := readmeSection(t, "### Uninstall")
+	for _, want := range []string{
+		"never touches the provider's JWT in `~/.urnetwork/jwt`",
+		"offers to delete the dashboard-owned API key file (`~/.urwebdash/api_key`)",
+		"whether you keep or delete it, revoke any key you used at https://ur.io/app/account/api-keys",
+	} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("README uninstall section missing %q", want)
+		}
+	}
+	if strings.Contains(sec, "never touches your URnetwork credential") {
+		t.Error("README uninstall still claims it never touches your URnetwork credential")
+	}
+}
+
+// Going back from a saved key to an auth code needs the key file deleted.
+func TestAPIKeyDocsExplainGoingBack(t *testing.T) {
+	sec := readmeSection(t, "### Signing in with an API key")
+	for _, want := range []string{
+		"To go back to an auth code or JWT, delete the key file",
+		"While the key file exists, `URNETWORK_AUTH_CODE` is ignored",
+		"saved key wins over an existing JWT file",
+	} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("README API key section missing %q", want)
+		}
+	}
+	docker := readmeSection(t, "## Docker")
+	for _, want := range []string{
+		"delete `/data/.urwebdash/api_key` to go back to `URNETWORK_AUTH_CODE` or `/host-jwt`",
+		"saved key wins over later auth codes or a host JWT",
+	} {
+		if !strings.Contains(docker, want) {
+			t.Errorf("README Docker section missing %q", want)
+		}
+	}
+}
+
+// JWT_PATH defaults to the provider's own token file: a key there is only
+// safe on a file no provider uses.
+func TestJWTPATHDocsWarnNotToUseProviderFile(t *testing.T) {
+	raw, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatalf("read README.md: %v", err)
+	}
+	var row string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "| `JWT_PATH` |") {
+			row = line
+			break
+		}
+	}
+	if row == "" {
+		t.Fatal("README env table has no JWT_PATH row")
+	}
+	for _, want := range []string{
+		"only point `JWT_PATH` at a file no provider uses",
+		"default is the provider's own token file",
+	} {
+		if !strings.Contains(row, want) {
+			t.Errorf("JWT_PATH row missing %q: %s", want, row)
+		}
+	}
+}
+
+// Reliability history follows the account user id, and rows saved under the
+// older key fingerprint are moved there rather than hidden.
+func TestReliabilityDocsHistoryFollowsUserID(t *testing.T) {
+	sec := readmeSection(t, "### Signing in with an API key")
+	for _, want := range []string{
+		"Reliability history is keyed by that user id",
+		"rows saved under an older key fingerprint are moved to the user id",
+	} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("README API key section missing %q", want)
+		}
+	}
+	changelog, err := os.ReadFile("CHANGELOG.md")
+	if err != nil {
+		t.Fatalf("read CHANGELOG.md: %v", err)
+	}
+	if !strings.Contains(string(changelog), "Reliability history is keyed by the account user id") {
+		t.Error("CHANGELOG.md does not record the user-id-keyed reliability history")
+	}
+}
+
 // The Auto-refresh line states the page's timer cadence: dashboard data every
 // 15s and payout stats every 5m. The numbers are the page's timers
 // (index.html), so the wording has to move with them.

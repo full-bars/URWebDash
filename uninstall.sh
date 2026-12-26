@@ -30,9 +30,18 @@ fi
 
 # --- data (opt-in) ---------------------------------------------------------
 DATA_DIR="$HOME/.urnetwork"
-if [ -d "$DATA_DIR" ] || [ -f "$DATA_DIR" ]; then
+API_KEY_FILE="$HOME/.urwebdash/api_key"
+HAS_KEY_FILE=0
+if [ -f "$API_KEY_FILE" ]; then
+  HAS_KEY_FILE=1
+fi
+if [ -d "$DATA_DIR" ] || [ -f "$DATA_DIR" ] || [ "$HAS_KEY_FILE" -eq 1 ]; then
   echo
-  printf "Delete all URWebDash data (%s)? This cannot be undone. [y/N] " "$DATA_DIR"
+  if [ "$HAS_KEY_FILE" -eq 1 ]; then
+    printf "Delete URWebDash data (%s) and the saved API key file (%s)? This cannot be undone. [y/N] " "$DATA_DIR" "$API_KEY_FILE"
+  else
+    printf "Delete all URWebDash data (%s)? This cannot be undone. [y/N] " "$DATA_DIR"
+  fi
   if [ -t 0 ]; then
     read -r ANSWER
     ANSWER="${ANSWER:-n}"
@@ -48,11 +57,22 @@ if [ -d "$DATA_DIR" ] || [ -f "$DATA_DIR" ]; then
       done
       rmdir "$DATA_DIR" 2>/dev/null || true   # remove dir only if empty (provider jwt left intact)
       log "Deleted URWebDash data"
+      if [ "$HAS_KEY_FILE" -eq 1 ]; then
+        rm -f "$API_KEY_FILE"
+        rmdir "$HOME/.urwebdash" 2>/dev/null || true
+        log "Deleted saved API key file $API_KEY_FILE"
+      fi
       ;;
     *)
       log "Kept $DATA_DIR"
+      if [ "$HAS_KEY_FILE" -eq 1 ]; then
+        log "Kept saved API key file $API_KEY_FILE"
+      fi
       ;;
   esac
+  if [ "$HAS_KEY_FILE" -eq 1 ]; then
+    log "Remove the API key at https://ur.io/app/account/api-keys even if the file is deleted; deleting the file does not revoke it."
+  fi
 fi
 
 echo
