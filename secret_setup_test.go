@@ -229,6 +229,8 @@ func TestInstalledCredentialSecretFiles(t *testing.T) {
 		t.Setenv(apiKeyFileEnv, "")
 		t.Setenv(userAuthFileEnv, "")
 		t.Setenv(passwordFileEnv, "")
+		t.Setenv("API_KEY_PATH", "")
+		t.Setenv("URWEBDASH_HOME", "")
 	}
 
 	t.Run("installedCredential", func(t *testing.T) {
@@ -256,7 +258,7 @@ func TestInstalledCredentialSecretFiles(t *testing.T) {
 			want bool
 		}{
 			{"none", nil, false},
-			{"env api key", map[string]string{"URNETWORK_API_KEY": testAPIKey('A')}, true},
+			{"env api key only", map[string]string{"URNETWORK_API_KEY": testAPIKey('A')}, false},
 			{"api key file", map[string]string{apiKeyFileEnv: keyPath}, true},
 			{"api key file missing", map[string]string{apiKeyFileEnv: filepath.Join(secretDir, "missing")}, false},
 			{"api key file wrong", map[string]string{apiKeyFileEnv: badPath}, false},
@@ -329,6 +331,8 @@ func TestServiceUnitsSecretFileEnv(t *testing.T) {
 	t.Setenv(apiKeyFileEnv, "/run/secrets/urnet_key")
 	t.Setenv(userAuthFileEnv, "")
 	t.Setenv(passwordFileEnv, "")
+	t.Setenv("API_KEY_PATH", "")
+	t.Setenv("URWEBDASH_HOME", "")
 	lines, err := secretCredentialServiceEnv()
 	if err != nil || len(lines) != 1 || lines[0] != "Environment="+apiKeyFileEnv+"=/run/secrets/urnet_key\n" {
 		t.Fatalf("secretCredentialServiceEnv = %q, %v", lines, err)

@@ -521,22 +521,121 @@ func checkUnitEnvValue(name, value string) error {
 	return nil
 }
 
-// secretCredentialServiceEnv returns Environment= lines for the secret-file
-// variables set at install time, so the units find the mounted files. Only
-// file paths are written, never a secret value.
-func secretCredentialServiceEnv() ([]string, error) {
+// serviceEnvNames are the path-only settings the service units carry. Secrets
+// themselves never enter a unit.
+var serviceEnvNames = []string{apiKeyFileEnv, userAuthFileEnv, passwordFileEnv, "API_KEY_PATH", "URWEBDASH_HOME"}
+
+// resolveServiceEnvValue turns a path setting into an absolute path, so a
+// relative value from the installer's working directory or an old unit cannot
+// resolve differently under systemd. base is the directory for a relative
+// value; empty uses the current working directory.
+func resolveServiceEnvValue(name, value, base string) (string, error) {
+	if value == "" {
+		return "", nil
+	}
+	resolved := value
+	if !filepath.IsAbs(resolved) {
+		if base == "" {
+			base, _ = os.Getwd()
+		}
+		resolved = filepath.Join(base, resolved)
+	}
+	resolved = filepath.Clean(resolved)
+	if err := checkUnitEnvValue(name, resolved); err != nil {
+		return "", err
+	}
+	return resolved, nil
+}
+
+func effectiveServiceEnv(name string, preserved map[string]string) (value string, preservedVal bool) {
+	if v := os.Getenv(name); v != "" {
+		return v, false
+	}
+	if preserved != nil {
+		if v := preserved[name]; v != "" {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+func effectiveServiceEnvResolved(name string, preserved map[string]string) (string, error) {
+	v, fromPreserved := effectiveServiceEnv(name, preserved)
+	if v == "" {
+		return "", nil
+	}
+	base := ""
+	if fromPreserved {
+		/* an old unit ran with systemd's default working directory / */
+		base = "/"
+	}
+	return resolveServiceEnvValue(name, v, base)
+}
+
+// serviceEnvLines returns Environment= lines for the path variables set at
+// install time, so the units find the files and state. Only paths are written,
+// never a secret value. Missing variables fall back to values preserved from
+// existing units.
+func serviceEnvLines(preserved map[string]string) ([]string, error) {
 	var lines []string
-	for _, name := range []string{apiKeyFileEnv, userAuthFileEnv, passwordFileEnv} {
-		v := os.Getenv(name)
+	for _, name := range serviceEnvNames {
+		v, err := effectiveServiceEnvResolved(name, preserved)
+		if err != nil {
+			return nil, err
+		}
 		if v == "" {
 			continue
-		}
-		if err := checkUnitEnvValue(name, v); err != nil {
-			return nil, err
 		}
 		lines = append(lines, "Environment="+name+"="+v+"\n")
 	}
 	return lines, nil
+}
+
+// secretCredentialServiceEnv is serviceEnvLines without preserved unit values.
+func secretCredentialServiceEnv() ([]string, error) {
+	return serviceEnvLines(nil)
+}
+
+// parseServiceEnv reads known path-only Environment= lines from a unit body.
+func parseServiceEnv(body string) map[string]string {
+	allowed := map[string]bool{}
+	for _, name := range serviceEnvNames {
+		allowed[name] = true
+	}
+	out := map[string]string{}
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "Environment=") {
+			continue
+		}
+		kv := strings.TrimPrefix(line, "Environment=")
+		name, value, ok := strings.Cut(kv, "=")
+		if !ok || !allowed[name] || value == "" {
+			continue
+		}
+		if _, exists := out[name]; !exists {
+			out[name] = value
+		}
+	}
+	return out
+}
+
+// existingServiceEnv returns the path settings already present in the
+// installed units, so a reinstall without the original variables keeps them.
+func existingServiceEnv() map[string]string {
+	out := map[string]string{}
+	for _, name := range []string{"urwebdash-run.service", "urwebdash-serve.service"} {
+		b, err := os.ReadFile(filepath.Join("/etc/systemd/system", name))
+		if err != nil {
+			continue
+		}
+		for k, v := range parseServiceEnv(string(b)) {
+			if _, exists := out[k]; !exists {
+				out[k] = v
+			}
+		}
+	}
+	return out
 }
 
 func serviceUnits(user, binPath string, envLines ...string) map[string]string {
@@ -572,17 +671,26 @@ func setupInstallServices() {
 	}
 
 	/* a set but broken secret file is a clear error before any unit is written */
-	if err := checkInstalledCredentialConfig(); err != nil {
+	existing := existingServiceEnv()
+	if err := checkInstalledCredentialConfigWith(existing); err != nil {
 		fatal("%v", err)
 	}
-	envLines, err := secretCredentialServiceEnv()
+	envLines, err := serviceEnvLines(existing)
 	if err != nil {
 		fatal("%v", err)
 	}
-	if strings.TrimSpace(os.Getenv("URNETWORK_API_KEY")) != "" && len(envLines) == 0 {
+	hasSecretFileVar := false
+	for _, line := range envLines {
+		for _, name := range []string{apiKeyFileEnv, userAuthFileEnv, passwordFileEnv} {
+			if strings.HasPrefix(line, "Environment="+name+"=") {
+				hasSecretFileVar = true
+			}
+		}
+	}
+	if strings.TrimSpace(os.Getenv("URNETWORK_API_KEY")) != "" && !hasSecretFileVar {
 		fmt.Println("[setup] note: URNETWORK_API_KEY is not written into the service units; save it first with `urwebdash setup`, or point URNETWORK_API_KEY_FILE at a file")
 	}
-	if len(envLines) > 0 {
+	if hasSecretFileVar {
 		fmt.Printf("[setup] the services read the secret files as user %s; make sure %s can read them\n", user, user)
 	}
 
@@ -601,7 +709,7 @@ func setupInstallServices() {
 		fatal("daemon-reload: %v", err)
 	}
 
-	hasToken := installedCredential(home)
+	hasToken := installedCredentialWith(home, existing)
 	for _, args := range serviceCommands(hasToken) {
 		run = exec.Command("systemctl", args...)
 		run.Stdout, run.Stderr = os.Stdout, os.Stderr
@@ -620,57 +728,117 @@ func setupInstallServices() {
 // the environment before services are installed: a half password pair or a
 // missing, unreadable or malformed secret file is a clear error.
 func checkInstalledCredentialConfig() error {
-	if _, _, err := passwordSecretConfigFromEnv(); err != nil {
+	return checkInstalledCredentialConfigWith(nil)
+}
+
+// checkInstalledCredentialConfigWith validates the effective service
+// configuration, including path settings preserved from existing units.
+func checkInstalledCredentialConfigWith(preserved map[string]string) error {
+	envU, envP := os.Getenv(userAuthFileEnv), os.Getenv(passwordFileEnv)
+	if (envU == "") != (envP == "") {
+		return fmt.Errorf("%s and %s must both be set, or neither", userAuthFileEnv, passwordFileEnv)
+	}
+	uRaw, _ := effectiveServiceEnv(userAuthFileEnv, preserved)
+	pRaw, _ := effectiveServiceEnv(passwordFileEnv, preserved)
+	if (uRaw == "") != (pRaw == "") {
+		return fmt.Errorf("%s and %s must both be set, or neither", userAuthFileEnv, passwordFileEnv)
+	}
+	apiFile, err := effectiveServiceEnvResolved(apiKeyFileEnv, preserved)
+	if err != nil {
+		return err
+	}
+	userFile, err := effectiveServiceEnvResolved(userAuthFileEnv, preserved)
+	if err != nil {
+		return err
+	}
+	passwordFile, err := effectiveServiceEnvResolved(passwordFileEnv, preserved)
+	if err != nil {
+		return err
+	}
+	if _, err := effectiveServiceEnvResolved("API_KEY_PATH", preserved); err != nil {
+		return err
+	}
+	if _, err := effectiveServiceEnvResolved("URWEBDASH_HOME", preserved); err != nil {
 		return err
 	}
 	if key := strings.TrimSpace(os.Getenv("URNETWORK_API_KEY")); key != "" {
 		if !validAPIKey(key) {
 			return errors.New("URNETWORK_API_KEY is not a valid API key (expected urn_ followed by 52 letters or digits)")
 		}
-		return nil
 	}
-	if _, set, err := readAPIKeyFileSecret(); err != nil {
-		return err
-	} else if set {
-		return nil
-	}
-	if cfg, set, err := passwordSecretConfigFromEnv(); err != nil {
-		return err
-	} else if set {
-		if _, err := readSecretValue(userAuthFileEnv, cfg.userAuthFile); err != nil {
+	if apiFile != "" {
+		if _, err := readAPIKeyFileAt(apiFile); err != nil {
 			return err
 		}
-		if _, err := readSecretValue(passwordFileEnv, cfg.passwordFile); err != nil {
+	}
+	if userFile != "" {
+		if _, err := readSecretValue(userAuthFileEnv, userFile); err != nil {
+			return err
+		}
+	}
+	if passwordFile != "" {
+		if _, err := readPasswordSecretValue(passwordFileEnv, passwordFile); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// installedCredential reports whether home has a saved session token or a
-// dashboard-owned API key file, or the environment names a credential source
-// (API key or secret files), so a key-only install starts the units too.
+// installedCredential reports whether the service user has a usable saved
+// credential: a secret file configured for the services, a saved session
+// token, or a valid saved API key. A plain URNETWORK_API_KEY is not written
+// into the units, so it is not a usable service credential by itself.
 func installedCredential(home string) bool {
-	if strings.TrimSpace(os.Getenv("URNETWORK_API_KEY")) != "" {
-		return true
+	return installedCredentialWith(home, nil)
+}
+
+func installedCredentialWith(home string, preserved map[string]string) bool {
+	if apiFile, err := effectiveServiceEnvResolved(apiKeyFileEnv, preserved); err == nil && apiFile != "" {
+		_, readErr := readAPIKeyFileAt(apiFile)
+		return readErr == nil
 	}
-	if _, set, err := readAPIKeyFileSecret(); err == nil && set {
-		return true
-	}
-	if cfg, set, err := passwordSecretConfigFromEnv(); err == nil && set {
-		if _, err := readSecretValue(userAuthFileEnv, cfg.userAuthFile); err == nil {
-			if _, err := readSecretValue(passwordFileEnv, cfg.passwordFile); err == nil {
-				return true
-			}
+	userFile, errU := effectiveServiceEnvResolved(userAuthFileEnv, preserved)
+	passwordFile, errP := effectiveServiceEnvResolved(passwordFileEnv, preserved)
+	if userFile != "" || passwordFile != "" {
+		if errU != nil || errP != nil || userFile == "" || passwordFile == "" {
+			return false
 		}
+		if _, err := readSecretValue(userAuthFileEnv, userFile); err != nil {
+			return false
+		}
+		if _, err := readPasswordSecretValue(passwordFileEnv, passwordFile); err != nil {
+			return false
+		}
+		return true
 	}
-	for _, path := range []string{
-		filepath.Join(home, ".urnetwork", "jwt"),
-		filepath.Join(home, ".urwebdash", "api_key"),
-	} {
-		if b, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(b)) != "" {
+	var keyPaths []string
+	if p, err := effectiveServiceEnvResolved("API_KEY_PATH", preserved); err == nil && p != "" {
+		keyPaths = append(keyPaths, p)
+	}
+	if d, err := effectiveServiceEnvResolved("URWEBDASH_HOME", preserved); err == nil && d != "" {
+		keyPaths = append(keyPaths, filepath.Join(d, "api_key"))
+	} else {
+		keyPaths = append(keyPaths, filepath.Join(home, ".urwebdash", "api_key"))
+	}
+	keyPaths = append(keyPaths, filepath.Join(home, ".urwebdash", "api_key"))
+	seen := map[string]bool{}
+	for _, path := range keyPaths {
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		key := strings.TrimSpace(string(b))
+		if validAPIKey(key) {
 			return true
 		}
+	}
+	/* a provider or saved session token is still a usable saved source */
+	if b, err := os.ReadFile(filepath.Join(home, ".urnetwork", "jwt")); err == nil && strings.TrimSpace(string(b)) != "" {
+		return true
 	}
 	return false
 }

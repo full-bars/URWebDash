@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -650,4 +651,160 @@ func TestPublicLeaderboard401DoesNotMarkSessionRefused(t *testing.T) {
 	if liveToken.authRefused != "" {
 		t.Fatalf("public 401 marked the session refused: %q", liveToken.authRefused)
 	}
+}
+
+// Service units carry every selected path setting, resolve relative paths to
+// absolute ones, keep settings from an existing unit on reinstall, and only
+// restart when the service user has a usable saved credential.
+func TestServiceInstallSettings(t *testing.T) {
+	clearServiceEnv := func(t *testing.T) {
+		for _, name := range []string{"URNETWORK_API_KEY", apiKeyFileEnv, userAuthFileEnv, passwordFileEnv, "API_KEY_PATH", "URWEBDASH_HOME"} {
+			t.Setenv(name, "")
+		}
+	}
+	key := testAPIKey('K')
+
+	t.Run("paths included and relative values resolved absolute", func(t *testing.T) {
+		clearServiceEnv(t)
+		dir := t.TempDir()
+		t.Chdir(dir)
+		if err := os.WriteFile("urnet_key", []byte(key+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(apiKeyFileEnv, "urnet_key")
+		t.Setenv("API_KEY_PATH", "state/api_key")
+		t.Setenv("URWEBDASH_HOME", "state")
+		lines, err := secretCredentialServiceEnv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]bool{
+			"Environment=" + apiKeyFileEnv + "=" + filepath.Join(dir, "urnet_key") + "\n": true,
+			"Environment=API_KEY_PATH=" + filepath.Join(dir, "state", "api_key") + "\n":   true,
+			"Environment=URWEBDASH_HOME=" + filepath.Join(dir, "state") + "\n":            true,
+		}
+		if len(lines) != len(want) {
+			t.Fatalf("lines = %q, want %d lines", lines, len(want))
+		}
+		for _, line := range lines {
+			if !want[line] {
+				t.Fatalf("unexpected unit env line %q", line)
+			}
+		}
+		units := serviceUnits("op", "/opt/urw/urwebdash", lines...)
+		for name, body := range units {
+			if !strings.Contains(body, "Environment=URWEBDASH_HOME="+filepath.Join(dir, "state")) {
+				t.Errorf("%s missing URWEBDASH_HOME:\n%s", name, body)
+			}
+		}
+	})
+
+	t.Run("existing unit settings preserved and parsed", func(t *testing.T) {
+		clearServiceEnv(t)
+		body := serviceUnits("op", "/opt/urw/urwebdash",
+			"Environment="+apiKeyFileEnv+"=/run/secrets/urnet_key\n",
+			"Environment=API_KEY_PATH=/srv/urwebdash/api_key\n",
+			"Environment=URWEBDASH_HOME=/srv/urwebdash\n",
+			"Environment=URNETWORK_API_KEY=not-written\n")["urwebdash-run.service"]
+		parsed := parseServiceEnv(body)
+		if parsed[apiKeyFileEnv] != "/run/secrets/urnet_key" || parsed["API_KEY_PATH"] != "/srv/urwebdash/api_key" || parsed["URWEBDASH_HOME"] != "/srv/urwebdash" {
+			t.Fatalf("parseServiceEnv = %#v", parsed)
+		}
+		if _, ok := parsed["URNETWORK_API_KEY"]; ok {
+			t.Fatalf("parseServiceEnv kept a secret value: %#v", parsed)
+		}
+		lines, err := serviceEnvLines(parsed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined := strings.Join(lines, "")
+		for _, want := range []string{
+			"Environment=" + apiKeyFileEnv + "=/run/secrets/urnet_key\n",
+			"Environment=API_KEY_PATH=/srv/urwebdash/api_key\n",
+			"Environment=URWEBDASH_HOME=/srv/urwebdash\n",
+		} {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("preserved env %q missing from %q", want, joined)
+			}
+		}
+		/* an explicit new variable wins over the preserved one */
+		t.Setenv(apiKeyFileEnv, "/run/secrets/new_key")
+		lines, err = serviceEnvLines(parsed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined = strings.Join(lines, "")
+		if !strings.Contains(joined, "Environment="+apiKeyFileEnv+"=/run/secrets/new_key\n") ||
+			strings.Contains(joined, "/run/secrets/urnet_key") {
+			t.Fatalf("explicit env did not override preserved value: %q", joined)
+		}
+		if !strings.Contains(joined, "Environment=API_KEY_PATH=/srv/urwebdash/api_key\n") {
+			t.Fatalf("other preserved settings lost: %q", joined)
+		}
+	})
+
+	t.Run("usable saved source required", func(t *testing.T) {
+		clearServiceEnv(t)
+		home := t.TempDir()
+		t.Setenv("URNETWORK_API_KEY", key)
+		if installedCredential(home) {
+			t.Fatal("plain URNETWORK_API_KEY alone counted as a service credential")
+		}
+		state := filepath.Join(home, ".urwebdash")
+		if err := os.MkdirAll(state, 0700); err != nil {
+			t.Fatal(err)
+		}
+		keyFile := filepath.Join(state, "api_key")
+		if err := os.WriteFile(keyFile, []byte("urn_short\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if installedCredential(home) {
+			t.Fatal("invalid saved API key counted as usable")
+		}
+		if err := os.WriteFile(keyFile, []byte(key+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if !installedCredential(home) {
+			t.Fatal("valid saved API key was not usable")
+		}
+		/* preserved secret file settings are usable with env cleared */
+		clearServiceEnv(t)
+		secret := filepath.Join(t.TempDir(), "urnet_key")
+		if err := os.WriteFile(secret, []byte(key+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		preserved := map[string]string{apiKeyFileEnv: secret}
+		if err := checkInstalledCredentialConfigWith(preserved); err != nil {
+			t.Fatalf("checkInstalledCredentialConfigWith valid preserved = %v", err)
+		}
+		if !installedCredentialWith(home, preserved) {
+			t.Fatal("preserved valid secret file was not usable")
+		}
+		broken := map[string]string{apiKeyFileEnv: filepath.Join(t.TempDir(), "missing")}
+		if err := checkInstalledCredentialConfigWith(broken); err == nil {
+			t.Fatal("checkInstalledCredentialConfigWith accepted a broken preserved file")
+		}
+		if installedCredentialWith(home, broken) {
+			t.Fatal("broken preserved secret file counted as usable")
+		}
+	})
+
+	t.Run("relative secret path validated from installer directory", func(t *testing.T) {
+		clearServiceEnv(t)
+		dir := t.TempDir()
+		t.Chdir(dir)
+		if err := os.WriteFile("urnet_key", []byte(key+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(apiKeyFileEnv, "urnet_key")
+		if err := checkInstalledCredentialConfig(); err != nil {
+			t.Fatalf("checkInstalledCredentialConfig relative = %v", err)
+		}
+		if err := os.WriteFile("urnet_key", []byte("bad\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkInstalledCredentialConfig(); err == nil {
+			t.Fatal("checkInstalledCredentialConfig accepted a broken relative file")
+		}
+	})
 }
