@@ -134,7 +134,7 @@ func TestRunningFollowerReplacesUnboundLegacySession(t *testing.T) {
 		var fallback string
 		var credErr error
 		captureStdout(t, func() {
-			fallback, credErr = passwordCredential(cfg, now)
+			fallback, _, credErr = passwordCredential(cfg, now)
 		})
 		if credErr != nil || fallback != legacy {
 			t.Fatalf("passwordCredential at 409 = %q, %v; want the legacy fallback", fallback, credErr)
@@ -143,7 +143,7 @@ func TestRunningFollowerReplacesUnboundLegacySession(t *testing.T) {
 			t.Fatalf("backoff after 409 = %+v", storedBackoff(t))
 		}
 		var f tokenFollower
-		f.startPassword(legacy, cfg)
+		f.startPassword(legacy, true, cfg)
 		if f.get(legacy, now.Add(30*time.Second)) != legacy {
 			t.Fatal("follower replaced the token inside the backoff")
 		}
@@ -181,7 +181,7 @@ func TestRunningFollowerReplacesUnboundLegacySession(t *testing.T) {
 			t.Fatal(err)
 		}
 		var f tokenFollower
-		f.startPassword(legacy, cfg)
+		f.startPassword(legacy, true, cfg)
 		var got string
 		captureStdout(t, func() { got = f.get(legacy, now) })
 		if got != legacy {
@@ -209,7 +209,7 @@ func TestRunningFollowerReplacesUnboundLegacySession(t *testing.T) {
 			t.Fatal(err)
 		}
 		var f tokenFollower
-		f.startPassword(legacy, cfg)
+		f.startPassword(legacy, true, cfg)
 		fresh := syntheticSessionTokenID("network-b", "net-b", "user-b", now.Add(30*24*time.Hour))
 		if err := writeStoredPasswordSession(fresh, passwordCredentialBinding(userAuth, password)); err != nil {
 			t.Fatal(err)

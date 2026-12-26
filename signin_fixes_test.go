@@ -56,7 +56,7 @@ func TestPasswordWhitespacePreserved(t *testing.T) {
 			coordBaseURL = srv.srv.URL
 			passwordNow = func() time.Time { return now }
 
-			got, err := passwordCredential(cfg, now)
+			got, _, err := passwordCredential(cfg, now)
 			if err != nil || got != token {
 				t.Fatalf("passwordCredential = %q, %v", got, err)
 			}
@@ -66,7 +66,7 @@ func TestPasswordWhitespacePreserved(t *testing.T) {
 			if srv.callCount() != 1 {
 				t.Fatalf("sign-in calls = %d, want 1", srv.callCount())
 			}
-			if got, err := passwordCredential(cfg, now); err != nil || got != token {
+			if got, _, err := passwordCredential(cfg, now); err != nil || got != token {
 				t.Fatalf("second passwordCredential = %q, %v", got, err)
 			}
 			if srv.callCount() != 1 {
@@ -83,7 +83,7 @@ func TestPasswordWhitespacePreserved(t *testing.T) {
 		t.Setenv(userAuthFileEnv, userAuthFile)
 		t.Setenv(passwordFileEnv, passwordFile)
 		cfg, _, _ := passwordSecretConfigFromEnv()
-		_, err := passwordCredential(cfg, now)
+		_, _, err := passwordCredential(cfg, now)
 		if err == nil || !strings.Contains(err.Error(), passwordFileEnv) || !strings.Contains(err.Error(), "empty") {
 			t.Fatalf("error = %v, want empty password file error", err)
 		}
@@ -118,13 +118,13 @@ func TestPasswordSessionBoundToAccount(t *testing.T) {
 		coordBaseURL = srv.srv.URL
 		passwordNow = func() time.Time { return now }
 		cfg := passwordSecretConfig{u, p}
-		if got, err := passwordCredential(cfg, now); err != nil || got != tokenA {
+		if got, _, err := passwordCredential(cfg, now); err != nil || got != tokenA {
 			t.Fatalf("first passwordCredential = %q, %v; want token A", got, err)
 		}
 		if err := os.WriteFile(u, []byte(userB+"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		got, err := passwordCredential(cfg, now)
+		got, _, err := passwordCredential(cfg, now)
 		if err != nil || got != tokenB {
 			t.Fatalf("after account switch = %q, %v; want token B from a second sign-in", got, err)
 		}
@@ -152,13 +152,13 @@ func TestPasswordSessionBoundToAccount(t *testing.T) {
 		coordBaseURL = srv.srv.URL
 		passwordNow = func() time.Time { return now }
 		cfg := passwordSecretConfig{u, p}
-		if _, err := passwordCredential(cfg, now); err != nil {
+		if _, _, err := passwordCredential(cfg, now); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(p, []byte("  "+password+"  \n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		got, err := passwordCredential(cfg, now)
+		got, _, err := passwordCredential(cfg, now)
 		if err != nil || got != tokenB {
 			t.Fatalf("after password change = %q, %v; want token B", got, err)
 		}
@@ -183,14 +183,14 @@ func TestPasswordSessionBoundToAccount(t *testing.T) {
 		coordBaseURL = srv.srv.URL
 		passwordNow = func() time.Time { return now }
 		cfg := passwordSecretConfig{u, p}
-		if got, err := passwordCredential(cfg, now); err != nil || got != tokenA {
+		if got, _, err := passwordCredential(cfg, now); err != nil || got != tokenA {
 			t.Fatalf("first passwordCredential = %q, %v", got, err)
 		}
 		if err := os.WriteFile(u, []byte(userB+"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 		fail = true
-		got, err := passwordCredential(cfg, now)
+		got, _, err := passwordCredential(cfg, now)
 		if err == nil || got != "" {
 			t.Fatalf("after switch with failed refresh = %q, %v; want error and no token A", got, err)
 		}
@@ -220,7 +220,7 @@ func TestPasswordSessionBoundToAccount(t *testing.T) {
 		coordBaseURL = srv.srv.URL
 		passwordNow = func() time.Time { return now }
 		cfg := passwordSecretConfig{u, p}
-		got, err := passwordCredential(cfg, now)
+		got, _, err := passwordCredential(cfg, now)
 		if err != nil || got != tokenB {
 			t.Fatalf("legacy unbound token = %q, %v; want a fresh sign-in", got, err)
 		}
@@ -245,7 +245,7 @@ func TestPasswordSessionBoundToAccount(t *testing.T) {
 		coordBaseURL = srv.srv.URL
 		passwordNow = func() time.Time { return now }
 		var f tokenFollower
-		f.startPassword(old, cfg)
+		f.startPassword(old, false, cfg)
 		if got := f.get(old, now); got != old {
 			t.Fatalf("follower replaced the session with %q, want the original account's token", got)
 		}
@@ -280,10 +280,10 @@ func TestPasswordSignInRetryState(t *testing.T) {
 		if err := os.MkdirAll(passwordBackoffPath(), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := passwordCredential(cfg, now); err == nil {
+		if _, _, err := passwordCredential(cfg, now); err == nil {
 			t.Fatal("sign-in succeeded with an unusable state path")
 		}
-		if _, err := passwordCredential(cfg, now); err == nil {
+		if _, _, err := passwordCredential(cfg, now); err == nil {
 			t.Fatal("second sign-in succeeded with an unusable state path")
 		}
 		if srv.callCount() != 0 {
@@ -292,7 +292,7 @@ func TestPasswordSignInRetryState(t *testing.T) {
 		if err := os.Remove(passwordBackoffPath()); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := passwordCredential(cfg, now); err == nil {
+		if _, _, err := passwordCredential(cfg, now); err == nil {
 			t.Fatal("expected the 429 error")
 		}
 		if srv.callCount() != 1 {
@@ -309,7 +309,7 @@ func TestPasswordSignInRetryState(t *testing.T) {
 		if err := os.MkdirAll(passwordBackoffPath(), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := passwordCredential(cfg, now.Add(time.Second)); err == nil {
+		if _, _, err := passwordCredential(cfg, now.Add(time.Second)); err == nil {
 			t.Fatal("sign-in succeeded while memory guard should block")
 		}
 		if srv.callCount() != 1 {
@@ -328,7 +328,7 @@ func TestPasswordSignInRetryState(t *testing.T) {
 		coordBaseURL = srv.srv.URL
 		passwordNow = func() time.Time { return receipt }
 		cfg := passwordSecretConfig{u, p}
-		if _, err := passwordCredential(cfg, receipt); err == nil {
+		if _, _, err := passwordCredential(cfg, receipt); err == nil {
 			t.Fatal("expected a failed sign-in")
 		}
 		want := unixCeil(receipt.Add(time.Minute))
@@ -381,14 +381,14 @@ func TestPasswordSignInRetryState(t *testing.T) {
 		defer func() { writePasswordSession = oldWrite }()
 		writePasswordSession = func(string, string) error { return errors.New("disk full") }
 		cfg := passwordSecretConfig{u, p}
-		if _, err := passwordCredential(cfg, now); err == nil || !strings.Contains(err.Error(), "save password session token") {
+		if _, _, err := passwordCredential(cfg, now); err == nil || !strings.Contains(err.Error(), "save password session token") {
 			t.Fatalf("error = %v, want token save error", err)
 		}
 		st := storedBackoff(t)
 		if st.Failures != 1 || st.NextAttempt < unixCeil(now.Add(time.Minute)) {
 			t.Fatalf("stored backoff after save failure = %+v, want cooldown", st)
 		}
-		if _, err := passwordCredential(cfg, now.Add(10*time.Second)); err == nil {
+		if _, _, err := passwordCredential(cfg, now.Add(10*time.Second)); err == nil {
 			t.Fatal("retry inside the save-failure cooldown succeeded")
 		}
 		if srv.callCount() != 1 {
@@ -412,7 +412,7 @@ func TestPasswordSignInRetryState(t *testing.T) {
 		coordBaseURL = srv.srv.URL
 		passwordNow = func() time.Time { return now }
 		cfg := passwordSecretConfig{u, p}
-		if _, err := passwordCredential(cfg, now); err == nil || !strings.Contains(err.Error(), "invalid user or password") {
+		if _, _, err := passwordCredential(cfg, now); err == nil || !strings.Contains(err.Error(), "invalid user or password") {
 			t.Fatalf("first error = %v", err)
 		}
 		st := storedBackoff(t)
@@ -422,7 +422,7 @@ func TestPasswordSignInRetryState(t *testing.T) {
 		/* a process restart drops only memory, not the durable rejection */
 		resetPasswordSignInMemory()
 		later := now.Add(2 * time.Minute)
-		if _, err := passwordCredential(cfg, later); err == nil || !strings.Contains(err.Error(), "not retried while the secret files are unchanged") {
+		if _, _, err := passwordCredential(cfg, later); err == nil || !strings.Contains(err.Error(), "not retried while the secret files are unchanged") {
 			t.Fatalf("restart error = %v, want rejected-credential stop", err)
 		}
 		if srv.callCount() != 1 {
@@ -431,7 +431,7 @@ func TestPasswordSignInRetryState(t *testing.T) {
 		if err := os.WriteFile(p, []byte("a-new-password\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := passwordCredential(passwordSecretConfig{u, p}, later); err != nil || got != token {
+		if got, _, err := passwordCredential(passwordSecretConfig{u, p}, later); err != nil || got != token {
 			t.Fatalf("after changing the password = %q, %v; want a successful sign-in", got, err)
 		}
 		if srv.callCount() != 2 {
@@ -472,7 +472,7 @@ func TestPasswordSignInSerializedAcrossProcesses(t *testing.T) {
 		}
 		done := make(chan res, 2)
 		go func() {
-			tok, err := passwordCredential(cfg, now)
+			tok, _, err := passwordCredential(cfg, now)
 			done <- res{tok, err}
 		}()
 		select {
@@ -483,7 +483,7 @@ func TestPasswordSignInSerializedAcrossProcesses(t *testing.T) {
 		secondStarted := make(chan struct{})
 		go func() {
 			close(secondStarted)
-			tok, err := passwordCredential(cfg, now)
+			tok, _, err := passwordCredential(cfg, now)
 			done <- res{tok, err}
 		}()
 		<-secondStarted
@@ -519,8 +519,8 @@ func TestPasswordSignInSerializedAcrossProcesses(t *testing.T) {
 		coordBaseURL = srv.srv.URL
 		passwordNow = func() time.Time { return now }
 		var f1, f2 tokenFollower
-		f1.startPassword(old, cfg)
-		f2.startPassword(old, cfg)
+		f1.startPassword(old, false, cfg)
+		f2.startPassword(old, false, cfg)
 		if got := f1.get(old, now); got != newTok {
 			t.Fatalf("first follower = %q, want refreshed token", got)
 		}
@@ -600,7 +600,7 @@ func TestPasswordStale401IgnoredAfterRefresh(t *testing.T) {
 	coordBaseURL = srv.srv.URL
 	passwordNow = func() time.Time { return now }
 	var f tokenFollower
-	f.startPassword(a, cfg)
+	f.startPassword(a, false, cfg)
 	f.markAuthRefused(a)
 	if got := f.get(a, now); got != b {
 		t.Fatalf("first refresh = %q, want token B", got)
@@ -633,7 +633,7 @@ func TestPublicLeaderboard401DoesNotMarkSessionRefused(t *testing.T) {
 	passwordSecretEnv(t, e, "synthetic-user@example.invalid", "synthetic-password-value")
 	cfg, _, _ := passwordSecretConfigFromEnv()
 	tok := syntheticSessionToken("synthetic-net", "user-1", time.Now().Add(30*24*time.Hour))
-	liveToken.startPassword(tok, cfg)
+	liveToken.startPassword(tok, false, cfg)
 	var gotAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")

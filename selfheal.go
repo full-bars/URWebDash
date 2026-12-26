@@ -187,16 +187,16 @@ func (f *tokenFollower) start(token string) {
 }
 
 // startPassword starts following a token obtained by password sign-in, so the
-// follower renews it by signing in again instead of reading JWT_PATH. A token
-// saved without the account digest by an earlier build is an unbound fallback:
-// the configured login is confirmed after its backoff and replaces it.
-func (f *tokenFollower) startPassword(token string, cfg passwordSecretConfig) {
-	legacy := unboundStoredPasswordSession(token)
-	f.start(token)
+// follower renews it by signing in again instead of reading JWT_PATH. legacy
+// tells that token is an unbound session from an earlier build: the configured
+// login is confirmed after its backoff and replaces it.
+func (f *tokenFollower) startPassword(token string, legacyFallback bool, cfg passwordSecretConfig) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.first, f.current, f.refused, f.checked = token, token, "", time.Now()
 	f.password, f.passwordCfg = true, cfg
-	f.legacyFallback, f.legacyNext = legacy, time.Time{}
-	f.mu.Unlock()
+	f.authRefused, f.refreshing, f.lastSignIn = "", false, time.Time{}
+	f.legacyFallback, f.legacyNext = legacyFallback, time.Time{}
 }
 
 // markAuthRefused records that the coordinator answered 401 for the exact

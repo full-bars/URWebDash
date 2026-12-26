@@ -100,7 +100,7 @@ func TestFollowersAcceptNetworkRename(t *testing.T) {
 		coordBaseURL = srv.srv.URL
 		passwordNow = func() time.Time { return now }
 		var f tokenFollower
-		f.startPassword(old, cfg)
+		f.startPassword(old, false, cfg)
 		f.markAuthRefused(old)
 		if got := f.get(old, now); got != renewed {
 			t.Fatalf("password follower after rename = %q, want renewed token %q", got, renewed)
@@ -128,7 +128,7 @@ func TestFollowersAcceptNetworkRename(t *testing.T) {
 		})
 		coordBaseURL = srv.srv.URL
 		passwordNow = func() time.Time { return now }
-		got, err := passwordCredential(passwordSecretConfig{userAuthFile, passwordFile}, now)
+		got, _, err := passwordCredential(passwordSecretConfig{userAuthFile, passwordFile}, now)
 		if err != nil || got != renewed {
 			t.Fatalf("passwordCredential after rename = %q, %v; want %q", got, err, renewed)
 		}
@@ -175,7 +175,7 @@ func TestUnboundLegacySessionKeptUntilReplacement(t *testing.T) {
 		var got string
 		var err error
 		out := captureStdout(t, func() {
-			got, err = passwordCredential(cfg, now)
+			got, _, err = passwordCredential(cfg, now)
 		})
 		if err != nil || got != old {
 			t.Fatalf("passwordCredential at session limit = %q, %v; want the kept legacy token", got, err)
@@ -195,7 +195,7 @@ func TestUnboundLegacySessionKeptUntilReplacement(t *testing.T) {
 
 		later := now.Add(2 * time.Hour)
 		passwordNow = func() time.Time { return later }
-		got, err = passwordCredential(cfg, later)
+		got, _, err = passwordCredential(cfg, later)
 		if err != nil || got != fresh {
 			t.Fatalf("passwordCredential after confirmation = %q, %v; want %q", got, err, fresh)
 		}
@@ -222,7 +222,7 @@ func TestUnboundLegacySessionKeptUntilReplacement(t *testing.T) {
 		})
 		coordBaseURL = srv.srv.URL
 		passwordNow = func() time.Time { return now }
-		got, err := passwordCredential(passwordSecretConfig{u, p}, now)
+		got, _, err := passwordCredential(passwordSecretConfig{u, p}, now)
 		if err != nil || got != old {
 			t.Fatalf("passwordCredential on timeout = %q, %v; want the kept legacy token", got, err)
 		}
@@ -250,7 +250,7 @@ func TestUnboundLegacySessionKeptUntilReplacement(t *testing.T) {
 		})
 		coordBaseURL = srv.srv.URL
 		passwordNow = func() time.Time { return now }
-		got, err := passwordCredential(passwordSecretConfig{u, p}, now)
+		got, _, err := passwordCredential(passwordSecretConfig{u, p}, now)
 		if err == nil || got != "" || !strings.Contains(err.Error(), "invalid user or password") {
 			t.Fatalf("passwordCredential with rejected credentials = %q, %v", got, err)
 		}
@@ -276,7 +276,7 @@ func TestUnboundLegacySessionKeptUntilReplacement(t *testing.T) {
 		})
 		coordBaseURL = srv.srv.URL
 		passwordNow = func() time.Time { return now }
-		got, err := passwordCredential(passwordSecretConfig{u, p}, now)
+		got, _, err := passwordCredential(passwordSecretConfig{u, p}, now)
 		if err != nil || got != fresh {
 			t.Fatalf("passwordCredential = %q, %v; want confirmed token %q", got, err, fresh)
 		}
