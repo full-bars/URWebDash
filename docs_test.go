@@ -34,7 +34,7 @@ func TestDocumentedEnvVarsMatchExampleEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read example.env: %v", err)
 	}
-	for _, name := range []string{"URWEBDASH_HOME", "COINGECKO_API_KEY", "BT_RPC_URL", "PRICE_RPC", "ROOTWATCH_RPC", "API_KEY_PATH", "URNETWORK_API_KEY"} {
+	for _, name := range []string{"URWEBDASH_HOME", "COINGECKO_API_KEY", "BT_RPC_URL", "PRICE_RPC", "ROOTWATCH_RPC", "API_KEY_PATH", "URNETWORK_API_KEY", "URNETWORK_API_KEY_FILE", "URNETWORK_USER_AUTH_FILE", "URNETWORK_PASSWORD_FILE"} {
 		if !strings.Contains(table, "| `"+name+"` |") {
 			t.Errorf("README env table has no row for %s", name)
 		}
@@ -209,6 +209,121 @@ func TestREADMEAutoRefreshWording(t *testing.T) {
 	for _, want := range []string{"dashboard data every 15s", "payout stats every 5m"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("Auto-refresh line %q does not say %q", line, want)
+		}
+	}
+}
+
+// Secret-file docs: the API key file is used in place with no fallback, the
+// password files are both or neither, only the session token is stored, and the
+// password is named the most sensitive credential.
+func TestSecretFileDocs(t *testing.T) {
+	sec := readmeSection(t, "### Signing in from secret files")
+	for _, want := range []string{
+		"`URNETWORK_API_KEY_FILE`",
+		"`URNETWORK_USER_AUTH_FILE`",
+		"`URNETWORK_PASSWORD_FILE`",
+		"never ignored: a missing, unreadable or wrong file is a clear error, with no fallback to another credential",
+		"never copied into the data folder, exported into the environment of any process, or logged",
+		"Set both or neither; one alone is a clear error",
+		"`~/.urwebdash/password_session_token`",
+		"signs in again only when the token is refused or near expiry, with backoff, never in a loop",
+		"There is no plain password environment variable",
+		"A password is the most sensitive of the three credentials",
+		"gives full account access and works on the https://ur.io website",
+		"An API key is the better choice",
+	} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("README secret files section missing %q", want)
+		}
+	}
+	example, err := os.ReadFile("example.env")
+	if err != nil {
+		t.Fatalf("read example.env: %v", err)
+	}
+	for _, want := range []string{
+		"#URNETWORK_API_KEY_FILE=",
+		"#URNETWORK_USER_AUTH_FILE=",
+		"#URNETWORK_PASSWORD_FILE=",
+		"only Swarm encrypts secrets",
+		"Compose ignores uid, gid and mode for file secrets",
+		"password is the most sensitive",
+		"an API key is the better choice",
+	} {
+		if !strings.Contains(string(example), want) {
+			t.Errorf("example.env missing %q", want)
+		}
+	}
+}
+
+// Docker docs: Compose and docker run secret examples, the plaintext warning
+// for plain Compose, the Swarm-only encryption, and the container-user read
+// requirement (Compose ignores uid and mode for file secrets).
+func TestDockerSecretFileDocs(t *testing.T) {
+	docker := readmeSection(t, "## Docker")
+	for _, want := range []string{
+		"URNETWORK_API_KEY_FILE=/run/secrets/urnet_key",
+		"secrets:",
+		"file: ./urnet_key",
+		"With plain Compose (not Swarm) a `file:` secret is only a mounted host file at `/run/secrets/...` that is **not encrypted**",
+		"Only Swarm encrypts secrets",
+		"Compose ignores `uid`, `gid` and `mode` for file secrets, so the container user must be able to read the file",
+		"chown 1000:1000 urnet_key && chmod 0400 urnet_key",
+		"-v /path/on/host/urnet_key:/run/secrets/urnet_key:ro",
+		"With plain `docker run`, bind-mount the key file read-only (also an unencrypted mounted host file; only Swarm encrypts secrets)",
+		"URNETWORK_USER_AUTH_FILE=/run/secrets/urnet_user",
+		"URNETWORK_PASSWORD_FILE=/run/secrets/urnet_password",
+		"password is the most sensitive credential because it gives full account access and works on the website; an API key is the better choice",
+	} {
+		if !strings.Contains(docker, want) {
+			t.Errorf("README Docker section missing %q", want)
+		}
+	}
+	for _, row := range []struct {
+		prefix string
+		want   []string
+	}{
+		{"| `URNETWORK_API_KEY_FILE` |", []string{"never copied into the data folder", "no fallback", "able to read it"}},
+		{"| `URNETWORK_USER_AUTH_FILE` |", []string{"both", "password is the most sensitive", "API key is the better choice"}},
+		{"| `URNETWORK_PASSWORD_FILE` |", []string{"password_session_token", "mode 0600", "never the password or user name"}},
+	} {
+		var line string
+		for _, l := range strings.Split(readmeSection(t, "Environment variables:"), "\n") {
+			if strings.HasPrefix(l, row.prefix) {
+				line = l
+				break
+			}
+		}
+		if line == "" {
+			t.Errorf("README env table has no %s row", row.prefix)
+			continue
+		}
+		for _, want := range row.want {
+			if !strings.Contains(line, want) {
+				t.Errorf("%s row missing %q: %s", row.prefix, want, line)
+			}
+		}
+	}
+	changelog, err := os.ReadFile("CHANGELOG.md")
+	if err != nil {
+		t.Fatalf("read CHANGELOG.md: %v", err)
+	}
+	for _, want := range []string{"URNETWORK_API_KEY_FILE", "URNETWORK_PASSWORD_FILE", "password_session_token"} {
+		if !strings.Contains(string(changelog), want) {
+			t.Errorf("CHANGELOG.md missing %q", want)
+		}
+	}
+}
+
+// Uninstall docs say the secret files named by the environment are never
+// deleted, and the saved password token is offered for deletion.
+func TestUninstallDocsSecretFiles(t *testing.T) {
+	sec := readmeSection(t, "### Uninstall")
+	for _, want := range []string{
+		"the saved password sign-in token (`~/.urwebdash/password_session_token`)",
+		"It never deletes the secret files named by `URNETWORK_API_KEY_FILE`, `URNETWORK_USER_AUTH_FILE` or `URNETWORK_PASSWORD_FILE`",
+	} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("README uninstall section missing %q", want)
 		}
 	}
 }

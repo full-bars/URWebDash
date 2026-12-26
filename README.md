@@ -74,6 +74,31 @@ While `URNETWORK_API_KEY` is set, it is visible in `docker inspect` (and to anyo
 
 `urwebdash setup` keeps an existing key file and does not prompt again. To go back to an auth code or JWT, delete the key file (`~/.urwebdash/api_key`, or `API_KEY_PATH`; in Docker `/data/.urwebdash/api_key`), remove `URNETWORK_API_KEY`, and restart. While the key file exists, `URNETWORK_AUTH_CODE` is ignored (in Docker a new code is not used at all), and a saved key wins over an existing JWT file.
 
+Instead of putting the value in the environment, point `URNETWORK_API_KEY_FILE` at a file holding the key (for example a Docker secret at `/run/secrets/urnet_key`; see [Signing in from secret files](#signing-in-from-secret-files)). The key is read straight from that file and is never copied into the data folder, exported or logged.
+
+
+### Signing in from secret files
+
+Docker Swarm secrets, Compose `secrets:`, Kubernetes secret mounts and systemd credentials keep the credential in a file. Point the dashboard at the files instead of putting values in the environment:
+
+```bash
+export URNETWORK_API_KEY_FILE=/run/secrets/urnet_key
+```
+
+Order of preference:
+
+1. `URNETWORK_API_KEY` (environment value)
+2. `URNETWORK_API_KEY_FILE` (a file holding the API key)
+3. `URNETWORK_USER_AUTH_FILE` with `URNETWORK_PASSWORD_FILE` (password sign-in)
+4. the dashboard-owned saved key file (`API_KEY_PATH`)
+5. the credential file (`JWT_PATH`, default the provider's JWT)
+
+A set secret-file variable is never ignored: a missing, unreadable or wrong file is a clear error, with no fallback to another credential. Surrounding whitespace in the files is trimmed and the API key shape is checked. The API key read from `URNETWORK_API_KEY_FILE` is used in place: it is never copied into the data folder, exported into the environment of any process, or logged. `urwebdash setup` reports the file and does not prompt or copy it, `setup --install-services` writes the three file-path variables into the units (paths only) and the service user must be able to read the files, and `uninstall` never deletes the secret files you provided.
+
+Password sign-in uses two files: `URNETWORK_USER_AUTH_FILE` holds the account email or phone, and `URNETWORK_PASSWORD_FILE` holds the password. Set both or neither; one alone is a clear error. The dashboard signs in once through `POST /auth/login-with-password`, stores only the returned session token owner-only at `~/.urwebdash/password_session_token` (mode 0600; Docker `/data/.urwebdash/password_session_token`), never the password or user name, and never writes it to `JWT_PATH` or `API_KEY_PATH`. The token lives 30 days; the dashboard signs in again only when the token is refused or near expiry, with backoff, never in a loop. There is no plain password environment variable. If the account still needs verification (a code is sent to the email or phone), the sign-in fails with a clear error until the address is verified; an account at its active session limit fails with the server's session message.
+
+A password is the most sensitive of the three credentials: it gives full account access and works on the https://ur.io website, so anyone with it can change the payout wallet, create keys and sign-in methods, or delete the account. An API key is the better choice: it can be revoked on its own at https://ur.io/app/account/api-keys without changing the password. Use a password file only when an API key is not an option, keep the files owner-only, and change the password at https://ur.io if one leaks.
+
 
 ### Updating
 
@@ -93,7 +118,7 @@ For a container started with `docker run`, pull the image, then recreate the con
 curl -fsSL https://raw.githubusercontent.com/full-bars/URWebDash/master/uninstall.sh | bash
 ```
 
-It asks before deleting data and never touches the provider's JWT in `~/.urnetwork/jwt`. It offers to delete the dashboard-owned API key file (`~/.urwebdash/api_key`); whether you keep or delete it, revoke any key you used at https://ur.io/app/account/api-keys.
+It asks before deleting data and never touches the provider's JWT in `~/.urnetwork/jwt`. It offers to delete the dashboard-owned API key file (`~/.urwebdash/api_key`); whether you keep or delete it, revoke any key you used at https://ur.io/app/account/api-keys. It also offers to delete the saved password sign-in token (`~/.urwebdash/password_session_token`); if you used password sign-in, change the password or sign out the session at https://ur.io. It never deletes the secret files named by `URNETWORK_API_KEY_FILE`, `URNETWORK_USER_AUTH_FILE` or `URNETWORK_PASSWORD_FILE`; delete those yourself.
 
 ## System services
 
@@ -111,6 +136,8 @@ This installs two units, `urwebdash-run.service` (poller) and `urwebdash-serve.s
 sudo systemctl status urwebdash-run urwebdash-serve
 sudo systemctl restart urwebdash-run urwebdash-serve
 ```
+
+For secret files with the services, pass the file-path variables to the installer, for example `sudo -E URNETWORK_API_KEY_FILE=/etc/urwebdash/urnet_key ~/.local/bin/urwebdash setup --install-services` (or `sudo URNETWORK_API_KEY_FILE=... ~/.local/bin/urwebdash setup --install-services`). The installer writes only those paths into the units as `Environment=` lines; the service user must be able to read the files. A plain `URNETWORK_API_KEY` value is not written into the units: save it first with `urwebdash setup`, or use a secret file.
 
 ## Hosting options
 
@@ -182,6 +209,66 @@ Auth options in Compose (pick one):
 1. Set `URNETWORK_API_KEY` in `.env` (create one at https://ur.io/app/account/api-keys). It is saved owner-only to `/data/.urwebdash/api_key`, so it can be removed from `.env` afterwards. Delete that saved file to switch to another option.
 2. Set `URNETWORK_AUTH_CODE` in `.env`.
 3. Uncomment the `~/.urnetwork/jwt:/host-jwt:ro` mount. The file is copied into the volume once; the host copy is never written.
+4. Use a secret file with `URNETWORK_API_KEY_FILE` (recommended for Docker secrets). With plain Compose (not Swarm) a `file:` secret is only a mounted host file at `/run/secrets/...` that is **not encrypted**: anyone who can read the host file or inspect the container mount can read the key. Only Swarm encrypts secrets: its control plane stores them encrypted and delivers them to tasks over TLS. Compose ignores `uid`, `gid` and `mode` for file secrets, so the container user must be able to read the file: the image runs as uid/gid 1000 (or `PUID`/`PGID`), so `chown 1000:1000 urnet_key && chmod 0400 urnet_key` (or `chmod 0444`), or set `PUID`/`PGID` to the file owner. An unreadable file stops the container with a clear error.
+
+```yaml
+services:
+  urwebdash:
+    image: ghcr.io/full-bars/urwebdash:latest
+    restart: unless-stopped
+    volumes:
+      - ./data:/data
+    secrets:
+      - urnet_key
+    environment:
+      - URNETWORK_API_KEY_FILE=/run/secrets/urnet_key
+    ports:
+      - "127.0.0.1:3001:3001"
+
+secrets:
+  urnet_key:
+    file: ./urnet_key   # chmod 0444 or chown 1000:1000; not encrypted with plain Compose
+```
+
+With plain `docker run`, bind-mount the key file read-only (also an unencrypted mounted host file; only Swarm encrypts secrets):
+
+```bash
+chown 1000:1000 /path/on/host/urnet_key && chmod 0400 /path/on/host/urnet_key
+docker run -d --name urwebdash \
+  -p 127.0.0.1:3001:3001 \
+  -v urwebdash-data:/data \
+  -v /path/on/host/urnet_key:/run/secrets/urnet_key:ro \
+  -e URNETWORK_API_KEY_FILE=/run/secrets/urnet_key \
+  ghcr.io/full-bars/urwebdash
+```
+
+Password sign-in in Docker uses two more secret files, set together or not at all: `URNETWORK_USER_AUTH_FILE` (the account email or phone) and `URNETWORK_PASSWORD_FILE` (the password). The dashboard signs in and saves only the session token at `/data/.urwebdash/password_session_token` (mode 0600). A password is the most sensitive credential because it gives full account access and works on the website; an API key is the better choice.
+
+```yaml
+    secrets:
+      - urnet_user
+      - urnet_password
+    environment:
+      - URNETWORK_USER_AUTH_FILE=/run/secrets/urnet_user
+      - URNETWORK_PASSWORD_FILE=/run/secrets/urnet_password
+# top level:
+secrets:
+  urnet_user:
+    file: ./urnet_user
+  urnet_password:
+    file: ./urnet_password
+```
+
+```bash
+docker run -d --name urwebdash \
+  -p 127.0.0.1:3001:3001 \
+  -v urwebdash-data:/data \
+  -v /path/on/host/urnet_user:/run/secrets/urnet_user:ro \
+  -v /path/on/host/urnet_password:/run/secrets/urnet_password:ro \
+  -e URNETWORK_USER_AUTH_FILE=/run/secrets/urnet_user \
+  -e URNETWORK_PASSWORD_FILE=/run/secrets/urnet_password \
+  ghcr.io/full-bars/urwebdash
+```
 
 All state lives in the `urwebdash-data` volume (or `./data` with Compose). Back up the data and `.env` together, neither alone is complete.
 
@@ -242,6 +329,9 @@ Environment variables:
 | `JWT_PATH` | `~/.urnetwork/jwt` | URnetwork session token file. An API key in this file also works, but only point `JWT_PATH` at a file no provider uses: the default is the provider's own token file |
 | `API_KEY_PATH` | `~/.urwebdash/api_key` | Dashboard-owned file for a long-lived API key (Docker: `/data/.urwebdash/api_key`), mode 0600. Read before `JWT_PATH` |
 | `URNETWORK_API_KEY` | *(unset)* | Optional long-lived account API key (`urn_...`) from https://ur.io/app/account/api-keys. When set it wins over the files; `urwebdash setup` or the Docker entrypoint saves it to `API_KEY_PATH` (mode 0600). Never share or commit it |
+| `URNETWORK_API_KEY_FILE` | *(unset)* | Path to a file holding a long-lived API key, for example a Docker secret at `/run/secrets/urnet_key`. Read in place: never copied into the data folder, exported or logged. A set but missing, unreadable or malformed file is an error with no fallback. The container/service user must be able to read it |
+| `URNETWORK_USER_AUTH_FILE` | *(unset)* | Path to a file holding the account email or phone for password sign-in. Set both files or neither. A password is the most sensitive credential (full account access, works on the website); an API key is the better choice |
+| `URNETWORK_PASSWORD_FILE` | *(unset)* | Path to a file holding the account password for password sign-in, only with `URNETWORK_USER_AUTH_FILE`. The dashboard stores only the returned session token (`~/.urwebdash/password_session_token`, mode 0600; Docker `/data/.urwebdash/password_session_token`) and never the password or user name |
 | `URWEBDASH_HOME` | `~/.urwebdash` | Directory for dashboard-owned state: webhook URL, spike threshold, webhook style, timezone and the payout dedup store. `STATS_DB` overrides the database path inside it |
 | `STATS_DB` | `~/.urwebdash/wallet_stats.db` | SQLite database path |
 | `DISCORD_WEBHOOK_URL` | *(unset)* | Webhook for alerts, or `~/.urwebdash/discord_webhook` file (Docker: `/data/.urwebdash/discord_webhook`). Get one: Server Settings -> Integrations -> Webhooks. Also configurable in the dashboard under 🔔 Webhook; the env var wins if both are set |
@@ -417,6 +507,7 @@ Troubleshooting:
 | Symptom | Fix |
 |---|---|
 | `read jwt: no such file or directory` | No credential at `~/.urnetwork/jwt`. Re-run the installer, paste an API key, or copy a token from your provider machine. |
+| `URNETWORK_API_KEY_FILE ... is not a readable file` | The dashboard or container user cannot read the secret file. Make it readable by that user (Docker image uid/gid 1000 or `PUID`/`PGID`; Compose ignores `uid`, `gid` and `mode` for file secrets), then restart. |
 | Empty charts | The poller fetches immediately on start. If still empty, wait for the next hour or lower `STATS_INTERVAL`. |
 | API errors after a while | JWT expired or rotated. Get a fresh one and restart. With an API key, check it still lists at https://ur.io/app/account/api-keys, replace it, and restart. |
 | Port already in use | `urwebdash serve 3002` |
