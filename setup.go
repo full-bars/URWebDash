@@ -709,9 +709,14 @@ func parseServiceEnv(body string) map[string]string {
 // existingServiceEnv returns the path settings already present in the
 // installed units, so a reinstall without the original variables keeps them.
 func existingServiceEnv() map[string]string {
+	return existingServiceEnvFrom("/etc/systemd/system")
+}
+
+// existingServiceEnvFrom reads the path settings in the units under dir.
+func existingServiceEnvFrom(dir string) map[string]string {
 	out := map[string]string{}
 	for _, name := range []string{"urwebdash-run.service", "urwebdash-serve.service"} {
-		b, err := os.ReadFile(filepath.Join("/etc/systemd/system", name))
+		b, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			continue
 		}
@@ -755,15 +760,33 @@ func setupInstallServices() {
 	if err != nil || home == "" {
 		fatal("cannot resolve home for user %q: %v", user, err)
 	}
-
-	/* a set but broken secret file is a clear error before any unit is written */
-	existing := existingServiceEnv()
-	if err := checkInstalledCredentialConfigWith(existing); err != nil {
+	if err := installServices(user, home, binPath, "/etc/systemd/system", runSystemctl); err != nil {
 		fatal("%v", err)
+	}
+}
+
+// runSystemctl runs one systemctl command with its output on the terminal.
+func runSystemctl(args ...string) error {
+	run := exec.Command("systemctl", args...)
+	run.Stdout, run.Stderr = os.Stdout, os.Stderr
+	return run.Run()
+}
+
+// installServices validates the proposed credential settings and renders the
+// units before writing anything. A broken configuration, or one that would
+// replace existing working units with no usable credential, returns before a
+// unit is written or systemd is reloaded. unitDir and runSystemctl are passed
+// in so tests can drive the whole install with temporary files.
+func installServices(user, home, binPath, unitDir string, runSystemctl func(...string) error) error {
+	/* a set but broken secret file, or a proposed credential that cannot load
+	   over working installed units, is a clear error before any unit is written */
+	existing := existingServiceEnvFrom(unitDir)
+	if err := checkProposedServiceCredential(home, existing); err != nil {
+		return err
 	}
 	envLines, err := serviceEnvLines(existing)
 	if err != nil {
-		fatal("%v", err)
+		return err
 	}
 	hasSecretFileVar := false
 	for _, line := range envLines {
@@ -780,34 +803,31 @@ func setupInstallServices() {
 		fmt.Printf("[setup] the services read the secret files as user %s; make sure %s can read them\n", user, user)
 	}
 
+	hasToken := installedCredentialWith(home, existing)
 	units := serviceUnits(user, binPath, envLines...)
 	for name, body := range units {
-		path := filepath.Join("/etc/systemd/system", name)
+		path := filepath.Join(unitDir, name)
 		if err := os.WriteFile(path, []byte(body), 0644); err != nil {
-			fatal("write %s: %v", path, err)
+			return fmt.Errorf("write %s: %w", path, err)
 		}
 		fmt.Printf("[setup] wrote %s\n", path)
 	}
 
-	run := exec.Command("systemctl", "daemon-reload")
-	run.Stdout, run.Stderr = os.Stdout, os.Stderr
-	if err := run.Run(); err != nil {
-		fatal("daemon-reload: %v", err)
+	if err := runSystemctl("daemon-reload"); err != nil {
+		return fmt.Errorf("daemon-reload: %w", err)
 	}
 
-	hasToken := installedCredentialWith(home, existing)
 	for _, args := range serviceCommands(hasToken) {
-		run = exec.Command("systemctl", args...)
-		run.Stdout, run.Stderr = os.Stdout, os.Stderr
-		if err := run.Run(); err != nil {
-			fatal("systemctl %s: %v", args[0], err)
+		if err := runSystemctl(args...); err != nil {
+			return fmt.Errorf("systemctl %s: %w", args[0], err)
 		}
 	}
 	if !hasToken {
 		fmt.Println("[setup] no token yet; units are enabled but not started")
-		return
+		return nil
 	}
 	fmt.Println("[setup] done. dashboard: http://127.0.0.1:3001")
+	return nil
 }
 
 // checkInstalledCredentialConfig validates any credential configured through
@@ -880,44 +900,88 @@ func installedCredential(home string) bool {
 	return installedCredentialWith(home, nil)
 }
 
-// installedCredentialWith follows readJWT's selection using the effective
-// service environment: a selected API key file stops before the JWT when it
-// is unreadable or malformed, an explicit API_KEY_PATH is the only saved key
-// path tried, and an empty or missing saved key falls through to the JWT.
-func installedCredentialWith(home string, preserved map[string]string) bool {
-	settings := effectiveServiceEnvSettings(preserved)
+// checkProposedServiceCredential validates the credential the rendered service
+// units would load, using the proposed effective settings, before any unit is
+// written or systemd is reloaded. A configured but broken credential is an
+// error, and a proposal that leaves no usable credential is refused when the
+// installed units already have one, so a reinstall never replaces working
+// units with a configuration that cannot sign in. A first install without a
+// token is still allowed (the units are enabled but not started).
+func checkProposedServiceCredential(home string, existing map[string]string) error {
+	if err := checkInstalledCredentialConfigWith(existing); err != nil {
+		return err
+	}
+	usable, err := serviceCredentialStatus(home, effectiveServiceEnvSettings(existing))
+	if err != nil {
+		return err
+	}
+	if usable {
+		return nil
+	}
+	if installed, _ := serviceCredentialStatus(home, preservedServiceEnvSettings(existing)); installed {
+		return errors.New("the proposed credential settings select no usable credential; keeping the existing service units (check API_KEY_PATH, URWEBDASH_HOME, the saved key file and the coordinator JWT)")
+	}
+	return nil
+}
+
+// preservedServiceEnvSettings turns the path settings read from installed
+// units into service settings by themselves, without values from this
+// process's environment: what the installed units load at their next restart.
+func preservedServiceEnvSettings(preserved map[string]string) map[string]serviceEnvSetting {
+	settings := map[string]serviceEnvSetting{}
+	for name, value := range preserved {
+		if value == "" {
+			continue
+		}
+		settings[name] = serviceEnvSetting{value: value, preserved: true}
+	}
+	return settings
+}
+
+// serviceCredentialStatus reports whether the given service settings select a
+// usable credential and returns an error when a selected credential is
+// configured but broken. It follows readJWT's selection: a secret-file
+// variable stops before the saved key, a selected API key file that is missing
+// falls through to the service user's JWT, and a malformed selected key stops
+// before the JWT. A missing credential is not an error (usable is false).
+func serviceCredentialStatus(home string, settings map[string]serviceEnvSetting) (bool, error) {
 	apiFile, err := effectiveServiceSettingResolved(settings, apiKeyFileEnv)
 	if err != nil {
-		return false
+		return false, err
 	}
 	if apiFile != "" {
-		_, readErr := readAPIKeyFileAt(apiFile)
-		return readErr == nil
+		if _, err := readAPIKeyFileAt(apiFile); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	userFile, errU := effectiveServiceSettingResolved(settings, userAuthFileEnv)
+	if errU != nil {
+		return false, errU
+	}
 	passwordFile, errP := effectiveServiceSettingResolved(settings, passwordFileEnv)
-	if errU != nil || errP != nil {
-		return false
+	if errP != nil {
+		return false, errP
 	}
 	if userFile != "" || passwordFile != "" {
 		if userFile == "" || passwordFile == "" {
-			return false
+			return false, fmt.Errorf("%s and %s must both be set, or neither", userAuthFileEnv, passwordFileEnv)
 		}
 		if _, err := readSecretValue(userAuthFileEnv, userFile); err != nil {
-			return false
+			return false, err
 		}
 		if _, err := readPasswordSecretValue(passwordFileEnv, passwordFile); err != nil {
-			return false
+			return false, err
 		}
-		return true
+		return true, nil
 	}
 	apiKeyPath, err := effectiveServiceSettingResolved(settings, "API_KEY_PATH")
 	if err != nil {
-		return false
+		return false, err
 	}
 	stateHome, err := effectiveServiceSettingResolved(settings, "URWEBDASH_HOME")
 	if err != nil {
-		return false
+		return false, err
 	}
 	keyPath := apiKeyPath
 	if keyPath == "" {
@@ -927,40 +991,47 @@ func installedCredentialWith(home string, preserved map[string]string) bool {
 			keyPath = filepath.Join(home, ".urwebdash", "api_key")
 		}
 	}
-	keyUsable := false
 	b, err := os.ReadFile(keyPath)
 	switch {
 	case err == nil:
 		if key := strings.TrimSpace(string(b)); key != "" {
 			if !validAPIKey(key) {
-				/* a malformed selected key stops runtime before the JWT */
-				return false
+				return false, fmt.Errorf("API key in %s is not valid (expected urn_ followed by 52 letters or digits)", keyPath)
 			}
-			keyUsable = true
+			return true, nil
 		}
 	case errors.Is(err, fs.ErrNotExist):
-		/* runtime falls through to the credential file */
-	default:
-		return false
-	}
-	if keyUsable {
-		return true
+	case err != nil:
+		return false, fmt.Errorf("read API key %s: %w", keyPath, err)
 	}
 	/* the credential file (JWT_PATH is not written into the units, so the
 	   service user's default provider file is the one the units read) */
 	jwtFile := filepath.Join(home, ".urnetwork", "jwt")
 	b, err = os.ReadFile(jwtFile)
-	if err != nil {
-		return false
+	switch {
+	case err == nil:
+		credential := strings.TrimSpace(string(b))
+		if credential == "" {
+			return false, nil
+		}
+		if isAPIKeyCredential(credential) && !validAPIKey(credential) {
+			return false, fmt.Errorf("API key in %s is not valid (expected urn_ followed by 52 letters or digits)", jwtFile)
+		}
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	default:
+		return false, fmt.Errorf("read jwt: %w", err)
 	}
-	credential := strings.TrimSpace(string(b))
-	if credential == "" {
-		return false
-	}
-	if isAPIKeyCredential(credential) && !validAPIKey(credential) {
-		return false
-	}
-	return true
+}
+
+// installedCredentialWith follows readJWT's selection using the effective
+// service environment: a selected API key file stops before the JWT when it
+// is unreadable or malformed, an explicit API_KEY_PATH is the only saved key
+// path tried, and an empty or missing saved key falls through to the JWT.
+func installedCredentialWith(home string, preserved map[string]string) bool {
+	usable, _ := serviceCredentialStatus(home, effectiveServiceEnvSettings(preserved))
+	return usable
 }
 
 // serviceCommands enables the units at boot, and restarts them when a token
