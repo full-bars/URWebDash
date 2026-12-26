@@ -148,7 +148,7 @@ func TestPasswordTokenFollowerRefresh(t *testing.T) {
 			t.Fatalf("calls after refresh = %d, want 1", srv.callCount())
 		}
 		/* the server refuses the token it just minted: no immediate sign-in loop */
-		f.markAuthRefused(oldToken)
+		f.markAuthRefused(newToken)
 		if got := f.get(oldToken, now.Add(10*time.Second)); got != newToken {
 			t.Fatalf("get within cooldown = %q", got)
 		}
