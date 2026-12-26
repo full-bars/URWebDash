@@ -4461,17 +4461,37 @@ function svNextDay(ms){ const d=new Date(ms); d.setDate(d.getDate()+1); return d
    to the local day the measured interval ends in, and an interval ending at
    midnight counts to the day before. Coverage is the measured span clipped to
    each day, so a long span counts only the hours it really covers in a day.
-   Day bounds come from the local calendar, so 23 and 25 hour days work. */
+   Day bounds come from the local calendar, so 23 and 25 hour days work.
+   carry/carried mark only a span crossing midnight that is clearly longer
+   than a normal poll (more than two poll spans); an ordinary poll crossing
+   midnight is not flagged and does not make the day partial. */
+function svPollSpan(ivs){
+  /* the middle measured span is the normal poll cadence; too few readings
+     fall back to the hourly default */
+  const spans=[];
+  for(const i of ivs){
+    if(i.kind!=='interval'||i.bytes==null) continue;
+    const d=i.toMillis-i.fromMillis;
+    if(d>0) spans.push(d);
+  }
+  if(spans.length<5) return 3600e3;
+  spans.sort((a,b)=>a-b);
+  return spans[Math.floor(spans.length/2)];
+}
 function svDayGroup(ivs, start, end){
+  /* a normal poll crosses midnight too, so only a span more than two polls
+     long is flagged as carrying across the boundary */
+  const longSpan=2*svPollSpan(ivs);
   let bytes=0, ms=0, n=0, carry=false, carried=false;
   for(const i of ivs){
     if(i.kind!=='interval'||i.bytes==null) continue;
     const a=Math.max(i.fromMillis,start), b=Math.min(i.toMillis,end);
     if(b>a) ms+=b-a;
+    const gap=i.toMillis-i.fromMillis>longSpan;
     if(i.toMillis>start&&i.toMillis<=end){
       bytes+=i.bytes; n++;
-      if(i.fromMillis<start) carry=true;
-    } else if(i.fromMillis>=start&&i.fromMillis<end&&i.toMillis>end) carried=true;
+      if(i.fromMillis<start&&gap) carry=true;
+    } else if(i.fromMillis>=start&&i.fromMillis<end&&i.toMillis>end&&gap) carried=true;
   }
   const len=end-start;
   return {start:start, end:end, bytes:n?bytes:null, ms:ms, hours:ms/3600e3,

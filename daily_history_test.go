@@ -62,26 +62,63 @@ assert(nextDay.bytes===null && nextDay.hours===0, 'midnight must not leak into t
 const gaps=svDayGroup([iv(L(2026,0,10,0), L(2026,0,10,6), null, 'rollover'), iv(L(2026,0,10,6), L(2026,0,10,12), 9e9, 'correction')], d0, svNextDay(d0));
 assert(gaps.bytes===null && gaps.hours===0 && gaps.whole===false, 'gaps must add neither bytes nor coverage: '+JSON.stringify(gaps));
 
-/* a span from the day before: bytes on the ending day, coverage clipped both sides */
-const cross=iv(L(2026,0,9,23), L(2026,0,10,1), 5e9);
-const before=svDayGroup([cross], L(2026,0,9), svNextDay(L(2026,0,9)));
-const after=svDayGroup([cross], d0, svNextDay(d0));
-assert(before.bytes===null && before.hours===1 && before.carry===false, 'the day a span starts in gets no bytes: '+JSON.stringify(before));
-assert(after.bytes===5e9 && after.hours===1 && after.carry===true && after.whole===false, 'the day a span ends in carries it: '+JSON.stringify(after));
+/* a normal hourly poll crossing midnight is not flagged and keeps the day
+   whole: every day of a week of such polls carries its own figure */
+const weekIvs=[];
+for(let k=-1;k<7*24;k++){
+  const from=L(2026,0,4)+k*H+37*60e3;
+  weekIvs.push(iv(from, from+H, 1e9));
+}
+const weekDays=svDayGroups(weekIvs, svDayStarts(L(2026,0,10), 7));
+assert(weekDays.every(d=>d.bytes===24e9 && d.hours===24 && d.whole===true && d.carry===false && d.carried===false),
+  'a week of hourly polls crossing midnight must not be flagged: '+JSON.stringify(weekDays[0]));
+assert(svDayTotalText(weekDays)==='7 days: 168.00 GB', 'a normal week is not partial: '+svDayTotalText(weekDays));
+assert(svDayCardSub(weekDays[0])==='whole day counted', 'normal crossing card: '+svDayCardSub(weekDays[0]));
+assert(svDhNote(weekDays[0], null)==='', 'normal crossing note: '+svDhNote(weekDays[0], null));
 
-/* a day whose last hourly span runs past midnight is whole in coverage but
-   carries a span out; the next day carries it in */
+/* a span crossing midnight at the threshold (two poll spans) is not flagged */
+const near=iv(L(2026,0,9,23), L(2026,0,10,1), 5e9);
+assert(svDayGroup([near], L(2026,0,9), svNextDay(L(2026,0,9))).carried===false, 'a two-hour cross is not flagged');
+assert(svDayGroup([near], d0, svNextDay(d0)).carry===false, 'a two-hour cross is not carried in');
+
+/* the threshold follows the poll cadence: on a fifteen-minute poller a one
+   hour span crossing midnight is clearly longer than a normal poll */
+const q=15*60e3, fast=[];
+for(let t=L(2026,0,9); t<L(2026,0,9,23)+30*60e3; t+=q) fast.push(iv(t, t+q, 1e9));
+fast.push(iv(L(2026,0,9,23)+30*60e3, L(2026,0,10)+30*60e3, 1e9));
+for(let t=L(2026,0,10)+30*60e3; t<L(2026,0,10,6); t+=q) fast.push(iv(t, t+q, 1e9));
+const fastBefore=svDayGroup(fast, L(2026,0,9), svNextDay(L(2026,0,9)));
+const fastAfter=svDayGroup(fast, L(2026,0,10), svNextDay(L(2026,0,10)));
+assert(fastBefore.carried===true && fastAfter.carry===true, 'on a 15 min cadence a one hour cross is a gap: '+JSON.stringify([fastBefore.carried, fastAfter.carry]));
+
+/* a gap from the day before: bytes on the ending day, coverage clipped both
+   sides, both days flagged */
+const gapIvs=[];
+for(let h=0;h<22;h++) gapIvs.push(iv(L(2026,0,9,h), L(2026,0,9,h)+H, 1e9));
+gapIvs.push(iv(L(2026,0,9,22), L(2026,0,10,3), 5e9));
+for(let h=3;h<24;h++) gapIvs.push(iv(L(2026,0,10,h), L(2026,0,10,h)+H, 1e9));
+const before=svDayGroup(gapIvs, L(2026,0,9), svNextDay(L(2026,0,9)));
+const after=svDayGroup(gapIvs, L(2026,0,10), svNextDay(L(2026,0,10)));
+assert(before.bytes===22e9 && before.hours===24 && before.whole===true && before.carried===true && before.carry===false, 'the day a long span starts in: '+JSON.stringify(before));
+assert(after.bytes===26e9 && after.hours===24 && after.whole===true && after.carry===true && after.carried===false, 'the day a long span ends in carries it: '+JSON.stringify(after));
+assert(svDhNote(before, null)==='a span ends the next day', 'note of the leaving day: '+svDhNote(before, null));
+assert(svDhNote(after, null)==='includes a span from the day before', 'note of the entering day: '+svDhNote(after, null));
+assert(svDayCardSub(before)==='spans two days', 'card of the leaving day: '+svDayCardSub(before));
+assert(svDayCardSub(after)==='spans two days', 'card of the entering day: '+svDayCardSub(after));
+
+/* a day whose last hourly span is a long gap running past midnight is whole
+   in coverage but carries a span out; the next day carries it in */
 const outIvs=[];
 for(let h=0;h<23;h++) outIvs.push(iv(L(2026,0,14,h), L(2026,0,14,h)+H, 1e9));
-outIvs.push(iv(L(2026,0,14,23), L(2026,0,15,1), 4e9));
+outIvs.push(iv(L(2026,0,14,23), L(2026,0,15,3), 4e9));
 const outDay=svDayGroup(outIvs, L(2026,0,14), svNextDay(L(2026,0,14)));
 const inDay=svDayGroup(outIvs, L(2026,0,15), svNextDay(L(2026,0,15)));
 assert(outDay.bytes===23e9 && outDay.hours===24 && outDay.whole===true && outDay.carried===true && outDay.carry===false, 'the day a span leaves: '+JSON.stringify(outDay));
-assert(inDay.bytes===4e9 && inDay.hours===1 && inDay.carry===true && inDay.carried===false && inDay.whole===false, 'the day a span enters: '+JSON.stringify(inDay));
+assert(inDay.bytes===4e9 && inDay.hours===3 && inDay.carry===true && inDay.carried===false && inDay.whole===false, 'the day a span enters: '+JSON.stringify(inDay));
 assert(svDhNote(outDay, null)==='a span ends the next day', 'note of the leaving day: '+svDhNote(outDay, null));
-assert(svDhNote(inDay, null)==='1.0 h counted · includes a span from the day before', 'note of the entering day: '+svDhNote(inDay, null));
+assert(svDhNote(inDay, null)==='3.0 h counted · includes a span from the day before', 'note of the entering day: '+svDhNote(inDay, null));
 assert(svDayCardSub(outDay)==='spans two days', 'card of the leaving day: '+svDayCardSub(outDay));
-assert(svDayCardSub(inDay)==='1.0 h counted · spans two days', 'card of the entering day: '+svDayCardSub(inDay));
+assert(svDayCardSub(inDay)==='3.0 h counted · spans two days', 'card of the entering day: '+svDayCardSub(inDay));
 
 /* a long span over three days is clipped per day and never split */
 const long=iv(L(2026,0,10,22), L(2026,0,12,2), 9e9);
@@ -246,7 +283,7 @@ const ivs=[];
 const fullDay=d=>{ for(let h=0;h<24;h++) ivs.push(iv(L(2026,8,d,h), L(2026,8,d,h)+H, 1e9)); };
 [1,2,3,4,7,8].forEach(fullDay);
 ivs.push(iv(L(2026,8,5,10), L(2026,8,5,13), 3e9));
-ivs.push(iv(L(2026,8,5,23), L(2026,8,6,1), 5e9));
+ivs.push(iv(L(2026,8,5,22), L(2026,8,6,2), 5e9));
 const starts=svMonthStarts('2026-09');
 const meta={firstAsOf:L(2026,8,1), latestAsOf:L(2026,8,9,12), archiveEnd:0};
 const days=svDayGroups(ivs, starts);
