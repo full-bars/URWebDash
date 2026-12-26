@@ -43,6 +43,19 @@ is_valid_api_key() {
 URNETWORK_API_KEY="$(trim "${URNETWORK_API_KEY:-}")"
 URNETWORK_AUTH_CODE="$(trim "${URNETWORK_AUTH_CODE:-}")"
 URNETWORK_API_KEY_FILE="${URNETWORK_API_KEY_FILE:-}"
+URNETWORK_USER_AUTH_FILE="${URNETWORK_USER_AUTH_FILE:-}"
+URNETWORK_PASSWORD_FILE="${URNETWORK_PASSWORD_FILE:-}"
+
+# Both password secret files or neither: one alone is a configuration error
+# even when another credential is set.
+if [ -n "$URNETWORK_USER_AUTH_FILE" ] && [ -z "$URNETWORK_PASSWORD_FILE" ]; then
+  echo "[entrypoint] URNETWORK_USER_AUTH_FILE and URNETWORK_PASSWORD_FILE must both be set, or neither" >&2
+  exit 1
+fi
+if [ -z "$URNETWORK_USER_AUTH_FILE" ] && [ -n "$URNETWORK_PASSWORD_FILE" ]; then
+  echo "[entrypoint] URNETWORK_USER_AUTH_FILE and URNETWORK_PASSWORD_FILE must both be set, or neither" >&2
+  exit 1
+fi
 
 if [ -n "$URNETWORK_API_KEY" ]; then
   # Validate the same shape the server accepts (urn_ + 52 letters/digits)
@@ -80,6 +93,26 @@ elif [ -n "$URNETWORK_API_KEY_FILE" ]; then
     echo "[entrypoint] using URNETWORK_API_KEY_FILE; another saved credential is ignored while it is set" >&2
   fi
   echo "[entrypoint] using API key from $URNETWORK_API_KEY_FILE"
+elif [ -n "$URNETWORK_USER_AUTH_FILE" ]; then
+  # Password sign-in from secret files. The files are only checked for
+  # readability here: the password is never read into the shell, printed or
+  # exported. The binary signs in and saves only the returned session token.
+  for secret_var in URNETWORK_USER_AUTH_FILE URNETWORK_PASSWORD_FILE; do
+    case "$secret_var" in
+      URNETWORK_USER_AUTH_FILE) secret_path="$URNETWORK_USER_AUTH_FILE" ;;
+      *) secret_path="$URNETWORK_PASSWORD_FILE" ;;
+    esac
+    if [ ! -f "$secret_path" ] || [ ! -r "$secret_path" ] || [ ! -s "$secret_path" ]; then
+      echo "[entrypoint] $secret_var $secret_path is not a readable non-empty file." >&2
+      echo "[entrypoint] The container user (PUID/PGID, default 1000) must be able to read the mounted secret file." >&2
+      exit 1
+    fi
+  done
+  unset secret_var secret_path
+  if [ -s "$API_KEY_FILE" ] || [ -s "$JWT" ] || [ -s /host-jwt ]; then
+    echo "[entrypoint] using the password secret files; another saved credential is ignored while they are set" >&2
+  fi
+  echo "[entrypoint] using password sign-in from URNETWORK_USER_AUTH_FILE and URNETWORK_PASSWORD_FILE"
 elif [ -s "$API_KEY_FILE" ]; then
   echo "[entrypoint] using saved API key at $API_KEY_FILE"
   if [ -n "${URNETWORK_AUTH_CODE:-}" ]; then
@@ -133,6 +166,8 @@ else
   echo "  Mount your host jwt:      -v ~/.urnetwork/jwt:/host-jwt:ro"
   echo "  Or set URNETWORK_AUTH_CODE (get one at https://ur.io)."
   echo "  Or set URNETWORK_API_KEY (create one at https://ur.io/app/account/api-keys)."
+  echo "  Or mount an API key file and set URNETWORK_API_KEY_FILE."
+  echo "  Or set URNETWORK_USER_AUTH_FILE and URNETWORK_PASSWORD_FILE."
   exit 1
 fi
 

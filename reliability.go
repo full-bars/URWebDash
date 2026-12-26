@@ -106,6 +106,7 @@ func fetchReliability(token string) (*reliabilityWindow, []byte, error) {
 		return nil, nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
+	noteAuthRefused(token, resp.StatusCode)
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		sourceTelemetry.record("rest:urnetwork", sanitizeHost(reliabilityURL), "api", dur, err, time.Now())

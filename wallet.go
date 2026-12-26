@@ -96,6 +96,7 @@ func fetchSNWallet(token string) (*snWalletEntry, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	noteAuthRefused(token, resp.StatusCode)
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != 200 {
 		herr := fmt.Errorf("sn/wallet: HTTP %d", resp.StatusCode)

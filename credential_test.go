@@ -26,29 +26,38 @@ func resetCredentialGlobals(t *testing.T) {
 	t.Helper()
 	liveToken.mu.Lock()
 	oldFirst, oldCurrent, oldRefused, oldChecked := liveToken.first, liveToken.current, liveToken.refused, liveToken.checked
+	oldPassword, oldCfg := liveToken.password, liveToken.passwordCfg
+	oldAuthRefused, oldRefreshing, oldLastSignIn := liveToken.authRefused, liveToken.refreshing, liveToken.lastSignIn
 	liveToken.mu.Unlock()
 	oldCached := cachedJWT
 	oldFetch := apiKeyIdentityFetch
 	oldClock := apiKeyNameClock
 	oldAsync := apiKeyNameAsync
 	oldBase := coordBaseURL
+	oldPasswordNow := passwordNow
 	t.Cleanup(func() {
 		liveToken.mu.Lock()
 		liveToken.first, liveToken.current, liveToken.refused, liveToken.checked = oldFirst, oldCurrent, oldRefused, oldChecked
+		liveToken.password, liveToken.passwordCfg = oldPassword, oldCfg
+		liveToken.authRefused, liveToken.refreshing, liveToken.lastSignIn = oldAuthRefused, oldRefreshing, oldLastSignIn
 		liveToken.mu.Unlock()
 		cachedJWT = oldCached
 		apiKeyIdentityFetch = oldFetch
 		apiKeyNameClock = oldClock
 		apiKeyNameAsync = oldAsync
 		coordBaseURL = oldBase
+		passwordNow = oldPasswordNow
 		apiKeyNames.mu.Lock()
 		resetAPIKeyNameLocked("")
 		apiKeyNames.mu.Unlock()
 	})
 	liveToken.mu.Lock()
 	liveToken.first, liveToken.current, liveToken.refused, liveToken.checked = "", "", "", time.Time{}
+	liveToken.password, liveToken.passwordCfg = false, passwordSecretConfig{}
+	liveToken.authRefused, liveToken.refreshing, liveToken.lastSignIn = "", false, time.Time{}
 	liveToken.mu.Unlock()
 	cachedJWT = ""
+	passwordNow = time.Now
 	apiKeyNames.mu.Lock()
 	resetAPIKeyNameLocked("")
 	apiKeyNames.mu.Unlock()

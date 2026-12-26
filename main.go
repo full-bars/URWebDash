@@ -568,6 +568,10 @@ func readJWT() (string, error) {
 	if cachedJWT != "" {
 		return cachedJWT, nil
 	}
+	passwordCfg, passwordSet, err := passwordSecretConfigFromEnv()
+	if err != nil {
+		return "", err
+	}
 	if key := strings.TrimSpace(os.Getenv("URNETWORK_API_KEY")); key != "" {
 		if !validAPIKey(key) {
 			return "", fmt.Errorf("URNETWORK_API_KEY is not a valid API key (expected urn_ followed by 52 letters or digits)")
@@ -581,6 +585,15 @@ func readJWT() (string, error) {
 	} else if set {
 		cachedJWT = key
 		liveToken.start(cachedJWT)
+		return cachedJWT, nil
+	}
+	if passwordSet {
+		token, err := passwordCredential(passwordCfg, passwordNow())
+		if err != nil {
+			return "", err
+		}
+		cachedJWT = token
+		liveToken.startPassword(cachedJWT, passwordCfg)
 		return cachedJWT, nil
 	}
 	if b, err := os.ReadFile(apiKeyPath()); err == nil {
@@ -643,6 +656,7 @@ func fetchStats(token string) (*walletStats, error) {
 		return nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
+	noteAuthRefused(token, resp.StatusCode)
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -801,6 +815,7 @@ func fetchPayouts(token string) (*accountResponse, error) {
 		return nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
+	noteAuthRefused(token, resp.StatusCode)
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -839,6 +854,7 @@ func fetchPoints(token string) ([]pointEntry, error) {
 		return nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
+	noteAuthRefused(token, resp.StatusCode)
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {

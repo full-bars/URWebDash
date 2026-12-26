@@ -32,7 +32,7 @@ func TestEntrypoint_JWTPreferenceOrder(t *testing.T) {
 
 	// Search only executable lines (skip the doc comment which mentions all).
 	lines := strings.Split(s, "\n")
-	var iExisting, iHost, iAuthCode, iAPIKey, iAPIKeyFile, iSavedKey = -1, -1, -1, -1, -1, -1
+	var iExisting, iHost, iAuthCode, iAPIKey, iAPIKeyFile, iPassword, iSavedKey = -1, -1, -1, -1, -1, -1, -1
 	for idx, ln := range lines {
 		if strings.HasPrefix(strings.TrimSpace(ln), "#") {
 			continue
@@ -42,6 +42,9 @@ func TestEntrypoint_JWTPreferenceOrder(t *testing.T) {
 		}
 		if iSavedKey == -1 && strings.Contains(ln, `elif [ -s "$API_KEY_FILE" ]`) {
 			iSavedKey = idx
+		}
+		if iPassword == -1 && strings.Contains(ln, `elif [ -n "$URNETWORK_USER_AUTH_FILE" ]`) {
+			iPassword = idx
 		}
 		if iAPIKeyFile == -1 && strings.Contains(ln, `elif [ -n "$URNETWORK_API_KEY_FILE" ]`) {
 			iAPIKeyFile = idx
@@ -57,12 +60,12 @@ func TestEntrypoint_JWTPreferenceOrder(t *testing.T) {
 		}
 	}
 
-	if iExisting == -1 || iHost == -1 || iAuthCode == -1 || iAPIKey == -1 || iAPIKeyFile == -1 || iSavedKey == -1 {
+	if iExisting == -1 || iHost == -1 || iAuthCode == -1 || iAPIKey == -1 || iAPIKeyFile == -1 || iPassword == -1 || iSavedKey == -1 {
 		t.Fatalf("entrypoint missing one of the credential source branches")
 	}
-	if !(iAPIKey < iAPIKeyFile && iAPIKeyFile < iSavedKey && iSavedKey < iExisting && iExisting < iHost && iHost < iAuthCode) {
-		t.Errorf("credential branch order wrong: api-key-env(%d) must precede api-key-file(%d) must precede saved-key(%d) must precede existing(%d) must precede host-mount(%d) must precede auth-code(%d)",
-			iAPIKey, iAPIKeyFile, iSavedKey, iExisting, iHost, iAuthCode)
+	if !(iAPIKey < iAPIKeyFile && iAPIKeyFile < iPassword && iPassword < iSavedKey && iSavedKey < iExisting && iExisting < iHost && iHost < iAuthCode) {
+		t.Errorf("credential branch order wrong: api-key-env(%d) must precede api-key-file(%d) must precede password-files(%d) must precede saved-key(%d) must precede existing(%d) must precede host-mount(%d) must precede auth-code(%d)",
+			iAPIKey, iAPIKeyFile, iPassword, iSavedKey, iExisting, iHost, iAuthCode)
 	}
 }
 
@@ -701,6 +704,223 @@ func TestEntrypointAPIKeyFile(t *testing.T) {
 		}
 		if b, _ := os.ReadFile(keyFile); string(b) != key {
 			t.Fatalf("saved key = %q, want the env key", b)
+		}
+	})
+}
+
+// Password sign-in through the two secret files: both or neither, readable and
+// non-empty; the entrypoint never reads, prints or exports the password and
+// hands off to the binary, which signs in and stores only the token. A set but
+// broken pair is a clear error with no fallback.
+func TestEntrypointPasswordFiles(t *testing.T) {
+	const userAuth = "synthetic-user@example.invalid"
+	const password = "synthetic-password-value"
+
+	makePair := func(t *testing.T, root string, userAuthVal, passwordVal string) (string, string) {
+		t.Helper()
+		u := filepath.Join(root, "secrets", "urnet_user")
+		p := filepath.Join(root, "secrets", "urnet_password")
+		if err := os.MkdirAll(filepath.Dir(u), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(u, []byte(userAuthVal), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(passwordVal), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return u, p
+	}
+
+	t.Run("valid pair proceeds without echoing or exporting secrets", func(t *testing.T) {
+		root := t.TempDir()
+		writeIDStub(t, root)
+		u, p := makePair(t, root, userAuth+"\n", password+"\n")
+		jwt := filepath.Join(root, "jwt")
+		keyFile := filepath.Join(root, "state", "api_key")
+		out, err := runEntrypointSh(t, root,
+			[]string{
+				"JWT_PATH=" + jwt,
+				"API_KEY_PATH=" + keyFile,
+				"URNETWORK_USER_AUTH_FILE=" + u,
+				"URNETWORK_PASSWORD_FILE=" + p,
+			},
+			"sh", "-c", "env")
+		if err != nil {
+			t.Fatalf("entrypoint failed: %v\n%s", err, out)
+		}
+		if strings.Contains(out, password) || strings.Contains(out, userAuth) {
+			t.Fatalf("entrypoint or child environment exposed a secret: %s", out)
+		}
+		if !strings.Contains(out, "using password sign-in") {
+			t.Fatalf("missing source message: %s", out)
+		}
+		if _, err := os.Stat(jwt); !os.IsNotExist(err) {
+			t.Fatalf("entrypoint wrote jwt %s: %v", jwt, err)
+		}
+		if _, err := os.Stat(keyFile); !os.IsNotExist(err) {
+			t.Fatalf("entrypoint wrote key file %s: %v", keyFile, err)
+		}
+	})
+
+	t.Run("beats saved key and jwt, api key file beats password files", func(t *testing.T) {
+		root := t.TempDir()
+		writeIDStub(t, root)
+		u, p := makePair(t, root, userAuth, password)
+		jwt := filepath.Join(root, "jwt")
+		if err := os.WriteFile(jwt, []byte("existing-jwt"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		keyFile := filepath.Join(root, "state", "api_key")
+		if err := os.MkdirAll(filepath.Dir(keyFile), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(keyFile, []byte("urn_"+strings.Repeat("G", 52)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runEntrypointSh(t, root,
+			[]string{
+				"JWT_PATH=" + jwt,
+				"API_KEY_PATH=" + keyFile,
+				"URNETWORK_USER_AUTH_FILE=" + u,
+				"URNETWORK_PASSWORD_FILE=" + p,
+			},
+			"true")
+		if err != nil {
+			t.Fatalf("password entrypoint failed: %v\n%s", err, out)
+		}
+		if !strings.Contains(out, "using password sign-in") || !strings.Contains(out, "another saved credential is ignored") {
+			t.Fatalf("missing password source message: %s", out)
+		}
+
+		secretKey := filepath.Join(root, "urnet_key")
+		if err := os.WriteFile(secretKey, []byte("urn_"+strings.Repeat("F", 52)+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		out, err = runEntrypointSh(t, root,
+			[]string{
+				"JWT_PATH=" + jwt,
+				"API_KEY_PATH=" + keyFile,
+				"URNETWORK_API_KEY_FILE=" + secretKey,
+				"URNETWORK_USER_AUTH_FILE=" + u,
+				"URNETWORK_PASSWORD_FILE=" + p,
+			},
+			"true")
+		if err != nil {
+			t.Fatalf("key-file entrypoint failed: %v\n%s", err, out)
+		}
+		if !strings.Contains(out, "using API key from "+secretKey) || strings.Contains(out, "using password sign-in") {
+			t.Fatalf("api key file did not win over password files: %s", out)
+		}
+	})
+
+	t.Run("one of the two is a configuration error", func(t *testing.T) {
+		for _, onlyUser := range []bool{true, false} {
+			t.Run(map[bool]string{true: "user only", false: "password only"}[onlyUser], func(t *testing.T) {
+				root := t.TempDir()
+				writeIDStub(t, root)
+				u, p := makePair(t, root, userAuth, password)
+				env := []string{
+					"JWT_PATH=" + filepath.Join(root, "jwt"),
+					"API_KEY_PATH=" + filepath.Join(root, "api_key"),
+				}
+				if onlyUser {
+					env = append(env, "URNETWORK_USER_AUTH_FILE="+u)
+				} else {
+					env = append(env, "URNETWORK_PASSWORD_FILE="+p)
+				}
+				out, err := runEntrypointSh(t, root, env, "true")
+				if err == nil {
+					t.Fatalf("entrypoint accepted a half pair: %s", out)
+				}
+				if !strings.Contains(out, "URNETWORK_USER_AUTH_FILE and URNETWORK_PASSWORD_FILE must both be set, or neither") {
+					t.Fatalf("missing pair error: %s", out)
+				}
+				if strings.Contains(out, userAuth) || strings.Contains(out, password) {
+					t.Fatalf("error exposed a secret: %s", out)
+				}
+			})
+		}
+	})
+
+	t.Run("broken files are clear errors with no fallback", func(t *testing.T) {
+		for _, c := range []struct {
+			name string
+			mod  func(t *testing.T, u, p string) (string, string, string)
+			want string
+		}{
+			{
+				name: "missing user auth file",
+				mod: func(t *testing.T, u, p string) (string, string, string) {
+					bad := filepath.Join(filepath.Dir(u), "missing_user")
+					return bad, p, "URNETWORK_USER_AUTH_FILE"
+				},
+			},
+			{
+				name: "missing password file",
+				mod: func(t *testing.T, u, p string) (string, string, string) {
+					bad := filepath.Join(filepath.Dir(p), "missing_password")
+					return u, bad, "URNETWORK_PASSWORD_FILE"
+				},
+			},
+			{
+				name: "empty password file",
+				mod: func(t *testing.T, u, p string) (string, string, string) {
+					if err := os.WriteFile(p, nil, 0600); err != nil {
+						t.Fatal(err)
+					}
+					return u, p, "URNETWORK_PASSWORD_FILE"
+				},
+			},
+			{
+				name: "directory as user auth file",
+				mod: func(t *testing.T, u, p string) (string, string, string) {
+					bad := filepath.Join(filepath.Dir(u), "user_dir")
+					if err := os.Mkdir(bad, 0700); err != nil {
+						t.Fatal(err)
+					}
+					return bad, p, "URNETWORK_USER_AUTH_FILE"
+				},
+			},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				root := t.TempDir()
+				writeIDStub(t, root)
+				u, p := makePair(t, root, userAuth, password)
+				u, p, wantVar := c.mod(t, u, p)
+				jwt := filepath.Join(root, "jwt")
+				if err := os.WriteFile(jwt, []byte("existing-jwt"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				keyFile := filepath.Join(root, "state", "api_key")
+				if err := os.MkdirAll(filepath.Dir(keyFile), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(keyFile, []byte("urn_"+strings.Repeat("G", 52)), 0600); err != nil {
+					t.Fatal(err)
+				}
+				out, err := runEntrypointSh(t, root,
+					[]string{
+						"JWT_PATH=" + jwt,
+						"API_KEY_PATH=" + keyFile,
+						"URNETWORK_USER_AUTH_FILE=" + u,
+						"URNETWORK_PASSWORD_FILE=" + p,
+						"URNETWORK_AUTH_CODE=authcode123",
+					},
+					"true")
+				if err == nil {
+					t.Fatalf("entrypoint accepted %s: %s", c.name, out)
+				}
+				if !strings.Contains(out, wantVar) || !strings.Contains(out, "not a readable non-empty file") {
+					t.Fatalf("missing clear error naming %s: %s", wantVar, out)
+				}
+				if strings.Contains(out, "using saved API key") || strings.Contains(out, "using existing JWT") || strings.Contains(out, "exchanging") {
+					t.Fatalf("fell back to another credential: %s", out)
+				}
+				if strings.Contains(out, password) || strings.Contains(out, userAuth) {
+					t.Fatalf("error exposed a secret: %s", out)
+				}
+			})
 		}
 	})
 }

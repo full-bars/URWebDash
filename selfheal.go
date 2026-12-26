@@ -152,13 +152,23 @@ func newHTTPServer(addr string, h http.Handler) *http.Server {
 
 // tokenFollower keeps the session token current. The provider and `urnetwork
 // auth` replace the token file, and a token lives 30 days, so a process that
-// keeps its first copy stops working until someone restarts it.
+// keeps its first copy stops working until someone restarts it. A token from
+// the password secret files is refreshed by signing in again instead.
 type tokenFollower struct {
 	mu      sync.Mutex
 	first   string // the token the process started with
 	current string
 	refused string
 	checked time.Time
+
+	// password mode: the token came from password sign-in, so it is refreshed
+	// by signing in again when refused or near expiry, never by following
+	// JWT_PATH.
+	password    bool
+	passwordCfg passwordSecretConfig
+	authRefused string // token the coordinator answered 401 for
+	refreshing  bool
+	lastSignIn  time.Time
 }
 
 const tokenCheckEvery = 10 * time.Second
@@ -169,6 +179,29 @@ func (f *tokenFollower) start(token string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.first, f.current, f.refused, f.checked = token, token, "", time.Now()
+	f.password, f.passwordCfg = false, passwordSecretConfig{}
+	f.authRefused, f.refreshing, f.lastSignIn = "", false, time.Time{}
+}
+
+// startPassword starts following a token obtained by password sign-in, so the
+// follower renews it by signing in again instead of reading JWT_PATH.
+func (f *tokenFollower) startPassword(token string, cfg passwordSecretConfig) {
+	f.start(token)
+	f.mu.Lock()
+	f.password, f.passwordCfg = true, cfg
+	f.mu.Unlock()
+}
+
+// markAuthRefused records that the coordinator answered 401 for the token the
+// caller was given. In password mode the next use signs in again, subject to
+// the backoff.
+func (f *tokenFollower) markAuthRefused(token string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.password || token == "" || token != f.first {
+		return
+	}
+	f.authRefused = f.current
 }
 
 // bearerToken returns the token to send for the one the caller was given at
@@ -179,15 +212,20 @@ func bearerToken(token string) string { return liveToken.get(token, time.Now()) 
 
 func (f *tokenFollower) get(token string, now time.Time) string {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if token == "" || token != f.first {
+		f.mu.Unlock()
 		return token
 	}
 	/* a long-lived API key is not replaced under a running process: its file
 	   is separate from the rotated JWT, so do not follow the JWT file for it */
 	if isAPIKeyCredential(token) {
+		f.mu.Unlock()
 		return token
 	}
+	if f.password {
+		return f.getPasswordLocked(now)
+	}
+	defer f.mu.Unlock()
 	if now.Sub(f.checked) < tokenCheckEvery {
 		return f.current
 	}
@@ -206,6 +244,52 @@ func (f *tokenFollower) get(token string, now time.Time) string {
 	f.current, f.refused = got, ""
 	fmt.Println("[auth] the token file changed, using the new token")
 	return f.current
+}
+
+// getPasswordLocked renews a password sign-in token when it was refused or is
+// near expiry. The caller holds f.mu; the lock is released before returning.
+// Only one refresh runs at a time, and a failed or too-soon attempt waits
+// (passwordRefreshToken enforces the backoff).
+func (f *tokenFollower) getPasswordLocked(now time.Time) string {
+	if f.refreshing {
+		cur := f.current
+		f.mu.Unlock()
+		return cur
+	}
+	refused := f.authRefused != "" && f.authRefused == f.current
+	if !refused && !passwordTokenNearExpiry(f.current, now) {
+		cur := f.current
+		f.mu.Unlock()
+		return cur
+	}
+	f.refreshing = true
+	cfg := f.passwordCfg
+	lastSignIn := f.lastSignIn
+	f.mu.Unlock()
+
+	newToken, err := passwordRefreshToken(cfg, now, lastSignIn)
+
+	f.mu.Lock()
+	f.refreshing = false
+	if err == nil && newToken != "" {
+		f.current = newToken
+		f.authRefused = ""
+		f.lastSignIn = now
+		fmt.Println("[auth] password sign-in refreshed the session token")
+	} else if err != nil {
+		fmt.Printf("[auth] password sign-in failed: %v\n", err)
+	}
+	cur := f.current
+	f.mu.Unlock()
+	return cur
+}
+
+// noteAuthRefused tells the token follower when the coordinator answered 401,
+// so a password sign-in token is renewed on next use (with backoff).
+func noteAuthRefused(token string, status int) {
+	if status == http.StatusUnauthorized {
+		liveToken.markAuthRefused(token)
+	}
 }
 
 func signature(token string) string {

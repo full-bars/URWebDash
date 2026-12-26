@@ -450,6 +450,7 @@ func fetchJSON(rawURL, token string, out interface{}) error {
 		return err
 	}
 	defer resp.Body.Close()
+	noteAuthRefused(token, resp.StatusCode)
 	if resp.StatusCode != http.StatusOK {
 		herr := fmt.Errorf("GET %s: %s", rawURL, resp.Status)
 		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
