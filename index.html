@@ -780,6 +780,37 @@ details.legacy-hist[open]>summary{color:var(--text)}
 .srvd .srvd-bar{height:6px;border-radius:3px;background:var(--text);opacity:.55;min-width:1px}
 .srvd .srvd-grid{display:grid;grid-template-columns:2fr 1fr;gap:18px}
 @media(max-width:820px){.srvd .srvd-grid{grid-template-columns:1fr}}
+/* Daily history: the controls row above the day cards and the month dialog. */
+.srvd .srvd-dhrow{display:flex;align-items:center;justify-content:space-between;gap:6px 10px;flex-wrap:wrap;margin:4px 0 6px}
+.srvd .srvd-dhctl{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
+.srvd .srvd-dhtotal{font-size:12px;color:var(--muted);white-space:nowrap;margin-right:2px}
+dialog.svdh{width:min(520px,96vw);max-width:96vw;max-height:92dvh;margin:auto;padding:0;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);color:var(--text);overflow:auto}
+dialog.svdh::backdrop{background:rgba(0,0,0,.6)}
+body:has(dialog.svdh[open]){overflow:hidden}
+.svdh-wrap{padding:16px 18px}
+.svdh-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.svdh-head h2{margin:0;font-size:17px;color:var(--head)}
+.svdh-nav{display:flex;align-items:center;justify-content:center;gap:10px;margin:10px 0}
+.svdh-month{min-width:150px;text-align:center;color:var(--head)}
+.svdh-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+.svdh-wd{font-size:11px;color:var(--muted);padding:2px 0}
+.svdh-pad{min-height:1px}
+.svdh-day{position:relative;min-height:46px;padding:0;overflow:hidden;border:1px solid var(--line);border-radius:calc(var(--radius) * .5);background:var(--panel2);color:var(--text);font:inherit;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.svdh-day:hover{border-color:var(--faint)}
+.svdh-day:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.svdh-day[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+.svdh-bar{position:absolute;left:14%;right:14%;bottom:0;background:var(--accent);opacity:.45;border-radius:2px 2px 0 0;pointer-events:none}
+.svdh-day[aria-pressed=true] .svdh-bar{background:var(--badge);opacity:.6}
+.svdh-day>span{position:relative;z-index:1}
+.svdh-day.svdh-future{border-color:transparent;background:transparent;color:var(--faint);cursor:default}
+.svdh-day.svdh-future:hover{border-color:transparent}
+.svdh-state{grid-column:1/-1;color:var(--muted);font-size:12px;padding:20px 0}
+.svdh-info{background:var(--panel2);border-radius:calc(var(--radius) * .6);padding:10px 12px;margin-top:10px;min-height:60px}
+.svdh-info .svdh-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.svdh-info strong{color:var(--head)}
+.svdh-info b{font-size:17px;color:var(--head)}
+.svdh-info small{display:block;color:var(--muted);font-size:12px;margin-top:4px}
+@media (max-width:600px){.svdh-wrap{padding:12px}.svdh-grid{gap:3px}.svdh-day{min-height:42px}.svdh-head h2{font-size:16px}}
 .rel-card{margin:14px 0}
 .rel-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-bottom:10px}
 .rel-title{font-size:15px;color:var(--head);font-weight:600}
@@ -1531,6 +1562,15 @@ const SN25_SYMBOL="\u200e\u05D0"; // LRM keeps the symbol after numbers in left-
     <a id="update-notes" target="_blank" rel="noopener noreferrer">Release notes</a>
   </div>
 </div>
+
+<dialog id="svdh-dialog" class="svdh" aria-labelledby="svdh-title" onclick="svDhBackdrop(event)" onclose="svDhClosed()">
+  <div class="svdh-wrap">
+    <div class="svdh-head"><h2 id="svdh-title">Daily history</h2><button id="svdh-close" class="btn btn-sm" type="button" onclick="svDhClose()">Close</button></div>
+    <div class="svdh-nav"><button id="svdh-prev" class="btn btn-sm" type="button" aria-label="Previous month" onclick="svDhStep(-1)">‹</button><b id="svdh-month" class="svdh-month"></b><button id="svdh-next" class="btn btn-sm" type="button" aria-label="Next month" onclick="svDhStep(1)">›</button></div>
+    <div id="svdh-grid" class="svdh-grid" role="group" aria-label="Days" onkeydown="svDhGridKey(event)"></div>
+    <div id="svdh-info" class="svdh-info" aria-live="polite"></div>
+  </div>
+</dialog>
 
 <script>
 function updateShouldShow(data,dismissed){
@@ -4413,28 +4453,390 @@ function tpHour(h){
   return clockFormat(d,is12?'en-US':'en-GB',{timeZone:'UTC',hour:is12?'numeric':'2-digit',minute:'2-digit'},is12?'12h':'24h').replace(/[\u202f\u00a0]/g,' ');
 }
 function svTz(){ try{ return new Intl.DateTimeFormat(undefined,{timeZoneName:'short'}).formatToParts(new Date()).find(p=>p.type==='timeZoneName').value; }catch(e){ return 'local'; } }
-function svDayStart(ms){ const d=new Date(ms); d.setHours(0,0,0,0); return d.getTime(); }
-function svNextDay(ms){ const d=new Date(ms); d.setDate(d.getDate()+1); return d.getTime(); }
+function svDayStart(ms){ const d=new Date(ms); return new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime(); }
+function svAddDays(ms, days){ const d=new Date(ms); return new Date(d.getFullYear(),d.getMonth(),d.getDate()+days).getTime(); }
+function svNextDay(ms){ return svAddDays(ms,1); }
 
-/* Bytes per local calendar day, summed from the measured intervals whose as-of
-   end falls in the day. A day the server has not covered completely says how
-   many hours were counted. */
-function svDays(ivs){
-  if(!ivs.length) return [];
-  const newest=ivs[ivs.length-1].toMillis;
+/* ---- daily history ---- */
+/* One date grouping helper for the cards and the calendar. Bytes are credited
+   to the local day the measured interval ends in, and an interval ending at
+   midnight counts to the day before. Coverage is the measured span clipped to
+   each day, so a long span counts only the hours it really covers in a day.
+   Day bounds come from the local calendar, so 23 and 25 hour days work.
+   carry/carried mark only a span crossing midnight that is clearly longer
+   than a normal poll (more than two poll spans); an ordinary poll crossing
+   midnight is not flagged and does not make the day partial. */
+function svPollSpan(ivs){
+  /* the middle measured span is the normal poll cadence; too few readings
+     fall back to the hourly default */
+  const spans=[];
+  for(const i of ivs){
+    if(i.kind!=='interval'||i.bytes==null) continue;
+    const d=i.toMillis-i.fromMillis;
+    if(d>0) spans.push(d);
+  }
+  if(spans.length<5) return 3600e3;
+  spans.sort((a,b)=>a-b);
+  return spans[Math.floor(spans.length/2)];
+}
+function svDayGroup(ivs, start, end){
+  /* a normal poll crosses midnight too, so only a span more than two polls
+     long is flagged as carrying across the boundary */
+  const longSpan=2*svPollSpan(ivs);
+  let bytes=0, ms=0, n=0, carry=false, carried=false;
+  for(const i of ivs){
+    if(i.kind!=='interval'||i.bytes==null) continue;
+    const a=Math.max(i.fromMillis,start), b=Math.min(i.toMillis,end);
+    if(b>a) ms+=b-a;
+    const gap=i.toMillis-i.fromMillis>longSpan;
+    if(i.toMillis>start&&i.toMillis<=end){
+      bytes+=i.bytes; n++;
+      if(i.fromMillis<start&&gap) carry=true;
+    } else if(i.fromMillis>=start&&i.fromMillis<end&&i.toMillis>end&&gap) carried=true;
+  }
+  const len=end-start;
+  return {start:start, end:end, bytes:n?bytes:null, ms:ms, hours:ms/3600e3,
+          lenHours:len/3600e3, whole:ms>=len-1800e3, carry:carry, carried:carried};
+}
+function svDayGroups(ivs, starts){ return starts.map(s=>svDayGroup(ivs, s, svNextDay(s))); }
+function svDayStarts(newest, count){
   const out=[];
-  let start=svDayStart(newest);
-  for(let d=0; d<7; d++){
-    const end=svNextDay(start);
-    let bytes=0, counted=0, n=0;
-    ivs.forEach(i=>{
-      if(i.kind==='interval'&&i.bytes!=null&&i.toMillis>start&&i.toMillis<=end){ bytes+=i.bytes; counted+=i.toMillis-i.fromMillis; n++; }
-    });
-    out.push({start:start, today:d===0, bytes:n?bytes:null, hours:counted/3600e3});
-    const prev=new Date(start); prev.setDate(prev.getDate()-1); start=prev.getTime();
+  let s=newest;
+  for(let d=0; d<count; d++){
+    out.push(s);
+    s=svAddDays(s,-1);
   }
   return out;
 }
+function svMonthKey(ms){ const d=new Date(ms); return d.getFullYear()+'-'+SV_P(d.getMonth()+1); }
+function svMonthStart(key){ const p=key.split('-'); return new Date(+p[0],+p[1]-1,1).getTime(); }
+function svMonthEnd(key){ const p=key.split('-'); return new Date(+p[0],+p[1],1).getTime(); }
+function svMonthPrev(key){ const p=key.split('-'); const d=new Date(+p[0],+p[1]-2,1); return d.getFullYear()+'-'+SV_P(d.getMonth()+1); }
+function svMonthNext(key){ const p=key.split('-'); const d=new Date(+p[0],+p[1],1); return d.getFullYear()+'-'+SV_P(d.getMonth()+1); }
+function svMonthStarts(key){
+  const out=[], end=svMonthEnd(key);
+  for(let t=svMonthStart(key); t<end; t=svNextDay(t)) out.push(t);
+  return out;
+}
+
+/* Readings for months the 15-day payload does not cover, loaded one local month
+   at a time from /api/served/days. Past months stay cached; a month that
+   overlaps the payload is dropped when the newest reading moves. */
+var svDhCache={}, svDhPending={}, svDhFailed={};
+var svDhState={open:false, sel:0, month:'', days:[], focusSel:false};
+
+function svDhPayload(){
+  const S=D&&D.served, ivs=(S&&S.intervals)||[];
+  if(!ivs.length) return null;
+  const last=ivs[ivs.length-1];
+  const latest=(S.block&&S.block.asOfMillis)||last.toMillis;
+  return {intervals:ivs, from:ivs[0].fromMillis, firstAsOf:0, latestAsOf:latest, archiveEnd:0};
+}
+function svDhMeta(data){
+  return {firstAsOf:(data&&data.firstAsOf)||0, latestAsOf:(data&&data.latestAsOf)||0, archiveEnd:(data&&data.archiveEnd)||0};
+}
+function svDhFetchMonth(key){
+  if(svDhPending[key]) return;
+  svDhPending[key]=true;
+  const url='/api/served/days?start='+svMonthStart(key)+'&end='+svMonthEnd(key);
+  fetch(url,{cache:'no-store'})
+    .then(r=>r.ok?r.json():null)
+    .then(d=>{
+      delete svDhPending[key];
+      if(d&&Array.isArray(d.intervals)){ svDhCache[key]=d; delete svDhFailed[key]; }
+      else svDhFailed[key]=true;
+      svDhRefresh();
+    })
+    .catch(()=>{ delete svDhPending[key]; svDhFailed[key]=true; svDhRefresh(); });
+}
+function svDhMonthData(key){
+  if(svDhFailed[key]) return {ok:false, failed:true};
+  const P=svDhPayload();
+  if(P&&svMonthStart(key)>=P.from) return {ok:true, data:P};
+  if(svDhCache[key]) return {ok:true, data:svDhCache[key]};
+  svDhFetchMonth(key);
+  return {ok:false, loading:true};
+}
+/* Every month the given days touch, merged with an interval that sits on a
+   month edge counted once. */
+function svDhMonthsFor(starts){
+  const keys=[];
+  for(const s of starts){ const k=svMonthKey(s); if(keys.indexOf(k)<0) keys.push(k); }
+  const meta={firstAsOf:0, latestAsOf:0, archiveEnd:0}, ivs=[], seen={};
+  let loading=false, failed=false;
+  for(const k of keys){
+    const r=svDhMonthData(k);
+    if(!r.ok){ if(r.failed) failed=true; else loading=true; continue; }
+    const m=svDhMeta(r.data);
+    if(m.firstAsOf&&(!meta.firstAsOf||m.firstAsOf<meta.firstAsOf)) meta.firstAsOf=m.firstAsOf;
+    if(m.latestAsOf>meta.latestAsOf) meta.latestAsOf=m.latestAsOf;
+    if(m.archiveEnd>meta.archiveEnd) meta.archiveEnd=m.archiveEnd;
+    for(const i of (r.data.intervals||[])){
+      const id=i.fromMillis+':'+i.toMillis+':'+i.kind;
+      if(seen[id]) continue;
+      seen[id]=1; ivs.push(i);
+    }
+  }
+  if(loading) return {loading:true};
+  if(failed) return {failed:true};
+  ivs.sort((a,b)=>a.fromMillis-b.fromMillis||a.toMillis-b.toMillis);
+  return {intervals:ivs, meta:meta};
+}
+function svDhRefresh(){
+  if(typeof svFill==='function') svFill();
+  svDhRender();
+}
+function svDhTrim(){
+  const P=svDhPayload(); if(!P) return;
+  for(const k in svDhCache){ if(svMonthEnd(k)>P.from) delete svDhCache[k]; }
+  for(const k in svDhFailed){ if(svMonthEnd(k)>P.from) delete svDhFailed[k]; }
+}
+function svDhAfterFill(){
+  const S=D&&D.served, asOf=(S&&S.block&&S.block.asOfMillis)||0;
+  if(window.__srvdDhAsOf!==asOf){ window.__srvdDhAsOf=asOf; svDhTrim(); }
+  if(svDhState.open) svDhRender();
+}
+
+/* The seven local days the cards show at the current paging position. The
+   newest page ends at the newest measured day; each page back moves seven
+   local days. A page the 15-day payload covers is read from it; an older page
+   loads its months from /api/served/days. */
+function svDays(ivs){
+  if(!ivs||!ivs.length) return [];
+  const page=window.__srvdPage||0;
+  const newest=ivs[ivs.length-1].toMillis;
+  let endDay=svDayStart(newest);
+  if(page>0) endDay=svAddDays(endDay,-7*page);
+  const starts=svDayStarts(endDay,7);
+  const P=svDhPayload();
+  let src;
+  if(P&&starts[starts.length-1]>=P.from){
+    src={intervals:ivs, meta:{firstAsOf:0, latestAsOf:P.latestAsOf, archiveEnd:0}};
+  } else {
+    src=svDhMonthsFor(starts);
+  }
+  if(src.loading||src.failed){
+    const out=svDayGroups([], starts);
+    out.forEach(d=>{ d.today=d.start===endDay; d.loading=!!src.loading; d.failed=!!src.failed; });
+    out.canOlder=true;
+    return out;
+  }
+  const out=svDayGroups(src.intervals, starts);
+  out.forEach((d,i)=>{ d.today=i===0; });
+  const meta=src.meta||{};
+  out.canOlder=!(meta.firstAsOf&&out[out.length-1].start<=svDayStart(meta.firstAsOf));
+  return out;
+}
+
+/* The total of exactly the seven cards shown, naming a partial day or a day
+   with no figure in a few words. */
+function svDayTotalText(days){
+  const have=days.filter(d=>d.bytes!=null);
+  const sum=have.reduce((s,d)=>s+d.bytes,0);
+  const partial=have.some(d=>!d.whole||d.carry||d.carried);
+  let t=(have.length===days.length?days.length:have.length+' of '+days.length)+' days: '+(have.length?svBytes(sum):'—');
+  if(partial) t+=' · partial';
+  return t;
+}
+
+/* The row above the day cards: the label, the total of the cards shown, the
+   week arrows, Latest after paging back, and Daily history. */
+function svDaysRowHTML(days, tz){
+  const label='<span class="srvd-k">Per day ('+tz+', by the time the server counted it)</span>';
+  if(!days||!days.length) return '<div class="srvd-dhrow">'+label+'</div>';
+  const page=window.__srvdPage||0;
+  const waiting=days.some(d=>d.loading||d.failed);
+  const total=waiting?'':'<span class="srvd-dhtotal" data-sv="daytotal">'+svDayTotalText(days)+'</span>';
+  const older='<button type="button" class="btn btn-sm" data-sv="day-older" aria-label="Older week" onclick="svOlder()"'+(days.canOlder?'':' disabled')+'>\u2039</button>';
+  const newer='<button type="button" class="btn btn-sm" data-sv="day-newer" aria-label="Newer week" onclick="svNewer()"'+(page>0?'':' disabled')+'>\u203a</button>';
+  const latest=page>0?'<button type="button" class="btn btn-sm" data-sv="day-latest" onclick="svLatest()">Latest</button>':'';
+  const history='<button type="button" class="btn btn-sm primary" data-sv="day-history" onclick="svDhOpen()">Daily history</button>';
+  return '<div class="srvd-dhrow">'+label+'<span class="srvd-dhctl">'+total+older+newer+latest+history+'</span></div>';
+}
+
+/* ---- daily history: paging and the month dialog ---- */
+function svOlder(){ window.__srvdPage=(window.__srvdPage||0)+1; svFill(); svDhKeepPagerFocus('day-older'); }
+function svNewer(){ const p=window.__srvdPage||0; if(p<=0) return; window.__srvdPage=p-1; svFill(); svDhKeepPagerFocus('day-newer'); }
+function svLatest(){ if(!(window.__srvdPage||0)) return; window.__srvdPage=0; svFill(); svDhKeepPagerFocus('day-latest'); }
+function svDhKeepPagerFocus(id){
+  if(typeof document==='undefined'||!document.querySelector) return;
+  const find=k=>document.querySelector('[data-sv="'+k+'"]');
+  const cur=find(id);
+  const order=id==='day-latest'?['day-older','day-newer','day-history']:['day-newer','day-older','day-history'];
+  const target=(cur&&!cur.disabled)?cur:order.map(find).find(b=>b&&!b.disabled);
+  if(target&&target.focus){ try{ target.focus({preventScroll:true}); }catch(_){ target.focus(); } }
+}
+function svDhDayLabel(ms){ return new Date(ms).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'}); }
+/* A short note only when a day's figure is partial or uncertain. */
+function svDhNote(d, meta){
+  if(d.bytes==null){
+    if(d.ms>0) return 'included in a later day';
+    if(meta&&meta.archiveEnd&&d.end<=meta.archiveEnd) return 'old counters only';
+    if(meta&&meta.firstAsOf&&d.end<=meta.firstAsOf) return 'before the first reading';
+    if(meta&&meta.latestAsOf&&d.start>meta.latestAsOf) return 'after the last reading';
+    return 'no readings';
+  }
+  const parts=[];
+  if(d.ms<d.lenHours*3600e3-1800e3) parts.push(d.hours.toFixed(1)+' h counted');
+  if(d.carry) parts.push('includes a span from the day before');
+  if(d.carried) parts.push('a span ends the next day');
+  return parts.join(' · ');
+}
+/* The card under a day says the same in a few words. */
+function svDayCardSub(d){
+  if(d.loading) return 'Loading…';
+  if(d.failed) return 'Load failed';
+  if(d.bytes==null) return 'no samples';
+  const short=d.ms<d.lenHours*3600e3-1800e3;
+  if(!short&&!d.carry&&!d.carried) return 'whole day counted';
+  const parts=[];
+  if(short) parts.push(d.hours.toFixed(1)+' h counted');
+  if(d.carry||d.carried) parts.push('spans two days');
+  return parts.join(' · ');
+}
+function svDhGridHTML(days, sel, meta){
+  const wd=['Su','Mo','Tu','We','Th','Fr','Sa'];
+  let h=wd.map(x=>'<span class="svdh-wd" aria-hidden="true">'+x+'</span>').join('');
+  const pad=new Date(days[0].start).getDay();
+  for(let i=0;i<pad;i++) h+='<span class="svdh-pad" aria-hidden="true"></span>';
+  const max=days.reduce((m,d)=>Math.max(m,d.bytes==null?0:d.bytes),0);
+  for(const d of days){
+    const n=new Date(d.start).getDate();
+    if(d.future){ h+='<span class="svdh-day svdh-future" aria-hidden="true">'+n+'</span>'; continue; }
+    const val=d.bytes==null?'no figure':svBytes(d.bytes);
+    const note=svDhNote(d,meta);
+    const aria=svDhDayLabel(d.start)+', '+val+(note?', '+note:'');
+    const pct=d.bytes!=null&&max>0?Math.max(6,Math.min(100,Math.round(d.bytes/max*100))):0;
+    const bar=pct?'<i class="svdh-bar" style="height:'+pct+'%" aria-hidden="true"></i>':'';
+    h+='<button type="button" class="svdh-day" data-sv="dh-'+d.start+'" data-day="'+d.start+'" aria-label="'+aria+'" aria-pressed="'+(d.start===sel?'true':'false')+'" onclick="svDhPick('+d.start+')">'+bar+'<span>'+n+'</span></button>';
+  }
+  return h;
+}
+function svDhInfoHTML(days, sel, meta){
+  const d=days.find(x=>x.start===sel);
+  if(!d) return '';
+  const note=svDhNote(d,meta);
+  return '<div class="svdh-row"><strong>'+svDhDayLabel(d.start)+'</strong><b>'+(d.bytes==null?'—':svBytes(d.bytes))+'</b></div>'+(note?'<small>'+note+'</small>':'');
+}
+function svDhFocusSel(){
+  if(typeof document==='undefined'||!document.querySelector) return false;
+  const b=document.querySelector('#svdh-grid [data-sv="dh-'+svDhState.sel+'"]');
+  if(!b||!b.focus) return false;
+  try{ b.focus({preventScroll:true}); }catch(_){ try{ b.focus(); }catch(_){ return false; } }
+  return true;
+}
+function svDhRender(){
+  if(typeof document==='undefined'||!document.getElementById) return;
+  const grid=document.getElementById('svdh-grid'), info=document.getElementById('svdh-info');
+  if(!grid||!info) return;
+  const today=svDayStart(Date.now()), curKey=svMonthKey(today);
+  const key=svDhState.month||curKey;
+  const mStart=svMonthStart(key), mEnd=svMonthEnd(key);
+  const monthEl=document.getElementById('svdh-month');
+  if(monthEl) monthEl.textContent=new Date(mStart).toLocaleDateString(undefined,{month:'long',year:'numeric'});
+  const r=svDhMonthData(key);
+  let prevOff=false;
+  if(r.ok){
+    const meta=svDhMeta(r.data);
+    const days=svDayGroups(r.data.intervals||[], svMonthStarts(key));
+    days.forEach(d=>{ d.today=d.start===today; d.future=d.start>today; });
+    svDhState.days=days;
+    if(!(svDhState.sel>=mStart&&svDhState.sel<mEnd&&svDhState.sel<=today)){
+      const p=key.split('-'), want=new Date(svDhState.sel||today).getDate();
+      const dim=new Date(+p[0],+p[1],0).getDate();
+      let sel=new Date(+p[0],+p[1]-1,Math.min(want,dim)).getTime();
+      if(sel>today) sel=today;
+      if(sel<mStart) sel=mStart;
+      svDhState.sel=sel;
+    }
+    setHTML(grid, svDhGridHTML(days, svDhState.sel, meta));
+    setHTML(info, svDhInfoHTML(days, svDhState.sel, meta));
+    prevOff=!!(meta.firstAsOf&&svMonthEnd(svMonthPrev(key))<=meta.firstAsOf);
+    if(svDhState.focusSel){ svDhFocusSel(); svDhState.focusSel=false; }
+  } else {
+    svDhState.days=[];
+    setHTML(grid, '<div class="svdh-state">'+(r.failed?'Load failed':'Loading…')+'</div>');
+    setHTML(info, '');
+  }
+  const prev=document.getElementById('svdh-prev'), next=document.getElementById('svdh-next');
+  if(prev) prev.disabled=prevOff;
+  if(next) next.disabled=key>=curKey;
+}
+function svDhOpen(){
+  if(typeof document==='undefined'||!document.getElementById) return;
+  const dlg=document.getElementById('svdh-dialog');
+  if(!dlg||dlg.open) return;
+  const S=D&&D.served, ivs=(S&&S.intervals)||[];
+  const newest=ivs.length?ivs[ivs.length-1].toMillis:(S&&S.block?S.block.asOfMillis:Date.now());
+  const page=window.__srvdPage||0;
+  svDhState.sel=svAddDays(svDayStart(newest),-7*page);
+  svDhState.month=svMonthKey(svDhState.sel);
+  svDhState.open=true; svDhState.focusSel=true;
+  delete svDhFailed[svDhState.month];
+  if(typeof dlg.showModal==='function'){ try{ if(!dlg.open) dlg.showModal(); }catch(_){ dlg.setAttribute('open',''); } }
+  else dlg.setAttribute('open','');
+  svDhRender();
+}
+function svDhClose(){
+  if(typeof document==='undefined'||!document.getElementById) return;
+  const dlg=document.getElementById('svdh-dialog');
+  if(!dlg) return;
+  if(typeof dlg.close==='function'&&dlg.open){ dlg.close(); return; }
+  dlg.removeAttribute('open');
+  svDhClosed();
+}
+function svDhClosed(){
+  svDhState.open=false;
+  if(typeof document==='undefined'||!document.querySelector) return;
+  const b=document.querySelector('[data-sv="day-history"]');
+  if(b&&b.focus){ try{ b.focus({preventScroll:true}); }catch(_){ } }
+}
+function svDhBackdrop(e){
+  const dlg=e&&e.currentTarget;
+  if(dlg&&e.target===dlg) svDhClose();
+}
+function svDhStep(step){
+  if(typeof document==='undefined'||!document.getElementById) return;
+  const cur=svDhState.month||svMonthKey(Date.now());
+  const nowKey=svMonthKey(svDayStart(Date.now()));
+  if(step>0&&cur>=nowKey) return;
+  const next=step<0?svMonthPrev(cur):svMonthNext(cur);
+  svDhState.month=next;
+  delete svDhFailed[next];
+  svDhRender();
+  const btn=document.getElementById(step<0?'svdh-prev':'svdh-next');
+  if(btn&&btn.disabled){
+    const other=document.getElementById(step<0?'svdh-next':'svdh-prev');
+    const target=(other&&!other.disabled)?other:document.getElementById('svdh-close');
+    if(target&&target.focus){ try{ target.focus({preventScroll:true}); }catch(_){ target.focus(); } }
+  }
+}
+function svDhPick(ms){
+  svDhState.sel=ms;
+  svDhState.focusSel=false;
+  svDhRender();
+  if(typeof document!=='undefined'&&document.querySelector){
+    const b=document.querySelector('#svdh-grid [data-sv="dh-'+ms+'"]');
+    if(b&&b.focus){ try{ b.focus({preventScroll:true}); }catch(_){ } }
+  }
+}
+function svDhGridKey(e){
+  const step={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7}[e&&e.key];
+  if(!step) return;
+  const btn=e.target&&e.target.closest?e.target.closest('button[data-day]'):null;
+  if(!btn) return;
+  const cur=+btn.getAttribute('data-day');
+  const days=svDhState.days||[];
+  let i=-1;
+  for(let j=0;j<days.length;j++){ if(days[j].start===cur){ i=j; break; } }
+  if(i<0) return;
+  e.preventDefault();
+  const n=i+step;
+  if(n<0||n>=days.length||days[n].future) return;
+  const b=document.querySelector('#svdh-grid [data-sv="dh-'+days[n].start+'"]');
+  if(b&&b.focus){ try{ b.focus({preventScroll:true}); }catch(_){ b.focus(); } }
+}
+/* ---- end daily history ---- */
 
 /* Transfer rate: one bar per measured interval, height is bytes per second.
    Plain elements, so the text stays one size whatever the window width. */
@@ -4711,7 +5113,7 @@ function servedPanelHTML(D,withCards){
   const dayCards=days.map((d,i)=>{
     const dt=new Date(d.start);
     const label=dt.toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'})+(d.today?' · latest':'');
-    const sub=d.bytes==null?'no samples':(d.hours>=23.5?'whole day counted':d.hours.toFixed(1)+' h counted');
+    const sub=svDayCardSub(d);
     return '<div class="srvd-card"><div class="srvd-k">'+label+'</div><div class="srvd-v" data-sv="day'+i+'">'+(d.bytes==null?'—':'+'+svBytes(d.bytes))+'</div><div class="srvd-s">'+sub+'</div></div>';
   }).join('');
   const displayed=ivs.slice(-24).reverse();
@@ -4737,7 +5139,7 @@ function servedPanelHTML(D,withCards){
   const btn=(w,t)=>'<button class="btn btn-sm'+(win===w?' active':'')+'" onclick="svSetWin(\''+w+'\')">'+t+'</button>';
   return '<section class="srvd">'+head+'<div class="srvd-sub">Counted through '+svTime(b.asOfMillis)+' '+tz+' ('+svAgo(b.asOfMillis)+'). The server reports served bytes with a delay, so the newest figure is not live.</div>'+
     (withCards?'<div class="srvd-cards">'+cards+'</div>':'')+
-    '<div class="srvd-k" style="margin:4px 0 6px">Per day ('+tz+', by the time the server counted it)</div><div class="srvd-days">'+dayCards+'</div>'+
+    svDaysRowHTML(days,tz)+'<div class="srvd-days">'+dayCards+'</div>'+
     '<div class="srvd-head"><div class="srvd-k">Served per week</div><div style="display:flex;gap:4px">'+wbtn('12w','12W')+wbtn('26w','26W')+wbtn('all','ALL')+'</div></div>'+svWeeksChart(S.weeks,wwin)+
     '<div class="srvd-head" style="margin-top:16px"><div class="srvd-k">Transfer rate</div><div style="display:flex;gap:4px">'+btn('24h','24H')+btn('7d','7D')+btn('all','ALL')+'</div></div>'+svChart(ivs,win)+
     '<div class="srvd-grid" style="margin-top:14px"><div>'+table+'</div><div><div class="srvd-k" style="margin-bottom:6px">Finalized epochs</div>'+epTable+patterns.clock+'</div></div>'+patterns.rest+'</section>';
@@ -4866,6 +5268,7 @@ function svFill(){
   });
   window.__srvdSig=sig;
   if(S&&S.block) window.__srvdPrevAsOf=S.block.asOfMillis;
+  if(typeof svDhAfterFill==='function') svDhAfterFill();
 }
 
 

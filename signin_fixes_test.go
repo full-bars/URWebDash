@@ -557,7 +557,6 @@ func TestCoordinatorErrorDoesNotEchoBody(t *testing.T) {
 		name string
 		run  func() error
 	}{
-		{"fetchStats", func() error { _, err := fetchStats(key); return err }},
 		{"fetchPayouts", func() error { _, err := fetchPayouts(key); return err }},
 		{"fetchPoints", func() error { _, err := fetchPoints(key); return err }},
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"time"
 )
 
@@ -843,6 +844,107 @@ func handleServed(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(p)
+	}
+}
+
+// servedDaysPayload is what /api/served/days returns for one local month's
+// range: the measured intervals that touch the range, so the calendar groups
+// days with the same helper as the cards, and the bounds that tell a day with
+// no reading from one that was never asked for.
+type servedDaysPayload struct {
+	Intervals  []servedInterval `json:"intervals"`
+	FirstAsOf  int64            `json:"firstAsOf"`  // earliest reading ever stored, 0 when none
+	LatestAsOf int64            `json:"latestAsOf"` // newest reading stored, 0 when none
+	ArchiveEnd int64            `json:"archiveEnd"` // where the old counter archive ends, 0 when none
+}
+
+const (
+	// a calendar month in any zone is at most 31 days plus a DST shift; the
+	// span bound keeps one request to a month with slack and no more
+	servedDaysMaxSpan    = 35 * 24 * time.Hour
+	servedDaysSamplesCap = 20000
+)
+
+var (
+	errServedDaysRange   = errors.New("start and end must be unix milliseconds spanning at most 35 days")
+	errServedDaysTooMany = errors.New("range holds too many samples")
+)
+
+// readServedDaysSamples returns the readings one range needs: the last reading
+// at or before start, every reading in (start, end], and the first reading
+// after end. The two boundary readings expose the interval that crosses each
+// edge of the range, so a day at the edge keeps its clipped coverage and a
+// carry across local midnight is still visible. The next reading's interval
+// ends after end, so it never lands bytes inside the range.
+func readServedDaysSamples(db *sql.DB, start, end int64) ([]servedSample, error) {
+	rows, err := db.Query(`SELECT `+servedSampleColumns+` FROM block_samples
+		WHERE as_of_millis = COALESCE((SELECT MAX(as_of_millis) FROM block_samples WHERE as_of_millis <= ?), -1)
+		   OR as_of_millis = COALESCE((SELECT MIN(as_of_millis) FROM block_samples WHERE as_of_millis > ?), -1)
+		   OR (as_of_millis > ? AND as_of_millis <= ?)
+		ORDER BY as_of_millis ASC LIMIT ?`,
+		start, end, start, end, servedDaysSamplesCap+1)
+	if err != nil {
+		return nil, err
+	}
+	samples, err := scanServedSamples(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(samples) > servedDaysSamplesCap {
+		return nil, errServedDaysTooMany
+	}
+	return samples, nil
+}
+
+// buildServedDaysPayload answers one /api/served/days request. The bounds are
+// checked before any query: a range longer than a calendar month, reversed or
+// with no start is refused.
+func buildServedDaysPayload(db *sql.DB, startMillis, endMillis int64) (servedDaysPayload, error) {
+	p := servedDaysPayload{Intervals: []servedInterval{}}
+	if startMillis <= 0 || endMillis <= startMillis ||
+		endMillis-startMillis > int64(servedDaysMaxSpan/time.Millisecond) {
+		return p, errServedDaysRange
+	}
+	samples, err := readServedDaysSamples(db, startMillis, endMillis)
+	if err != nil {
+		return p, err
+	}
+	if err := db.QueryRow(`SELECT COALESCE(MIN(as_of_millis), 0), COALESCE(MAX(as_of_millis), 0)
+		FROM block_samples`).Scan(&p.FirstAsOf, &p.LatestAsOf); err != nil {
+		return p, err
+	}
+	p.Intervals = servedIntervals(samples)
+	if s := archiveEnd(db); s != "" {
+		if t, perr := time.Parse(time.RFC3339, s); perr == nil {
+			p.ArchiveEnd = t.UnixMilli()
+		}
+	}
+	return p, nil
+}
+
+// handleServedDays serves one local month of daily history beside
+// /api/served, on the same dashboard boundary and with no upstream call.
+func handleServedDays(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		start, errStart := strconv.ParseInt(q.Get("start"), 10, 64)
+		end, errEnd := strconv.ParseInt(q.Get("end"), 10, 64)
+		if errStart != nil || errEnd != nil {
+			http.Error(w, errServedDaysRange.Error(), http.StatusBadRequest)
+			return
+		}
+		p, err := buildServedDaysPayload(db, start, end)
+		if errors.Is(err, errServedDaysRange) || errors.Is(err, errServedDaysTooMany) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
 		json.NewEncoder(w).Encode(p)
 	}
 }

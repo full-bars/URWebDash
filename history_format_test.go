@@ -84,6 +84,16 @@ func pageInitialPaint(t *testing.T, page string) string {
 // an unresolved promise lets Node exit 0 with the last assertions unrun.
 func runNode(t *testing.T, node, harness string) string {
 	t.Helper()
+	// dayStartMs uses the local date getters, so pin the process zone as well as
+	// the page's TZ constant or the day-card assertions pass only on a Pacific
+	// machine and fail on a UTC CI runner.
+	return runNodeTZ(t, node, "America/Los_Angeles", harness)
+}
+
+// runNodeTZ runs a page-logic harness under a chosen local time zone so DST
+// transitions at midnight and at 02:00 can both be exercised.
+func runNodeTZ(t *testing.T, node, tz, harness string) string {
+	t.Helper()
 	if strings.Contains(harness, "SN25_SYMBOL") && !strings.Contains(harness, "const SN25_SYMBOL=") {
 		harness = sliceBetween(t, indexHTML, "const SN25_SYMBOL=", "\n") + "\n" + harness
 	}
@@ -92,10 +102,7 @@ func runNode(t *testing.T, node, harness string) string {
 		t.Fatalf("write harness: %v", err)
 	}
 	cmd := exec.Command(node, script)
-	// dayStartMs uses the local date getters, so pin the process zone as well as
-	// the page's TZ constant or the day-card assertions pass only on a Pacific
-	// machine and fail on a UTC CI runner.
-	cmd.Env = append(os.Environ(), "TZ=America/Los_Angeles")
+	cmd.Env = append(os.Environ(), "TZ="+tz)
 	out, err := cmd.CombinedOutput()
 	if err != nil || strings.Contains(string(out), "FAIL") {
 		t.Fatalf("page logic failed:\n%s", out)

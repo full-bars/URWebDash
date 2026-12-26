@@ -11,7 +11,7 @@ import (
 // ended and the unpaid part was zeroed. The rows after that are all zeros, and
 // pages of them bury the row where it happened. The archive the page shows ends
 // one row after the drop, so the transition is visible and nothing after it is.
-// The rows stay in the database, and the poller still writes them.
+// The rows stay in the database, but the poller no longer writes new ones.
 
 var archiveCut struct {
 	sync.Mutex
