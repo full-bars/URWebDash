@@ -2,6 +2,16 @@
 
 This release adds two more ways to sign in to URWebDash: a long-lived account API key, and your account email or phone with password from secret files. Auth code sign-in is unchanged.
 
+> [!IMPORTANT]
+> **Protect your API key. It is full access to your account.**
+> The key this dashboard needs cannot be limited to read only. Anyone who has it can change your payout wallet, add new sign-in methods or delete your account. It never expires, and resetting your password does not stop it.
+>
+> - Make a separate key just for this dashboard.
+> - Keep it in a locked-down file (`chmod 400`). Don't paste it into commands, `.env` files or chats.
+> - If it may have leaked, revoke it right away at https://ur.io/app/account/api-keys, then check your payout wallet and sign-in methods.
+>
+> I'd like to see limited keys that work here, and plan to raise it.
+
 ### Sign-in
 
 - **API key (new).** Create a key at https://ur.io/app/account/api-keys and paste it where `urwebdash setup` asks for an auth code or API key, or point `URNETWORK_API_KEY_FILE` at a read-only Docker or systemd secret file. The key is saved owner-only to `~/.urwebdash/api_key` (Docker `/data/.urwebdash/api_key`), or used in place from the secret file and never copied. It is sent only as the bearer token and never printed or put in a URL.
