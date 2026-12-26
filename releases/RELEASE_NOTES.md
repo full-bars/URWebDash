@@ -4,7 +4,7 @@ This release adds two more ways to sign in to URWebDash: a long-lived account AP
 
 > [!IMPORTANT]
 > **Protect your API key. It is full access to your account.**
-> The key this dashboard needs cannot be limited to read only. Anyone who has it can change your payout wallet, add new sign-in methods or delete your account. It never expires, and resetting your password does not stop it.
+> The key this dashboard needs cannot be limited to read only. URWebDash does not use agent keys. Anyone who has it can change your payout wallet, add new sign-in methods or delete your account. It never expires, and resetting your password does not stop it.
 >
 > - Make a separate key just for this dashboard.
 > - Keep it in a locked-down file (`chmod 400`). Don't paste it into commands, `.env` files or chats.
