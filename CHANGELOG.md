@@ -12,6 +12,13 @@ All notable changes. Format loosely follows Keep a Changelog.
 - `URNETWORK_API_KEY_FILE` reads the API key from a mounted secret file (Docker secrets, Compose secrets, systemd credentials). The binary and Docker entrypoint validate its shape, trim trailing whitespace and use it in place: the key is never copied into the data folder, exported or logged. A set but missing, unreadable or wrong file is a clear error with no fallback. `setup --install-services` writes the three secret-file path variables into the units and `uninstall.sh` never deletes the user's secret files.
 - Password sign-in through Docker secrets: `URNETWORK_USER_AUTH_FILE` and `URNETWORK_PASSWORD_FILE` (both or neither). The dashboard posts them once to `POST /auth/login-with-password`, saves only the returned session token (`~/.urwebdash/password_session_token`, mode 0600), never the password or user name, and signs in again only when the token is refused or near expiry, with backoff. A password is the most sensitive credential because it works on the website; an API key is the better choice.
 
+### Fixed
+
+- Password sign-in follows a network rename by its stable user and network ids and keeps a legacy session saved by an earlier password build apart until a fresh sign-in confirms the account and writes the binding, instead of deleting it on a failed sign-in. Removing `password_signin.json` after the wait ends now lets a running process retry.
+- `urwebdash setup --install-services` checks the credential the units will actually select before restarting them, and an explicit password pair or key file replaces the credential source preserved from old units.
+- `uninstall.sh` compares file identity, protects supplied secret files named in installed units, and runs on Bash 3.2.
+- `example.env` points API key setups at a read-only secret file instead of a literal key placeholder in `.env`.
+
 ## v0.0.38 - 2026-12-22
 
 ### Fixed

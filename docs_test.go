@@ -314,6 +314,52 @@ func TestDockerSecretFileDocs(t *testing.T) {
 	}
 }
 
+// example.env must not offer a literal API key placeholder in .env; it should
+// point key setups at the read-only secret file documented in README.
+func TestExampleEnvAvoidsLiteralKeyPlaceholder(t *testing.T) {
+	raw, err := os.ReadFile("example.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	example := string(raw)
+	if strings.Contains(example, "URNETWORK_API_KEY=urn_") {
+		t.Error("example.env still offers a literal API key placeholder")
+	}
+	for _, want := range []string{
+		"URNETWORK_API_KEY_FILE below",
+		"read-only secret file",
+		"never as a literal value in this file or a",
+		"#URNETWORK_API_KEY=\n",
+	} {
+		if !strings.Contains(example, want) {
+			t.Errorf("example.env missing %q", want)
+		}
+	}
+}
+
+// The upgrade notes explain the earlier password build's unbound token and
+// session-limit recovery, and the removal reset a running process now honors.
+func TestUpgradeDocsExplainLegacySessionAndRecovery(t *testing.T) {
+	raw, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme := string(raw)
+	for _, want := range []string{
+		"Upgrading from an earlier password sign-in build",
+		"without the account digest",
+		"session limit (HTTP 409)",
+		"Account -> Sessions",
+		"`password_signin.json` is removed after the wait ends",
+		"a running process honors that removal once the current wait ends",
+		"restarting both services retries at once",
+	} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("README missing %q", want)
+		}
+	}
+}
+
 // Docker command examples keep secret values out of arguments and .env; the
 // password Compose example is a complete file and variables are forwarded by
 // name alone.
