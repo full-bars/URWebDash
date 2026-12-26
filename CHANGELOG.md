@@ -6,6 +6,7 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ### Added
 
+- Data Stats shows recent days with a 7-day total, and a Daily history calendar for earlier months (`GET /api/served/days`).
 - Sign in with a long-lived URnetwork account API key from https://ur.io/app/account/api-keys instead of an auth code. `urwebdash setup` accepts a pasted key or `URNETWORK_API_KEY`, and the Docker entrypoint saves `URNETWORK_API_KEY` owner-only to the dashboard's own `API_KEY_PATH` file. The key is sent only as the bearer token and never logged or put in a URL; the network name and account user id are read from `/network/user`. Auth code sign-in is unchanged.
 - Reliability history is keyed by the account user id from `/network/user`, so a JWT and an API key for the same account, or a rotated key, share one history; rows saved under an older key fingerprint are moved to the user id.
 - An API key is documented as full account control that never expires and is not stopped by a password reset. `uninstall.sh` offers to delete the dashboard's saved key file and tells the user to remove the key at ur.io either way. `urwebdash setup --install-services` starts the units for a key-only install.
@@ -19,6 +20,10 @@ All notable changes. Format loosely follows Keep a Changelog.
 - `urwebdash setup --install-services` checks the credential the units will actually select before restarting them, and an explicit password pair or key file replaces the credential source preserved from old units.
 - `uninstall.sh` compares file identity, protects supplied secret files named in installed units, and runs on Bash 3.2.
 - `example.env` points API key setups at a read-only secret file instead of a literal key placeholder in `.env`.
+
+### Changed
+
+- The poller no longer fetches or records the old paid and unpaid transfer counters; saved history is kept.
 
 ## v0.0.38 - 2026-12-22
 

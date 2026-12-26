@@ -13,6 +13,11 @@ This release adds two more ways to sign in to URWebDash: a long-lived account AP
 - **Password scope.** A password gives full account access and works on the https://ur.io website. An API key is the better choice; use password sign-in only when an API key is not an option, and change the password at ur.io if it leaks.
 - **Services and uninstall.** `urwebdash setup --install-services` writes only the secret-file paths into the units and checks the credential before restarting them. `uninstall.sh` offers to delete the saved key file and password session token, never deletes your secret files, and reminds you to revoke the key or end the session at ur.io.
 
+### Dashboard
+
+- **Daily history (new).** The Data Stats page shows recent days with a 7-day total, and a Daily history calendar for looking further back.
+- The dashboard no longer fetches the old paid and unpaid transfer counters, which stopped changing when USDC payouts ended. History already saved is kept.
+
 ### Upgrade notes
 
 - No setting or data change is needed for an auth code or JWT install.
