@@ -194,6 +194,8 @@ secrets:
 docker compose up -d
 ```
 
+To change your email or password later, run `sudo nano urnet_user` or `sudo nano urnet_password`. Then run `docker compose restart`.
+
 ### Dashboard
 
 - **Daily history (new).** The Data Stats page shows recent days and a 7-day total. A Daily history calendar shows older days.
