@@ -15,7 +15,7 @@ Auth code sign-in does not change.
 >
 > - Make a separate key for this dashboard only.
 > - Keep the key in a file that only you can read. Do not put it in commands, `.env` files or chats.
-> - If the key leaks, revoke it at once at https://ur.io/app/account/api-keys. Then check your payout wallet and sign-in methods.
+> - If the key leaks, revoke it at once at https://ur.io/app/account/api-keys. Then check and secure your payout wallet and sign-in methods.
 >
 > I'd like to see limited keys that work here, and plan to raise it.
 
