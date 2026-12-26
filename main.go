@@ -1099,6 +1099,7 @@ func serveHTTP(port string) {
 	mux.HandleFunc("/api/leaderboard/data", leaderboard.handler("data"))
 	mux.HandleFunc("/api/timezone", handleTimezone)
 	mux.HandleFunc("/api/served", handleServed(db))
+	mux.HandleFunc("/api/served/days", handleServedDays(db))
 	mux.HandleFunc("/api/reliability", handleReliability(db, token, time.Now))
 	mux.HandleFunc("/api/alert-sample", handleAlertSample(db))
 	alertSampleSource = func() (alertSample, error) { return buildAlertSample(db) }
