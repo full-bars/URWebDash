@@ -314,6 +314,48 @@ func TestDockerSecretFileDocs(t *testing.T) {
 	}
 }
 
+// Docker command examples keep secret values out of arguments and .env; the
+// password Compose example is a complete file and variables are forwarded by
+// name alone.
+func TestDockerDocsKeepSecretsOutOfArguments(t *testing.T) {
+	docker := readmeSection(t, "## Docker")
+	for _, bad := range []string{
+		"-e URNETWORK_API_KEY=",
+		"URNETWORK_API_KEY='urn_",
+		"Set `URNETWORK_API_KEY` in `.env`",
+		"chmod 0444",
+		"0444",
+		"file: ./urnet_key",
+		"file: ./urnet_user",
+		"file: ./urnet_password",
+	} {
+		if strings.Contains(docker, bad) {
+			t.Errorf("README Docker section still recommends %q", bad)
+		}
+	}
+	for _, want := range []string{
+		"-e URNETWORK_API_KEY_FILE \\",
+		"-e URNETWORK_USER_AUTH_FILE \\",
+		"-e URNETWORK_PASSWORD_FILE \\",
+		"replace the whole service and top-level secret sections",
+		"services:\n  urwebdash:",
+		"secrets:\n  urnet_user:",
+		"urnet_password:\n    file: /etc/urwebdash/urnet_password",
+		"URNETWORK_API_KEY_FILE=/run/secrets/urnet_key",
+	} {
+		if !strings.Contains(docker, want) {
+			t.Errorf("README Docker section missing %q", want)
+		}
+	}
+	example, err := os.ReadFile("example.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(example), "0444") || strings.Contains(string(example), "./urnet_") {
+		t.Error("example.env still suggests a world-readable mode or a project-local secret")
+	}
+}
+
 // Uninstall docs say the secret files named by the environment are never
 // deleted, and the saved password token is offered for deletion.
 func TestUninstallDocsSecretFiles(t *testing.T) {

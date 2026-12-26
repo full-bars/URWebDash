@@ -190,7 +190,7 @@ docker run -d --name urwebdash \
 
 Replace `AUTH_CODE_HERE` with a real code from https://ur.io (keep the single quotes). The code is exchanged once on first start, then removable from the container config.
 
-Or use a long-lived account API key instead: replace `-e URNETWORK_AUTH_CODE=...` with `-e URNETWORK_API_KEY='urn_...'` (create one at https://ur.io/app/account/api-keys). The entrypoint saves it owner-only to `/data/.urwebdash/api_key` (mode 0600), so the env var can be removed afterwards. While the variable is set it is visible in `docker inspect` until it is removed and the container is re-created; a backup of the data volume now holds a permanent key. The saved key wins over later auth codes or a host JWT: delete `/data/.urwebdash/api_key` to go back to `URNETWORK_AUTH_CODE` or `/host-jwt`, and revoke any key you no longer use at https://ur.io/app/account/api-keys. An API key gives full account control, never expires, and is not stopped by a password reset; see [Signing in with an API key](#signing-in-with-an-api-key).
+For a long-lived account API key, prefer the read-only key-file example below with `URNETWORK_API_KEY_FILE`: the key stays in a host file, never in the command line or `.env`, and is never copied into the data volume. If a container does start with `URNETWORK_API_KEY` in its environment (for example from `urwebdash setup`), the entrypoint saves it owner-only to `/data/.urwebdash/api_key` (mode 0600), so the env var can be removed afterwards. While the variable is set it is visible in `docker inspect` until it is removed and the container is re-created; a backup of the data volume now holds a permanent key. The saved key wins over later auth codes or a host JWT: delete `/data/.urwebdash/api_key` to go back to `URNETWORK_AUTH_CODE` or `/host-jwt`, and revoke any key you no longer use at https://ur.io/app/account/api-keys. An API key gives full account control, never expires, and is not stopped by a password reset; see [Signing in with an API key](#signing-in-with-an-api-key).
 
 The Discord webhook can be set in `.env` (`DISCORD_WEBHOOK_URL`) or configured later in the dashboard's 🔔 Webhook section — the URL is saved to `/data/.urwebdash/discord_webhook` and persists in the volume across container recreation. If both are set, the env var wins.
 
@@ -206,10 +206,14 @@ docker compose up -d
 
 Auth options in Compose (pick one):
 
-1. Set `URNETWORK_API_KEY` in `.env` (create one at https://ur.io/app/account/api-keys). It is saved owner-only to `/data/.urwebdash/api_key`, so it can be removed from `.env` afterwards. Delete that saved file to switch to another option.
+1. Use a read-only key file with `URNETWORK_API_KEY_FILE` (recommended for Docker secrets; see the example below). The key is used in place and never copied into the data volume.
 2. Set `URNETWORK_AUTH_CODE` in `.env`.
 3. Uncomment the `~/.urnetwork/jwt:/host-jwt:ro` mount. The file is copied into the volume once; the host copy is never written.
-4. Use a secret file with `URNETWORK_API_KEY_FILE` (recommended for Docker secrets). With plain Compose (not Swarm) a `file:` secret is only a mounted host file at `/run/secrets/...` that is **not encrypted**: anyone who can read the host file or inspect the container mount can read the key. Only Swarm encrypts secrets: its control plane stores them encrypted and delivers them to tasks over TLS. Compose ignores `uid`, `gid` and `mode` for file secrets, so the container user must be able to read the file: the image runs as uid/gid 1000 (or `PUID`/`PGID`), so `chown 1000:1000 urnet_key && chmod 0400 urnet_key` (or `chmod 0444`), or set `PUID`/`PGID` to the file owner. An unreadable file stops the container with a clear error.
+4. Use the password secret files below.
+
+Avoid `URNETWORK_API_KEY` on the command line or in `.env`: a shell history or file then holds a permanent account key. If a container already saved a key, delete `/data/.urwebdash/api_key` to switch to another option.
+
+With plain Compose (not Swarm) a `file:` secret is only a mounted host file at `/run/secrets/...` that is **not encrypted**: anyone who can read the host file or inspect the container mount can read the key. Only Swarm encrypts secrets: its control plane stores them encrypted and delivers them to tasks over TLS. Compose ignores `uid`, `gid` and `mode` for file secrets, so the container user must be able to read the file: the image runs as uid/gid 1000 (or `PUID`/`PGID`), so `chown 1000:1000 urnet_key && chmod 0400 urnet_key`, or set `PUID`/`PGID` to the file owner. Keep the file outside the project directory. An unreadable file stops the container with a clear error.
 
 ```yaml
 services:
@@ -230,28 +234,39 @@ secrets:
     file: /etc/urwebdash/urnet_key   # outside the project; chown 1000:1000; not encrypted with plain Compose
 ```
 
-With plain `docker run`, bind-mount the key file read-only (also an unencrypted mounted host file; only Swarm encrypts secrets):
+With plain `docker run`, bind-mount the key file read-only (also an unencrypted mounted host file; only Swarm encrypts secrets). Forward the variable by name so its value is not repeated in the command line:
 
 ```bash
 chown 1000:1000 /path/on/host/urnet_key && chmod 0400 /path/on/host/urnet_key
+export URNETWORK_API_KEY_FILE=/run/secrets/urnet_key
 docker run -d --name urwebdash \
   -p 127.0.0.1:3001:3001 \
   -v urwebdash-data:/data \
   -v /path/on/host/urnet_key:/run/secrets/urnet_key:ro \
-  -e URNETWORK_API_KEY_FILE=/run/secrets/urnet_key \
+  -e URNETWORK_API_KEY_FILE \
   ghcr.io/full-bars/urwebdash
 ```
 
 Password sign-in in Docker uses two more secret files, set together or not at all: `URNETWORK_USER_AUTH_FILE` (the account email or phone) and `URNETWORK_PASSWORD_FILE` (the password). The dashboard signs in and saves only the session token at `/data/.urwebdash/password_session_token` (mode 0600). A password is the most sensitive credential because it gives full account access and works on the website; an API key is the better choice.
 
+To use password sign-in in Compose instead, replace the whole service and top-level secret sections of the preceding example with this complete file:
+
 ```yaml
+services:
+  urwebdash:
+    image: ghcr.io/full-bars/urwebdash:latest
+    restart: unless-stopped
+    volumes:
+      - ./data:/data
     secrets:
       - urnet_user
       - urnet_password
     environment:
       - URNETWORK_USER_AUTH_FILE=/run/secrets/urnet_user
       - URNETWORK_PASSWORD_FILE=/run/secrets/urnet_password
-# top level:
+    ports:
+      - "127.0.0.1:3001:3001"
+
 secrets:
   urnet_user:
     file: /etc/urwebdash/urnet_user
@@ -259,14 +274,18 @@ secrets:
     file: /etc/urwebdash/urnet_password
 ```
 
+With plain `docker run`, bind-mount both files read-only and forward their variables by name:
+
 ```bash
+export URNETWORK_USER_AUTH_FILE=/run/secrets/urnet_user
+export URNETWORK_PASSWORD_FILE=/run/secrets/urnet_password
 docker run -d --name urwebdash \
   -p 127.0.0.1:3001:3001 \
   -v urwebdash-data:/data \
   -v /path/on/host/urnet_user:/run/secrets/urnet_user:ro \
   -v /path/on/host/urnet_password:/run/secrets/urnet_password:ro \
-  -e URNETWORK_USER_AUTH_FILE=/run/secrets/urnet_user \
-  -e URNETWORK_PASSWORD_FILE=/run/secrets/urnet_password \
+  -e URNETWORK_USER_AUTH_FILE \
+  -e URNETWORK_PASSWORD_FILE \
   ghcr.io/full-bars/urwebdash
 ```
 
