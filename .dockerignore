@@ -1,0 +1,7 @@
+# Docker build context: never send local secrets or runtime data to the daemon.
+.env
+data/
+# documented secret-file names; keep real files outside the repo and context
+urnet_key
+urnet_user
+urnet_password

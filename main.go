@@ -142,7 +142,7 @@ var (
 	payoutLastUpdate   string
 	payoutLastPoints   float64
 
-	httpClient = &http.Client{Timeout: statsFetchTimeout}
+	httpClient = &http.Client{Timeout: statsFetchTimeout, CheckRedirect: noRedirect}
 	cachedJWT  string
 
 	// Payout notification dedup state, persisted to disk so a process
@@ -540,15 +540,72 @@ func openDB() (*sql.DB, error) {
 	return db, nil
 }
 
+// noRedirect stops a coordinator API client from following a redirect, so the
+// bearer token is never sent to a URL or scheme the API host points at.
+func noRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+// readJWT returns the credential to send to the URnetwork API: a session JWT,
+// a long-lived account API key, or a session token obtained by password
+// sign-in. URNETWORK_API_KEY wins when set, then URNETWORK_API_KEY_FILE, then
+// the password secret files, then the dashboard-owned API key file, then the
+// credential file (JWT_PATH or ~/.urnetwork/jwt), which may also hold an API
+// key. A set secret-file variable is never ignored: a broken file is an error
+// with no fallback to another credential.
 func readJWT() (string, error) {
 	if cachedJWT != "" {
 		return cachedJWT, nil
+	}
+	passwordCfg, passwordSet, err := passwordSecretConfigFromEnv()
+	if err != nil {
+		return "", err
+	}
+	if key := strings.TrimSpace(os.Getenv("URNETWORK_API_KEY")); key != "" {
+		if !validAPIKey(key) {
+			return "", fmt.Errorf("URNETWORK_API_KEY is not a valid API key (expected urn_ followed by 52 letters or digits)")
+		}
+		cachedJWT = key
+		liveToken.start(cachedJWT)
+		return cachedJWT, nil
+	}
+	if key, set, err := readAPIKeyFileSecret(); err != nil {
+		return "", err
+	} else if set {
+		cachedJWT = key
+		liveToken.start(cachedJWT)
+		return cachedJWT, nil
+	}
+	if passwordSet {
+		token, err := passwordCredential(passwordCfg, passwordNow())
+		if err != nil {
+			return "", err
+		}
+		cachedJWT = token
+		liveToken.startPassword(cachedJWT, passwordCfg)
+		return cachedJWT, nil
+	}
+	if b, err := os.ReadFile(apiKeyPath()); err == nil {
+		if key := strings.TrimSpace(string(b)); key != "" {
+			if !validAPIKey(key) {
+				return "", fmt.Errorf("API key in %s is not valid (expected urn_ followed by 52 letters or digits)", apiKeyPath())
+			}
+			cachedJWT = key
+			liveToken.start(cachedJWT)
+			return cachedJWT, nil
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("read API key %s: %w", apiKeyPath(), err)
 	}
 	b, err := os.ReadFile(jwtPath())
 	if err != nil {
 		return "", fmt.Errorf("read jwt: %w", err)
 	}
-	cachedJWT = strings.TrimSpace(string(b))
+	credential := strings.TrimSpace(string(b))
+	if isAPIKeyCredential(credential) && !validAPIKey(credential) {
+		return "", fmt.Errorf("API key in %s is not valid (expected urn_ followed by 52 letters or digits)", jwtPath())
+	}
+	cachedJWT = credential
 	liveToken.start(cachedJWT)
 	return cachedJWT, nil
 }
@@ -641,7 +698,8 @@ func fetchPayouts(token string) (*accountResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+bearerToken(token))
+	bearer := bearerToken(token)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Accept", "*/*")
 
 	start := time.Now()
@@ -652,16 +710,17 @@ func fetchPayouts(token string) (*accountResponse, error) {
 		return nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
-
+	noteAuthRefused(bearer, resp.StatusCode)
+	if resp.StatusCode != 200 {
+		/* never relay an arbitrary response body: it can echo request data */
+		herr := fmt.Errorf("API %d", resp.StatusCode)
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
+		return nil, herr
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("read body: %w", err)
-	}
-	if resp.StatusCode != 200 {
-		herr := fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
-		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
-		return nil, herr
 	}
 
 	var r accountResponse
@@ -679,7 +738,8 @@ func fetchPoints(token string) ([]pointEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+bearerToken(token))
+	bearer := bearerToken(token)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Accept", "*/*")
 
 	start := time.Now()
@@ -690,16 +750,17 @@ func fetchPoints(token string) ([]pointEntry, error) {
 		return nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
-
+	noteAuthRefused(bearer, resp.StatusCode)
+	if resp.StatusCode != 200 {
+		/* never relay an arbitrary response body: it can echo request data */
+		herr := fmt.Errorf("API %d", resp.StatusCode)
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
+		return nil, herr
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("read body: %w", err)
-	}
-	if resp.StatusCode != 200 {
-		herr := fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
-		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
-		return nil, herr
 	}
 
 	var r pointsResponse
@@ -1058,6 +1119,11 @@ func serveHTTP(port string) {
 		} else {
 			fmt.Printf("[price] startup warm: alpha $%.4f\n", doc.AlphaUSD)
 		}
+	}, func() {
+		/* an API key is opaque and does not carry the network name; resolve it
+		   once here so the first page render has it. Bounded by startupWarmWait
+		   like the other startup work. */
+		prefetchAPIKeyIdentity(token)
 	})
 	startPayoutPrimer(token, false)
 	/* keep live quotes moving on the warm pooled sockets, faster while the
@@ -1667,7 +1733,7 @@ func syncEnvConfigToVolume() {
 		path := filepath.Join(dir, "discord_webhook")
 		old, err := os.ReadFile(path)
 		if err != nil || strings.TrimSpace(string(old)) != strings.TrimSpace(url) {
-			if err := writeFileAtomic(path, []byte(strings.TrimSpace(url)), 0600); err == nil {
+			if err := writePrivateFile(path, []byte(strings.TrimSpace(url))); err == nil {
 				fmt.Printf("[config] saved DISCORD_WEBHOOK_URL to %s\n", path)
 			}
 		}
@@ -2170,7 +2236,7 @@ func handleWebhook(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, err.Error())
 			return
 		}
-		if err := writeFileAtomic(path, []byte(url), 0600); err != nil {
+		if err := writePrivateFile(path, []byte(url)); err != nil {
 			jsonError(w, err.Error())
 			return
 		}
@@ -2442,7 +2508,7 @@ func handleNetworkName(token string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{
-			"network_name": networkNameFromJWT(token),
+			"network_name": networkName(token),
 		})
 	}
 }

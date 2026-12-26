@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     volumes:
       - ./data:/data
-      # optional: copy your host jwt in on first start instead of using URNETWORK_AUTH_CODE
+      # optional: copy your host jwt in on first start instead of using URNETWORK_AUTH_CODE or URNETWORK_API_KEY
       # - ~/.urnetwork/jwt:/host-jwt:ro
     env_file: .env   # see example.env
     ports:

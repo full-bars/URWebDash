@@ -28,6 +28,8 @@ import (
 	"golang.org/x/crypto/blake2b"
 )
 
+var walletHTTPClient = &http.Client{Timeout: 20 * time.Second, CheckRedirect: noRedirect}
+
 const (
 	bittensorRPC     = "https://entrypoint-finney.opentensor.ai:443"
 	snWalletCacheTTL = 10 * time.Minute
@@ -83,9 +85,10 @@ func fetchSNWallet(token string) (*snWalletEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+bearerToken(token))
+	bearer := bearerToken(token)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	start := time.Now()
-	client := &http.Client{Timeout: 20 * time.Second}
+	client := walletHTTPClient
 	resp, err := client.Do(req)
 	dur := time.Since(start)
 	if err != nil {
@@ -94,6 +97,7 @@ func fetchSNWallet(token string) (*snWalletEntry, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	noteAuthRefused(bearer, resp.StatusCode)
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != 200 {
 		herr := fmt.Errorf("sn/wallet: HTTP %d", resp.StatusCode)

@@ -9618,6 +9618,10 @@ async function refreshDashData(){
        !data.points || !data.wallet || !data.alpha || !data.traffic || !data.legacy)
       throw new Error('invalid dashboard data');
     D=data;
+    if(D.networkName){
+      const n=document.getElementById('hero-net-name'); if(n) n.textContent=D.networkName;
+      const w=document.getElementById('net-name'); if(w) w.textContent=D.networkName;
+    }
     if(D.epoch && epLive){
       /* an unknown head carries no position: do not overwrite the live bar with
          the server's placeholder zeros (or keep stale numbers beside it) */

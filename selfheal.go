@@ -152,13 +152,23 @@ func newHTTPServer(addr string, h http.Handler) *http.Server {
 
 // tokenFollower keeps the session token current. The provider and `urnetwork
 // auth` replace the token file, and a token lives 30 days, so a process that
-// keeps its first copy stops working until someone restarts it.
+// keeps its first copy stops working until someone restarts it. A token from
+// the password secret files is refreshed by signing in again instead.
 type tokenFollower struct {
 	mu      sync.Mutex
 	first   string // the token the process started with
 	current string
 	refused string
 	checked time.Time
+
+	// password mode: the token came from password sign-in, so it is refreshed
+	// by signing in again when refused or near expiry, never by following
+	// JWT_PATH.
+	password    bool
+	passwordCfg passwordSecretConfig
+	authRefused string // token the coordinator answered 401 for
+	refreshing  bool
+	lastSignIn  time.Time
 }
 
 const tokenCheckEvery = 10 * time.Second
@@ -169,6 +179,30 @@ func (f *tokenFollower) start(token string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.first, f.current, f.refused, f.checked = token, token, "", time.Now()
+	f.password, f.passwordCfg = false, passwordSecretConfig{}
+	f.authRefused, f.refreshing, f.lastSignIn = "", false, time.Time{}
+}
+
+// startPassword starts following a token obtained by password sign-in, so the
+// follower renews it by signing in again instead of reading JWT_PATH.
+func (f *tokenFollower) startPassword(token string, cfg passwordSecretConfig) {
+	f.start(token)
+	f.mu.Lock()
+	f.password, f.passwordCfg = true, cfg
+	f.mu.Unlock()
+}
+
+// markAuthRefused records that the coordinator answered 401 for the exact
+// bearer token the caller sent. A late 401 for a token that has already been
+// replaced is ignored. In password mode the next use signs in again, subject
+// to the backoff.
+func (f *tokenFollower) markAuthRefused(token string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.password || token == "" || token != f.current {
+		return
+	}
+	f.authRefused = token
 }
 
 // bearerToken returns the token to send for the one the caller was given at
@@ -179,10 +213,20 @@ func bearerToken(token string) string { return liveToken.get(token, time.Now()) 
 
 func (f *tokenFollower) get(token string, now time.Time) string {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if token == "" || token != f.first {
+		f.mu.Unlock()
 		return token
 	}
+	/* a long-lived API key is not replaced under a running process: its file
+	   is separate from the rotated JWT, so do not follow the JWT file for it */
+	if isAPIKeyCredential(token) {
+		f.mu.Unlock()
+		return token
+	}
+	if f.password {
+		return f.getPasswordLocked(now)
+	}
+	defer f.mu.Unlock()
 	if now.Sub(f.checked) < tokenCheckEvery {
 		return f.current
 	}
@@ -203,58 +247,145 @@ func (f *tokenFollower) get(token string, now time.Time) string {
 	return f.current
 }
 
+// getPasswordLocked renews a password sign-in token when it was refused or is
+// near expiry. The caller holds f.mu; the lock is released before returning.
+// Only one refresh runs at a time, and a failed or too-soon attempt waits
+// (passwordRefreshToken enforces the backoff).
+func (f *tokenFollower) getPasswordLocked(now time.Time) string {
+	if f.refreshing {
+		cur := f.current
+		f.mu.Unlock()
+		return cur
+	}
+	refused := f.authRefused != "" && f.authRefused == f.current
+	if !refused && !passwordTokenNearExpiry(f.current, now) {
+		cur := f.current
+		f.mu.Unlock()
+		return cur
+	}
+	f.refreshing = true
+	cfg := f.passwordCfg
+	lastSignIn := f.lastSignIn
+	current := f.current
+	f.mu.Unlock()
+
+	newToken, err := passwordRefreshTokenFor(current, cfg, now, lastSignIn)
+
+	f.mu.Lock()
+	f.refreshing = false
+	if err == nil && newToken != "" {
+		if !sameAccount(f.current, newToken) {
+			err = errors.New("password sign-in returned a session token for another account")
+		} else {
+			f.current = newToken
+			f.authRefused = ""
+			f.lastSignIn = now
+			fmt.Println("[auth] password sign-in refreshed the session token")
+		}
+	}
+	if err != nil {
+		fmt.Printf("[auth] password sign-in failed: %v\n", err)
+	}
+	cur := f.current
+	f.mu.Unlock()
+	return cur
+}
+
+// noteAuthRefused tells the token follower when the coordinator answered 401,
+// so a password sign-in token is renewed on next use (with backoff).
+func noteAuthRefused(token string, status int) {
+	if status == http.StatusUnauthorized {
+		liveToken.markAuthRefused(token)
+	}
+}
+
 func signature(token string) string {
 	return token[strings.LastIndex(token, ".")+1:]
 }
 
-// sameAccount tells whether two tokens name the same user and network. A token
-// that names neither never matches.
+// sameAccount tells whether two tokens name the same user and network. Both
+// must name a user id. When both name a stable network id, equal ids are the
+// same network even after a rename; otherwise both must name the same network
+// name. A legacy token with only a network id and another with only a name
+// share no network field and never match.
 func sameAccount(a, b string) bool {
-	ua, na := tokenAccount(a)
-	ub, nb := tokenAccount(b)
-	return ua+na != "" && ua == ub && na == nb
+	ua, na, nna := tokenAccount(a)
+	ub, nb, nnb := tokenAccount(b)
+	if ua == "" || ub == "" || ua != ub {
+		return false
+	}
+	if na != "" && nb != "" {
+		return na == nb
+	}
+	if nna != "" && nnb != "" {
+		return nna == nnb
+	}
+	return false
 }
 
-func tokenAccount(token string) (user, network string) {
+func tokenAccount(token string) (user, networkID, networkName string) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return "", ""
+		return "", "", ""
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return "", ""
+		return "", "", ""
 	}
 	var c struct {
-		UserID    string `json:"user_id"`
-		NetworkID string `json:"network_id"`
+		UserID      string `json:"user_id"`
+		NetworkID   string `json:"network_id"`
+		NetworkName string `json:"network_name"`
 	}
 	if json.Unmarshal(payload, &c) != nil {
-		return "", ""
+		return "", "", ""
 	}
-	return c.UserID, c.NetworkID
+	return c.UserID, c.NetworkID, c.NetworkName
 }
 
 // ---- files ----
+
+/* test hook, called after the temporary file's mode is set and before sync */
+var writeFileAtomicCheck = func(path string) {}
 
 // writeFileAtomic replaces path with data so that a full disk or a power loss
 // leaves the old content, never an empty or half-written file. The mode and
 // owner of an existing file are kept. A file that cannot be replaced by a
 // rename, such as a single-file bind mount, is written in place.
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	return writeFileAtomicMode(path, data, perm, true)
+}
+
+// writeFileAtomicMode is writeFileAtomic with keepMode choosing whether an
+// existing file's mode is copied onto the temporary file. With keepMode false
+// the temporary file stays at perm from creation through sync and rename, so
+// a wider mode on the old file never reaches a new secret.
+func writeFileAtomicMode(path string, data []byte, perm os.FileMode, keepMode bool) error {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		path = real
 	}
 	uid, gid := -1, -1
 	if fi, err := os.Stat(path); err == nil {
-		perm = fi.Mode().Perm()
+		if keepMode {
+			perm = fi.Mode().Perm()
+		}
 		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
 			uid, gid = int(st.Uid), int(st.Gid)
 		}
 	}
+	writeInPlace := func() error {
+		if !keepMode {
+			// os.WriteFile applies perm only when it creates the file.
+			if err := os.Chmod(path, perm); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		return os.WriteFile(path, data, perm)
+	}
 	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
 	if err != nil {
 		if os.IsPermission(err) {
-			return os.WriteFile(path, data, perm)
+			return writeInPlace()
 		}
 		return err
 	}
@@ -264,11 +395,14 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err == nil {
 		err = f.Chmod(perm)
 	}
+	if err == nil {
+		writeFileAtomicCheck(tmp)
+	}
 	if err == nil && uid >= 0 && (uid != os.Geteuid() || gid != os.Getegid()) {
 		if cerr := f.Chown(uid, gid); cerr != nil {
 			// a rename would change who can read the file
 			f.Close()
-			return os.WriteFile(path, data, perm)
+			return writeInPlace()
 		}
 	}
 	if err == nil {
@@ -284,7 +418,7 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		// only a mount point cannot be renamed over; anything else, such as
 		// a full disk, must leave the old content alone
 		if errors.Is(err, syscall.EBUSY) || errors.Is(err, syscall.EXDEV) {
-			return os.WriteFile(path, data, perm)
+			return writeInPlace()
 		}
 		return err
 	}

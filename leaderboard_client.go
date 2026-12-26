@@ -28,7 +28,7 @@ type leaderboardClient struct {
 }
 
 func newLeaderboardClient(base, token string) *leaderboardClient {
-	return &leaderboardClient{base: strings.TrimRight(base, "/"), token: token, http: &http.Client{Timeout: 10 * time.Second}, cache: make(map[string]leaderboardEntry), flight: make(map[string]chan struct{}), forced: make(map[string]time.Time)}
+	return &leaderboardClient{base: strings.TrimRight(base, "/"), token: token, http: &http.Client{Timeout: 10 * time.Second, CheckRedirect: noRedirect}, cache: make(map[string]leaderboardEntry), flight: make(map[string]chan struct{}), forced: make(map[string]time.Time)}
 }
 
 // validateLeaderboard recursively checks numeric fields which cannot be negative.
@@ -118,6 +118,9 @@ func (c *leaderboardClient) request(kind, method, path string, body []byte, auth
 		return nil, http.StatusBadGateway
 	}
 	defer resp.Body.Close()
+	if auth {
+		noteAuthRefused(token, resp.StatusCode)
+	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return nil, http.StatusUnauthorized
 	}

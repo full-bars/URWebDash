@@ -96,7 +96,8 @@ func fetchReliability(token string) (*reliabilityWindow, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+bearerToken(token))
+	bearer := bearerToken(token)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Accept", "*/*")
 	start := time.Now()
 	resp, err := httpClient.Do(req)
@@ -106,6 +107,7 @@ func fetchReliability(token string) (*reliabilityWindow, []byte, error) {
 		return nil, nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
+	noteAuthRefused(bearer, resp.StatusCode)
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		sourceTelemetry.record("rest:urnetwork", sanitizeHost(reliabilityURL), "api", dur, err, time.Now())
@@ -121,10 +123,19 @@ func fetchReliability(token string) (*reliabilityWindow, []byte, error) {
 	return w, body, err
 }
 
-// reliabilityUserKey names the account the rows belong to. It reads a user or
-// network id from the token and falls back to the network name, so a box that
-// switches account keeps the two histories apart.
+// reliabilityUserKey names the account the rows belong to. A JWT carries its
+// user id; an API key's id comes from GET /network/user once fetched, and
+// until then the old key-fingerprint key is used so saved history is found.
 func reliabilityUserKey(token string) string {
+	if isAPIKeyCredential(token) {
+		if id := apiKeyIdentityCached(token); id.UserID != "" {
+			return id.UserID
+		}
+		/* an API key is opaque and secret: key the rows by a hash prefix, so a
+		   different key (another account) gets its own history and the key
+		   itself is never stored */
+		return apiKeyLegacyKey(token)
+	}
 	parts := strings.Split(token, ".")
 	if len(parts) >= 2 {
 		if payload, err := base64.RawURLEncoding.DecodeString(parts[1]); err == nil {
@@ -139,6 +150,94 @@ func reliabilityUserKey(token string) string {
 		}
 	}
 	return "default"
+}
+
+// apiKeyLegacyKey is the history key an API key used before rows were keyed
+// by the account user id.
+func apiKeyLegacyKey(token string) string {
+	return "api_key:" + apiKeyFingerprint(token)[:16]
+}
+
+// reliabilityUser resolves the history key for token and moves rows saved
+// under the old API-key fingerprint key to the account user id, so history
+// saved under either form stays together and is not lost.
+func reliabilityUser(db *sql.DB, token string) string {
+	if !isAPIKeyCredential(token) {
+		return reliabilityUserKey(token)
+	}
+	/* non-blocking: uses the cached user id or starts one lookup, and falls
+	   back to the old fingerprint key until the lookup answers */
+	apiKeyIdentityFor(token)
+	user := reliabilityUserKey(token)
+	legacy := apiKeyLegacyKey(token)
+	if user == legacy || db == nil {
+		return user
+	}
+	if err := mergeReliabilityUser(db, legacy, user); err != nil {
+		return legacy
+	}
+	return user
+}
+
+// mergeReliabilityUser copies rows saved under the old API-key fingerprint key
+// to the account user id. The old rows are kept, so a concurrent reader that
+// falls back to the fingerprint key never loses them; existing target rows win
+// on a shared bucket, and the newer latest window wins.
+func mergeReliabilityUser(db *sql.DB, from, to string) error {
+	if from == "" || to == "" || from == to {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	/* Excuses and rows from both keys are compared by when they were saved, so
+	   the newer observation of a bucket wins. */
+	for _, step := range []struct {
+		stmt string
+		args []any
+	}{
+		{`INSERT INTO reliability_excused(user_key, bucket, time_ms, saved_ms)
+			SELECT ?, bucket, time_ms, saved_ms FROM reliability_excused WHERE user_key = ?
+			ON CONFLICT(user_key, bucket) DO UPDATE SET saved_ms=MAX(saved_ms, excluded.saved_ms)`, []any{to, from}},
+		{`DELETE FROM reliability_excused WHERE user_key = ? AND EXISTS (SELECT 1 FROM reliability_buckets b
+			WHERE b.user_key IN (?, ?) AND b.bucket = reliability_excused.bucket AND b.saved_ms > reliability_excused.saved_ms)`, []any{to, from, to}},
+		{`DELETE FROM reliability_buckets WHERE user_key IN (?, ?)
+			AND bucket IN (SELECT bucket FROM reliability_excused WHERE user_key = ?)`, []any{from, to, to}},
+		{`INSERT OR IGNORE INTO reliability_buckets(user_key, bucket, time_ms, bucket_seconds, weight, clients, total_clients, saved_ms)
+			SELECT ?, bucket, time_ms, bucket_seconds, weight, clients, total_clients, saved_ms
+			FROM reliability_buckets WHERE user_key = ?`, []any{to, from}},
+	} {
+		if _, err := tx.Exec(step.stmt, step.args...); err != nil {
+			return err
+		}
+	}
+	/* the latest window is one row per account: keep the newer attempt */
+	var fBody, fErr string
+	var fFetched, fAttempt int64
+	ferr := tx.QueryRow(`SELECT body, fetched_ms, attempt_ms, last_error FROM reliability_latest WHERE user_key = ?`, from).
+		Scan(&fBody, &fFetched, &fAttempt, &fErr)
+	if ferr != nil && !errors.Is(ferr, sql.ErrNoRows) {
+		return ferr
+	}
+	if ferr == nil {
+		var tFetched, tAttempt int64
+		terr := tx.QueryRow(`SELECT fetched_ms, attempt_ms FROM reliability_latest WHERE user_key = ?`, to).
+			Scan(&tFetched, &tAttempt)
+		if terr != nil && !errors.Is(terr, sql.ErrNoRows) {
+			return terr
+		}
+		if errors.Is(terr, sql.ErrNoRows) || fFetched > tFetched || (fFetched == tFetched && fAttempt > tAttempt) {
+			if _, err := tx.Exec(`INSERT INTO reliability_latest(user_key, body, fetched_ms, attempt_ms, last_error) VALUES(?,?,?,?,?)
+				ON CONFLICT(user_key) DO UPDATE SET body=excluded.body, fetched_ms=excluded.fetched_ms,
+				attempt_ms=excluded.attempt_ms, last_error=excluded.last_error`,
+				to, fBody, fFetched, fAttempt, fErr); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
 }
 
 func ensureReliabilitySchema(db *sql.DB) error {
@@ -161,6 +260,13 @@ func ensureReliabilitySchema(db *sql.DB) error {
 			fetched_ms INTEGER NOT NULL DEFAULT 0,
 			attempt_ms INTEGER NOT NULL DEFAULT 0,
 			last_error TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE TABLE IF NOT EXISTS reliability_excused (
+			user_key TEXT NOT NULL,
+			bucket INTEGER NOT NULL,
+			time_ms INTEGER NOT NULL,
+			saved_ms INTEGER NOT NULL,
+			PRIMARY KEY (user_key, bucket)
 		)`,
 	} {
 		if _, err := db.Exec(stmt); err != nil {
@@ -192,8 +298,14 @@ func storeReliability(db *sql.DB, user string, w *reliabilityWindow, raw []byte,
 	step := int64(w.BucketDurationSeconds) * 1000
 	n := 0
 	for i, weight := range w.ReliabilityWeights {
+		bucket := w.MinBucketNumber + int64(i)
 		if len(w.Excused) > 0 && w.Excused[i] {
-			if _, err := tx.Exec(`DELETE FROM reliability_buckets WHERE user_key = ? AND bucket = ?`, user, w.MinBucketNumber+int64(i)); err != nil {
+			if _, err := tx.Exec(`DELETE FROM reliability_buckets WHERE user_key = ? AND bucket = ?`, user, bucket); err != nil {
+				return 0, err
+			}
+			if _, err := tx.Exec(`INSERT INTO reliability_excused(user_key, bucket, time_ms, saved_ms) VALUES(?,?,?,?)
+				ON CONFLICT(user_key, bucket) DO UPDATE SET time_ms=excluded.time_ms, saved_ms=excluded.saved_ms`,
+				user, bucket, w.MinTimeUnixMilli+int64(i)*step, now.UnixMilli()); err != nil {
 				return 0, err
 			}
 			continue
@@ -201,7 +313,11 @@ func storeReliability(db *sql.DB, user string, w *reliabilityWindow, raw []byte,
 		if math.IsNaN(weight) || math.IsInf(weight, 0) {
 			continue
 		}
-		if _, err := stmt.Exec(user, w.MinBucketNumber+int64(i), w.MinTimeUnixMilli+int64(i)*step,
+		if _, err := tx.Exec(`DELETE FROM reliability_excused WHERE user_key = ? AND bucket = ?`, user, bucket); err != nil {
+			return 0, err
+		}
+		if _, err := stmt.Exec(user, bucket,
+			w.MinTimeUnixMilli+int64(i)*step,
 			w.BucketDurationSeconds, weight, w.ClientCounts[i], w.TotalClientCounts[i], now.UnixMilli()); err != nil {
 			return 0, err
 		}
@@ -209,6 +325,9 @@ func storeReliability(db *sql.DB, user string, w *reliabilityWindow, raw []byte,
 	}
 	cut := now.Add(-reliabilityKeepDays * 24 * time.Hour).UnixMilli()
 	if _, err := tx.Exec(`DELETE FROM reliability_buckets WHERE time_ms < ?`, cut); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(`DELETE FROM reliability_excused WHERE time_ms < ?`, cut); err != nil {
 		return 0, err
 	}
 	if _, err := tx.Exec(`INSERT INTO reliability_latest(user_key, body, fetched_ms, attempt_ms, last_error) VALUES(?,?,?,?, '')
@@ -231,7 +350,12 @@ func noteReliabilityFailure(db *sql.DB, user string, cause error, now time.Time)
 // pollReliability does one fetch and save. Any failure is recorded and
 // returned, and never touches data that was saved before.
 func pollReliability(db *sql.DB, token string, fetch func(string) (*reliabilityWindow, []byte, error), now time.Time) error {
-	user := reliabilityUserKey(token)
+	if isAPIKeyCredential(token) {
+		if _, err := apiKeyIdentityResolve(token); err != nil {
+			fmt.Printf("[reliability] API key user lookup failed: %v\n", err)
+		}
+	}
+	user := reliabilityUser(db, token)
 	w, raw, err := fetch(token)
 	if err != nil {
 		noteReliabilityFailure(db, user, err, now)
@@ -401,8 +525,10 @@ func buildReliabilityPayload(db *sql.DB, user string, days int, now time.Time) (
 	p.Stale = p.FetchedMs == 0 || now.Sub(time.UnixMilli(p.FetchedMs)) > reliabilityStaleAfter
 	toMs := now.UnixMilli()
 	fromMs := now.Add(-time.Duration(days) * 24 * time.Hour).UnixMilli()
-	rows, err := db.Query(`SELECT time_ms, bucket_seconds, weight, clients, total_clients FROM reliability_buckets
-		WHERE user_key=? AND time_ms >= ? AND time_ms < ? ORDER BY time_ms`, user, fromMs, toMs)
+	rows, err := db.Query(`SELECT b.time_ms, b.bucket_seconds, b.weight, b.clients, b.total_clients FROM reliability_buckets b
+		WHERE b.user_key=? AND b.time_ms >= ? AND b.time_ms < ?
+		  AND NOT EXISTS (SELECT 1 FROM reliability_excused e WHERE e.user_key = b.user_key AND e.bucket = b.bucket)
+		ORDER BY b.time_ms`, user, fromMs, toMs)
 	if err != nil {
 		return p, err
 	}
@@ -447,7 +573,7 @@ func handleReliability(db *sql.DB, token string, nowFn func() time.Time) http.Ha
 			}
 			days = d
 		}
-		p, err := buildReliabilityPayload(db, reliabilityUserKey(token), days, nowFn())
+		p, err := buildReliabilityPayload(db, reliabilityUser(db, token), days, nowFn())
 		if err != nil {
 			http.Error(w, "reliability read failed", 500)
 			return

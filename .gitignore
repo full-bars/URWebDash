@@ -1,3 +1,9 @@
+.env
+data/
+# documented secret-file names; keep real files outside the repo and context
+urnet_key
+urnet_user
+urnet_password
 *.db
 *.db-shm
 *.db-wal
