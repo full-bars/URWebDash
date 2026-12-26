@@ -514,3 +514,47 @@ func TestServiceEnvSourceSwitchMatchesRuntime(t *testing.T) {
 		}
 	})
 }
+
+// Removing password_signin.json after fixing a rejected or verification-blocked
+// account must let a running process try again once the wait has ended; before
+// the wait ends the in-memory guard still blocks.
+func TestVerificationRecoveryHonorsStateReset(t *testing.T) {
+	const userAuth = "synthetic-user@example.invalid"
+	const password = "synthetic-password-value"
+	base := time.Now()
+	resetCredentialGlobals(t)
+	e := newSecretTestEnv(t)
+	u, p := passwordSecretEnv(t, e, userAuth, password)
+	tok := syntheticSessionToken("net", "u", base.Add(24*time.Hour))
+	srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {
+		if n == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"verification_required":{"user_auth":"synthetic"}}`))
+			return
+		}
+		writeSignInJSON(w, tok)
+	})
+	coordBaseURL = srv.srv.URL
+	passwordNow = func() time.Time { return base }
+	cfg := passwordSecretConfig{u, p}
+	if _, err := passwordRefreshTokenFor(tok, cfg, base, time.Time{}); err == nil {
+		t.Fatal("expected a verification-required error")
+	}
+	if err := os.Remove(passwordBackoffPath()); err != nil {
+		t.Fatal(err)
+	}
+	/* removing the state before the wait ends does not bypass the guard */
+	if _, err := passwordRefreshTokenFor(tok, cfg, base.Add(30*time.Second), time.Time{}); err != nil {
+		t.Fatalf("early retry error = %v, want wait", err)
+	}
+	if srv.callCount() != 1 {
+		t.Fatalf("calls inside the wait after removal = %d, want 1", srv.callCount())
+	}
+	got, err := passwordRefreshTokenFor(tok, cfg, base.Add(time.Hour), time.Time{})
+	if err != nil || got != tok {
+		t.Fatalf("after removing the state and waiting = %q, %v; want the new session", got, err)
+	}
+	if srv.callCount() != 2 {
+		t.Fatalf("sign-in calls after the reset = %d, want 2", srv.callCount())
+	}
+}

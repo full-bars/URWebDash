@@ -690,7 +690,15 @@ func attemptPasswordSignInLocked(expected, userAuth, password, binding string, n
 		return "", passwordSignInRejectedMessage(st)
 	}
 	if memOK && mem.Rejected && mem.Credential == binding {
-		return "", passwordSignInRejectedMessage(mem)
+		/* The operator removes password_signin.json to allow another try.
+		   Honor that explicit reset once the wait from the rejection has
+		   ended; before then memory still blocks, and a broken state path
+		   keeps blocking. */
+		if _, waiting := passwordBackoffBlocked(mem, now); waiting {
+			return "", passwordSignInRejectedMessage(mem)
+		}
+		passwordSignInMemoryStore(passwordSignInBackoff{})
+		memOK = false
 	}
 	var wait time.Duration
 	var blocked bool
