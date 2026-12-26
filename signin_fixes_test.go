@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -531,4 +532,42 @@ func TestPasswordSignInSerializedAcrossProcesses(t *testing.T) {
 			t.Fatalf("second process signed in again: calls = %d, want 1", srv.callCount())
 		}
 	})
+}
+
+// Coordinator error responses never echo their body, which could carry a
+// bearer token, into errors that are logged or returned to the browser.
+func TestCoordinatorErrorDoesNotEchoBody(t *testing.T) {
+	resetCredentialGlobals(t)
+	key := testAPIKey('A')
+	oldClient := httpClient
+	defer func() { httpClient = oldClient }()
+	httpClient = &http.Client{Transport: passwordSigInRoundTrip(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusUnauthorized,
+			Header:     http.Header{},
+			Body:       io.NopCloser(strings.NewReader("authorization bearer " + key)),
+		}, nil
+	})}
+	calls := []struct {
+		name string
+		run  func() error
+	}{
+		{"fetchStats", func() error { _, err := fetchStats(key); return err }},
+		{"fetchPayouts", func() error { _, err := fetchPayouts(key); return err }},
+		{"fetchPoints", func() error { _, err := fetchPoints(key); return err }},
+	}
+	for _, c := range calls {
+		t.Run(c.name, func(t *testing.T) {
+			err := c.run()
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if !strings.Contains(err.Error(), "API 401") {
+				t.Fatalf("error = %v, want fixed status error", err)
+			}
+			if strings.Contains(err.Error(), key) || strings.Contains(err.Error(), "authorization") {
+				t.Fatalf("error echoed the response body: %v", err)
+			}
+		})
+	}
 }

@@ -657,16 +657,16 @@ func fetchStats(token string) (*walletStats, error) {
 	}
 	defer resp.Body.Close()
 	noteAuthRefused(token, resp.StatusCode)
-
+	if resp.StatusCode != 200 {
+		/* never relay an arbitrary response body: it can echo request data */
+		herr := fmt.Errorf("API %d", resp.StatusCode)
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
+		return nil, herr
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("read body: %w", err)
-	}
-	if resp.StatusCode != 200 {
-		herr := fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
-		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
-		return nil, herr
 	}
 
 	var s walletStats
@@ -816,16 +816,16 @@ func fetchPayouts(token string) (*accountResponse, error) {
 	}
 	defer resp.Body.Close()
 	noteAuthRefused(token, resp.StatusCode)
-
+	if resp.StatusCode != 200 {
+		/* never relay an arbitrary response body: it can echo request data */
+		herr := fmt.Errorf("API %d", resp.StatusCode)
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
+		return nil, herr
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("read body: %w", err)
-	}
-	if resp.StatusCode != 200 {
-		herr := fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
-		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
-		return nil, herr
 	}
 
 	var r accountResponse
@@ -855,16 +855,16 @@ func fetchPoints(token string) ([]pointEntry, error) {
 	}
 	defer resp.Body.Close()
 	noteAuthRefused(token, resp.StatusCode)
-
+	if resp.StatusCode != 200 {
+		/* never relay an arbitrary response body: it can echo request data */
+		herr := fmt.Errorf("API %d", resp.StatusCode)
+		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
+		return nil, herr
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
 		return nil, fmt.Errorf("read body: %w", err)
-	}
-	if resp.StatusCode != 200 {
-		herr := fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
-		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
-		return nil, herr
 	}
 
 	var r pointsResponse
