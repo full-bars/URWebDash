@@ -96,7 +96,8 @@ func fetchReliability(token string) (*reliabilityWindow, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+bearerToken(token))
+	bearer := bearerToken(token)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Accept", "*/*")
 	start := time.Now()
 	resp, err := httpClient.Do(req)
@@ -106,7 +107,7 @@ func fetchReliability(token string) (*reliabilityWindow, []byte, error) {
 		return nil, nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
-	noteAuthRefused(token, resp.StatusCode)
+	noteAuthRefused(bearer, resp.StatusCode)
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		sourceTelemetry.record("rest:urnetwork", sanitizeHost(reliabilityURL), "api", dur, err, time.Now())

@@ -118,7 +118,9 @@ func (c *leaderboardClient) request(kind, method, path string, body []byte, auth
 		return nil, http.StatusBadGateway
 	}
 	defer resp.Body.Close()
-	noteAuthRefused(c.token, resp.StatusCode)
+	if auth {
+		noteAuthRefused(token, resp.StatusCode)
+	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return nil, http.StatusUnauthorized
 	}

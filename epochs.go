@@ -441,7 +441,8 @@ func fetchJSON(rawURL, token string, out interface{}) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+bearerToken(token))
+	bearer := bearerToken(token)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	start := time.Now()
 	resp, err := fetchJSONClient.Do(req)
 	dur := time.Since(start)
@@ -450,7 +451,7 @@ func fetchJSON(rawURL, token string, out interface{}) error {
 		return err
 	}
 	defer resp.Body.Close()
-	noteAuthRefused(token, resp.StatusCode)
+	noteAuthRefused(bearer, resp.StatusCode)
 	if resp.StatusCode != http.StatusOK {
 		herr := fmt.Errorf("GET %s: %s", rawURL, resp.Status)
 		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())

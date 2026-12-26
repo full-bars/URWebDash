@@ -192,16 +192,17 @@ func (f *tokenFollower) startPassword(token string, cfg passwordSecretConfig) {
 	f.mu.Unlock()
 }
 
-// markAuthRefused records that the coordinator answered 401 for the token the
-// caller was given. In password mode the next use signs in again, subject to
-// the backoff.
+// markAuthRefused records that the coordinator answered 401 for the exact
+// bearer token the caller sent. A late 401 for a token that has already been
+// replaced is ignored. In password mode the next use signs in again, subject
+// to the backoff.
 func (f *tokenFollower) markAuthRefused(token string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.password || token == "" || token != f.first {
+	if !f.password || token == "" || token != f.current {
 		return
 	}
-	f.authRefused = f.current
+	f.authRefused = token
 }
 
 // bearerToken returns the token to send for the one the caller was given at

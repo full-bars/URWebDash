@@ -85,7 +85,8 @@ func fetchSNWallet(token string) (*snWalletEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+bearerToken(token))
+	bearer := bearerToken(token)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	start := time.Now()
 	client := walletHTTPClient
 	resp, err := client.Do(req)
@@ -96,7 +97,7 @@ func fetchSNWallet(token string) (*snWalletEntry, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	noteAuthRefused(token, resp.StatusCode)
+	noteAuthRefused(bearer, resp.StatusCode)
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != 200 {
 		herr := fmt.Errorf("sn/wallet: HTTP %d", resp.StatusCode)

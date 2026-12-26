@@ -258,22 +258,29 @@ func TestPasswordRefreshLogNeverPrintsSecrets(t *testing.T) {
 }
 
 // A real coordinator client call answering 401 marks the password token
-// refused, so the next bearerToken read signs in again once.
+// refused, so the next bearerToken read signs in again once, and the next
+// request uses the refreshed token.
 func TestCoordinator401MarksPasswordTokenRefused(t *testing.T) {
 	resetCredentialGlobals(t)
 	e := newSecretTestEnv(t)
 	passwordSecretEnv(t, e, "synthetic-user@example.invalid", "synthetic-password-value")
 	cfg, _, _ := passwordSecretConfigFromEnv()
-	tok := syntheticSessionToken("synthetic-net", "user-1", time.Now().Add(30*24*time.Hour))
-	newTok := syntheticSessionToken("synthetic-net", "user-1", time.Now().Add(30*24*time.Hour))
+	now := time.Now()
+	tok := syntheticSessionToken("synthetic-net", "user-1", now.Add(29*24*time.Hour))
+	newTok := syntheticSessionToken("synthetic-net", "user-1", now.Add(30*24*time.Hour))
+	if tok == newTok {
+		t.Fatal("test tokens must be distinct")
+	}
 
 	var calls int
+	var gotAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") == "Bearer "+tok {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"error":{"message":"Not authorized."}}`))
 			return
 		}
+		gotAuth = r.Header.Get("Authorization")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"network_user":{"user_id":"user-1","network_name":"synthetic-net"}}`))
 	}))
@@ -299,5 +306,14 @@ func TestCoordinator401MarksPasswordTokenRefused(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("sign-in calls = %d, want 1", calls)
+	}
+	/* the next coordinator request uses the refreshed token */
+	coordBaseURL = srv.URL
+	gotAuth = ""
+	if err := fetchJSON(coordBaseURL+"/network/user", tok, &out); err != nil {
+		t.Fatalf("fetchJSON with refreshed token: %v", err)
+	}
+	if gotAuth != "Bearer "+newTok {
+		t.Fatalf("next request Authorization = %q, want Bearer with the refreshed token", gotAuth)
 	}
 }

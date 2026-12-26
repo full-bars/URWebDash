@@ -645,7 +645,8 @@ func fetchStats(token string) (*walletStats, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+bearerToken(token))
+	bearer := bearerToken(token)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Accept", "*/*")
 
 	start := time.Now()
@@ -656,7 +657,7 @@ func fetchStats(token string) (*walletStats, error) {
 		return nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
-	noteAuthRefused(token, resp.StatusCode)
+	noteAuthRefused(bearer, resp.StatusCode)
 	if resp.StatusCode != 200 {
 		/* never relay an arbitrary response body: it can echo request data */
 		herr := fmt.Errorf("API %d", resp.StatusCode)
@@ -804,7 +805,8 @@ func fetchPayouts(token string) (*accountResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+bearerToken(token))
+	bearer := bearerToken(token)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Accept", "*/*")
 
 	start := time.Now()
@@ -815,7 +817,7 @@ func fetchPayouts(token string) (*accountResponse, error) {
 		return nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
-	noteAuthRefused(token, resp.StatusCode)
+	noteAuthRefused(bearer, resp.StatusCode)
 	if resp.StatusCode != 200 {
 		/* never relay an arbitrary response body: it can echo request data */
 		herr := fmt.Errorf("API %d", resp.StatusCode)
@@ -843,7 +845,8 @@ func fetchPoints(token string) ([]pointEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+bearerToken(token))
+	bearer := bearerToken(token)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Accept", "*/*")
 
 	start := time.Now()
@@ -854,7 +857,7 @@ func fetchPoints(token string) ([]pointEntry, error) {
 		return nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
-	noteAuthRefused(token, resp.StatusCode)
+	noteAuthRefused(bearer, resp.StatusCode)
 	if resp.StatusCode != 200 {
 		/* never relay an arbitrary response body: it can echo request data */
 		herr := fmt.Errorf("API %d", resp.StatusCode)

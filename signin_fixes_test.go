@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -569,5 +570,84 @@ func TestCoordinatorErrorDoesNotEchoBody(t *testing.T) {
 				t.Fatalf("error echoed the response body: %v", err)
 			}
 		})
+	}
+}
+
+// A late 401 for a token that was already replaced must not mark the newer
+// token refused and trigger another sign-in.
+func TestPasswordStale401IgnoredAfterRefresh(t *testing.T) {
+	resetCredentialGlobals(t)
+	e := newSecretTestEnv(t)
+	passwordSecretEnv(t, e, "synthetic-user@example.invalid", "synthetic-password-value")
+	cfg, _, err := passwordSecretConfigFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	a := syntheticSessionToken("synthetic-net", "user-1", now.Add(29*24*time.Hour))
+	b := syntheticSessionToken("synthetic-net", "user-1", now.Add(30*24*time.Hour))
+	c := syntheticSessionToken("synthetic-net", "user-1", now.Add(28*24*time.Hour))
+	calls := 0
+	srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {
+		calls = n
+		if n == 1 {
+			writeSignInJSON(w, b)
+			return
+		}
+		writeSignInJSON(w, c)
+	})
+	coordBaseURL = srv.srv.URL
+	passwordNow = func() time.Time { return now }
+	var f tokenFollower
+	f.startPassword(a, cfg)
+	f.markAuthRefused(a)
+	if got := f.get(a, now); got != b {
+		t.Fatalf("first refresh = %q, want token B", got)
+	}
+	if calls != 1 {
+		t.Fatalf("sign-in calls = %d, want 1", calls)
+	}
+	f.markAuthRefused(a)
+	if got := f.get(a, now.Add(2*time.Minute)); got != b {
+		t.Fatalf("late 401 replaced B with %q", got)
+	}
+	if calls != 1 {
+		t.Fatalf("late 401 triggered another sign-in: calls = %d, want 1", calls)
+	}
+	/* a real 401 for the current token B still refreshes */
+	f.markAuthRefused(b)
+	if got := f.get(a, now.Add(3*time.Minute)); got != c {
+		t.Fatalf("refresh after 401 for B = %q, want token C", got)
+	}
+	if calls != 2 {
+		t.Fatalf("sign-in calls = %d, want 2", calls)
+	}
+}
+
+// Public leaderboard requests carry no Authorization header and their 401
+// must not mark the signed-in password token refused.
+func TestPublicLeaderboard401DoesNotMarkSessionRefused(t *testing.T) {
+	resetCredentialGlobals(t)
+	e := newSecretTestEnv(t)
+	passwordSecretEnv(t, e, "synthetic-user@example.invalid", "synthetic-password-value")
+	cfg, _, _ := passwordSecretConfigFromEnv()
+	tok := syntheticSessionToken("synthetic-net", "user-1", time.Now().Add(30*24*time.Hour))
+	liveToken.startPassword(tok, cfg)
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	c := newLeaderboardClient(srv.URL, tok)
+	_, status := c.request("protocol", http.MethodGet, "/sn/top?limit=50&filter=all", nil, false)
+	if status != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", status)
+	}
+	if gotAuth != "" {
+		t.Fatalf("public request sent Authorization %q", gotAuth)
+	}
+	if liveToken.authRefused != "" {
+		t.Fatalf("public 401 marked the session refused: %q", liveToken.authRefused)
 	}
 }
