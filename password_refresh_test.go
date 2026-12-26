@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -249,5 +250,50 @@ func TestPasswordRefreshLogNeverPrintsSecrets(t *testing.T) {
 	})
 	if strings.Contains(out, password) || strings.Contains(out, userAuth) {
 		t.Fatalf("refresh log printed a secret: %s", out)
+	}
+}
+
+// A real coordinator client call answering 401 marks the password token
+// refused, so the next bearerToken read signs in again once.
+func TestCoordinator401MarksPasswordTokenRefused(t *testing.T) {
+	resetCredentialGlobals(t)
+	e := newSecretTestEnv(t)
+	passwordSecretEnv(t, e, "synthetic-user@example.invalid", "synthetic-password-value")
+	cfg, _, _ := passwordSecretConfigFromEnv()
+	tok := syntheticSessionToken("synthetic-net", "user-1", time.Now().Add(30*24*time.Hour))
+	newTok := syntheticSessionToken("synthetic-net", "user-1", time.Now().Add(30*24*time.Hour))
+
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer "+tok {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"Not authorized."}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"network_user":{"user_id":"user-1","network_name":"synthetic-net"}}`))
+	}))
+	defer srv.Close()
+	coordBaseURL = srv.URL
+	liveToken.startPassword(tok, cfg)
+
+	var out struct{}
+	err := fetchJSON(coordBaseURL+"/network/user", tok, &out)
+	if err == nil {
+		t.Fatal("fetchJSON with a 401 response returned no error")
+	}
+	if liveToken.authRefused != tok {
+		t.Fatalf("401 from fetchJSON did not mark the password token refused: %q", liveToken.authRefused)
+	}
+	signIn := newSignInTestServer(t, func(w http.ResponseWriter, n int) {
+		calls = n
+		writeSignInJSON(w, newTok)
+	})
+	coordBaseURL = signIn.srv.URL
+	if got := bearerToken(tok); got != newTok {
+		t.Fatalf("bearerToken after 401 = %q, want refreshed token", got)
+	}
+	if calls != 1 {
+		t.Fatalf("sign-in calls = %d, want 1", calls)
 	}
 }
