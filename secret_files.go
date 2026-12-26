@@ -179,20 +179,40 @@ func passwordCredentialBinding(userAuth, password string) string {
 }
 
 // writeStoredPasswordSession saves the token and the account digest binding it
-// to the configured secret files, owner-only.
+// to the configured secret files, owner-only. The previous token is put back
+// when the binding cannot be written, so the saved session changes only after
+// both writes succeed.
 func writeStoredPasswordSession(token, binding string) error {
+	tokenPath := passwordTokenPath()
+	prevToken, prevErr := os.ReadFile(tokenPath)
+	hadPrev := prevErr == nil
+	if prevErr != nil && !errors.Is(prevErr, fs.ErrNotExist) {
+		return fmt.Errorf("read saved password session token %s: %w", tokenPath, prevErr)
+	}
+	restoreToken := func(cause error) error {
+		var rerr error
+		if hadPrev {
+			rerr = writeFileAtomic(tokenPath, prevToken, 0600)
+		} else {
+			rerr = os.Remove(tokenPath)
+			if errors.Is(rerr, fs.ErrNotExist) {
+				rerr = nil
+			}
+		}
+		if rerr != nil {
+			return fmt.Errorf("%w (also could not restore the previous password session token: %v)", cause, rerr)
+		}
+		return cause
+	}
 	if err := writeStoredPasswordToken(token); err != nil {
-		return err
+		return restoreToken(err)
 	}
 	path := passwordSessionAccountPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
+		return restoreToken(err)
 	}
 	if err := writeFileAtomic(path, []byte(binding), 0600); err != nil {
-		return err
-	}
-	if err := os.Chmod(path, 0600); err != nil {
-		return err
+		return restoreToken(err)
 	}
 	return nil
 }
