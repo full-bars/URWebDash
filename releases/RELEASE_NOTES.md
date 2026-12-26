@@ -30,7 +30,9 @@ This release adds two more ways to sign in to URWebDash: a long-lived account AP
 1. Make a folder for it, then put your API key in a file and lock it down:
 
 ```
+umask 077
 mkdir -p ~/urwebdash && cd ~/urwebdash
+install -m 600 /dev/null urnet_key
 nano urnet_key
 sudo chown 1000:1000 urnet_key && sudo chmod 400 urnet_key
 ```
@@ -77,7 +79,10 @@ docker run -d --name urwebdash --restart unless-stopped \
 1. In the same folder, put each in its own file and lock them down:
 
 ```
+umask 077
 mkdir -p ~/urwebdash && cd ~/urwebdash
+install -m 600 /dev/null urnet_user
+install -m 600 /dev/null urnet_password
 nano urnet_user
 nano urnet_password
 sudo chown 1000:1000 urnet_user urnet_password && sudo chmod 400 urnet_user urnet_password

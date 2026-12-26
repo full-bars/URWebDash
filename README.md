@@ -119,7 +119,10 @@ With a secret file, set `URNETWORK_API_KEY_FILE` as above and run `./urwebdash s
 **Docker.** Prefer a read-only secret file; the complete Compose and `docker run` examples are in [Docker](#docker). Put the key in a host file outside the project, make it readable by the container user, and point `URNETWORK_API_KEY_FILE` at `/run/secrets/urnet_key`:
 
 ```bash
-chown 1000:1000 /etc/urwebdash/urnet_key && chmod 0400 /etc/urwebdash/urnet_key
+sudo mkdir -p /etc/urwebdash
+sudo install -m 600 /dev/null /etc/urwebdash/urnet_key
+sudo nano /etc/urwebdash/urnet_key   # paste the key, save, quit
+sudo chown 1000:1000 /etc/urwebdash/urnet_key && sudo chmod 0400 /etc/urwebdash/urnet_key
 ```
 
 Mount that host file at `/run/secrets/urnet_key` read-only and set `URNETWORK_API_KEY_FILE=/run/secrets/urnet_key`. Avoid `URNETWORK_API_KEY` in the command line or `.env`: `docker inspect` exposes it until you remove the variable and re-create the container, and a backup of the data folder then holds a permanent key. If a container does start with `URNETWORK_API_KEY`, the entrypoint saves it to `/data/.urwebdash/api_key` (mode 0600), so the variable can be removed afterwards.
@@ -154,6 +157,7 @@ Password sign-in uses two secret files: `USER_AUTH_FILE` holds your URnetwork ac
 ```bash
 umask 077
 mkdir -p ~/.config/urwebdash-secrets
+install -m 600 /dev/null ~/.config/urwebdash-secrets/urnet_user
 printf '%s\n' 'you@example.com' > ~/.config/urwebdash-secrets/urnet_user
 install -m 600 /dev/null ~/.config/urwebdash-secrets/urnet_password
 $EDITOR ~/.config/urwebdash-secrets/urnet_password   # type the password, save, quit
@@ -177,8 +181,13 @@ For systemd services, pass both paths: `sudo -E USER_AUTH_FILE="$HOME/.config/ur
 **Docker.** Use the complete Compose file or `docker run` example in [Docker](#docker) with `USER_AUTH_FILE=/run/secrets/urnet_user` and `PASSWORD_FILE=/run/secrets/urnet_password`. Prepare the two host files outside the project:
 
 ```bash
-chown 1000:1000 /etc/urwebdash/urnet_user /etc/urwebdash/urnet_password
-chmod 0400 /etc/urwebdash/urnet_user /etc/urwebdash/urnet_password
+sudo mkdir -p /etc/urwebdash
+sudo install -m 600 /dev/null /etc/urwebdash/urnet_user
+sudo install -m 600 /dev/null /etc/urwebdash/urnet_password
+sudo nano /etc/urwebdash/urnet_user      # type the account email or phone, save, quit
+sudo nano /etc/urwebdash/urnet_password  # type the password, save, quit
+sudo chown 1000:1000 /etc/urwebdash/urnet_user /etc/urwebdash/urnet_password
+sudo chmod 0400 /etc/urwebdash/urnet_user /etc/urwebdash/urnet_password
 ```
 
 Mount them read-only at `/run/secrets/urnet_user` and `/run/secrets/urnet_password` (the Compose example uses `file:` secrets; plain Compose does not encrypt them). The dashboard signs in once and saves only the session token at `/data/.urwebdash/password_session_token` (mode 0600).
@@ -453,7 +462,7 @@ docker run -d --name urwebdash \
   ghcr.io/full-bars/urwebdash
 ```
 
-All state lives in the `urwebdash-data` volume (or `./data` with Compose). Back up the data and `.env` together, neither alone is complete.
+Dashboard data lives in the `urwebdash-data` volume (or `./data` with Compose); back it up together with `.env`, neither alone is complete. Secret files named by `URNETWORK_API_KEY_FILE`, `USER_AUTH_FILE` or `PASSWORD_FILE` live outside the volume: back them up securely too, or provide replacement credential files before restoring the container.
 
 Port binding controls exposure (`0.0.0.0` inside the container is normal):
 

@@ -440,3 +440,53 @@ func TestUninstallDocsSecretFiles(t *testing.T) {
 		}
 	}
 }
+
+// Docker secret-file creation steps keep the key and password files owner-only
+// from the first write, including when a file already exists.
+func TestDockerSecretFilesCreatedOwnerOnly(t *testing.T) {
+	notes, err := os.ReadFile("releases/RELEASE_NOTES.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"umask 077\nmkdir -p ~/urwebdash && cd ~/urwebdash\ninstall -m 600 /dev/null urnet_key\nnano urnet_key",
+		"umask 077\nmkdir -p ~/urwebdash && cd ~/urwebdash\ninstall -m 600 /dev/null urnet_user\ninstall -m 600 /dev/null urnet_password\nnano urnet_user",
+	} {
+		if !strings.Contains(string(notes), want) {
+			t.Errorf("releases/RELEASE_NOTES.md missing safe Docker secret steps %q", want)
+		}
+	}
+	if strings.Contains(string(notes), "mkdir -p ~/urwebdash && cd ~/urwebdash\nnano ") {
+		t.Error("releases/RELEASE_NOTES.md still opens a credential file without restricting its mode")
+	}
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"install -m 600 /dev/null ~/.config/urwebdash-secrets/urnet_user",
+		"sudo install -m 600 /dev/null /etc/urwebdash/urnet_key",
+		"sudo install -m 600 /dev/null /etc/urwebdash/urnet_user",
+		"sudo install -m 600 /dev/null /etc/urwebdash/urnet_password",
+	} {
+		if !strings.Contains(string(readme), want) {
+			t.Errorf("README.md missing safe secret-file creation %q", want)
+		}
+	}
+}
+
+// Docker backup guidance must mention the external secret files.
+func TestDockerBackupDocsIncludeSecretFiles(t *testing.T) {
+	sec := readmeSection(t, "## Docker")
+	if strings.Contains(sec, "All state lives") {
+		t.Error("README Docker section still claims all state is in the volume and .env")
+	}
+	for _, want := range []string{
+		"Secret files named by `URNETWORK_API_KEY_FILE`, `USER_AUTH_FILE` or `PASSWORD_FILE` live outside the volume",
+		"back them up securely too, or provide replacement credential files before restoring the container",
+	} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("README Docker backup guidance missing %q", want)
+		}
+	}
+}
