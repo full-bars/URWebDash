@@ -34,7 +34,7 @@ func TestDocumentedEnvVarsMatchExampleEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read example.env: %v", err)
 	}
-	for _, name := range []string{"URWEBDASH_HOME", "COINGECKO_API_KEY", "BT_RPC_URL", "PRICE_RPC", "ROOTWATCH_RPC", "API_KEY_PATH", "URNETWORK_API_KEY", "URNETWORK_API_KEY_FILE", "URNETWORK_USER_AUTH_FILE", "URNETWORK_PASSWORD_FILE"} {
+	for _, name := range []string{"URWEBDASH_HOME", "COINGECKO_API_KEY", "BT_RPC_URL", "PRICE_RPC", "ROOTWATCH_RPC", "API_KEY_PATH", "URNETWORK_API_KEY", "URNETWORK_API_KEY_FILE", "USER_AUTH_FILE", "PASSWORD_FILE"} {
 		if !strings.Contains(table, "| `"+name+"` |") {
 			t.Errorf("README env table has no row for %s", name)
 		}
@@ -220,8 +220,8 @@ func TestSecretFileDocs(t *testing.T) {
 	sec := readmeSection(t, "### Signing in from secret files")
 	for _, want := range []string{
 		"`URNETWORK_API_KEY_FILE`",
-		"`URNETWORK_USER_AUTH_FILE`",
-		"`URNETWORK_PASSWORD_FILE`",
+		"`USER_AUTH_FILE`",
+		"`PASSWORD_FILE`",
 		"never ignored: a missing, unreadable or wrong file is a clear error, with no fallback to another credential",
 		"never copied into the data folder, exported into the environment of any process, or logged",
 		"Set both or neither; one alone is a clear error",
@@ -242,8 +242,8 @@ func TestSecretFileDocs(t *testing.T) {
 	}
 	for _, want := range []string{
 		"#URNETWORK_API_KEY_FILE=",
-		"#URNETWORK_USER_AUTH_FILE=",
-		"#URNETWORK_PASSWORD_FILE=",
+		"#USER_AUTH_FILE=",
+		"#PASSWORD_FILE=",
 		"only Swarm encrypts secrets",
 		"Compose ignores uid, gid and mode for file secrets",
 		"password is the most sensitive",
@@ -270,8 +270,8 @@ func TestDockerSecretFileDocs(t *testing.T) {
 		"chown 1000:1000 urnet_key && chmod 0400 urnet_key",
 		"-v /path/on/host/urnet_key:/run/secrets/urnet_key:ro",
 		"With plain `docker run`, bind-mount the key file read-only (also an unencrypted mounted host file; only Swarm encrypts secrets)",
-		"URNETWORK_USER_AUTH_FILE=/run/secrets/urnet_user",
-		"URNETWORK_PASSWORD_FILE=/run/secrets/urnet_password",
+		"USER_AUTH_FILE=/run/secrets/urnet_user",
+		"PASSWORD_FILE=/run/secrets/urnet_password",
 		"password is the most sensitive credential because it gives full account access and works on the website; an API key is the better choice",
 	} {
 		if !strings.Contains(docker, want) {
@@ -283,8 +283,8 @@ func TestDockerSecretFileDocs(t *testing.T) {
 		want   []string
 	}{
 		{"| `URNETWORK_API_KEY_FILE` |", []string{"never copied into the data folder", "no fallback", "able to read it"}},
-		{"| `URNETWORK_USER_AUTH_FILE` |", []string{"both", "password is the most sensitive", "API key is the better choice"}},
-		{"| `URNETWORK_PASSWORD_FILE` |", []string{"password_session_token", "mode 0600", "never the password or user name"}},
+		{"| `USER_AUTH_FILE` |", []string{"both", "password is the most sensitive", "API key is the better choice"}},
+		{"| `PASSWORD_FILE` |", []string{"password_session_token", "mode 0600", "never the password or user name"}},
 	} {
 		var line string
 		for _, l := range strings.Split(readmeSection(t, "Environment variables:"), "\n") {
@@ -307,7 +307,7 @@ func TestDockerSecretFileDocs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read CHANGELOG.md: %v", err)
 	}
-	for _, want := range []string{"URNETWORK_API_KEY_FILE", "URNETWORK_PASSWORD_FILE", "password_session_token"} {
+	for _, want := range []string{"URNETWORK_API_KEY_FILE", "PASSWORD_FILE", "password_session_token"} {
 		if !strings.Contains(string(changelog), want) {
 			t.Errorf("CHANGELOG.md missing %q", want)
 		}
@@ -320,7 +320,7 @@ func TestUninstallDocsSecretFiles(t *testing.T) {
 	sec := readmeSection(t, "### Uninstall")
 	for _, want := range []string{
 		"the saved password sign-in token (`~/.urwebdash/password_session_token`)",
-		"It never deletes the secret files named by `URNETWORK_API_KEY_FILE`, `URNETWORK_USER_AUTH_FILE` or `URNETWORK_PASSWORD_FILE`",
+		"It never deletes the secret files named by `URNETWORK_API_KEY_FILE`, `USER_AUTH_FILE` or `PASSWORD_FILE`",
 	} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("README uninstall section missing %q", want)

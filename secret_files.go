@@ -2,7 +2,7 @@ package main
 
 // Secret-file credentials read from mounted files instead of environment
 // values: a long-lived API key (URNETWORK_API_KEY_FILE) and a user
-// auth/password pair (URNETWORK_USER_AUTH_FILE, URNETWORK_PASSWORD_FILE).
+// auth/password pair (USER_AUTH_FILE, PASSWORD_FILE).
 //
 // Only file paths come from the environment. Secret values stay in memory,
 // are sent only to the coordinator, and never reach the data folder, a log
@@ -33,8 +33,8 @@ import (
 
 const (
 	apiKeyFileEnv   = "URNETWORK_API_KEY_FILE"
-	userAuthFileEnv = "URNETWORK_USER_AUTH_FILE"
-	passwordFileEnv = "URNETWORK_PASSWORD_FILE"
+	userAuthFileEnv = "USER_AUTH_FILE"
+	passwordFileEnv = "PASSWORD_FILE"
 )
 
 // A network session token lives 30 days. Sign in again when a week or less
