@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/term"
 )
 
 // setup implements `urwebdash setup`. Two modes:
@@ -179,17 +182,27 @@ func fatal(format string, a ...interface{}) {
 	os.Exit(1)
 }
 
-// promptTTY returns a reader attached to the controlling terminal.
+// promptTerminal returns the terminal to ask on: stdin when it is a terminal,
+// else /dev/tty (so `curl | bash` still prompts). nil when truly headless.
+func promptTerminal() *os.File {
+	if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+		return os.Stdin
+	}
+	if tty, err := os.Open("/dev/tty"); err == nil {
+		return tty
+	}
+	return nil
+}
+
+// promptReader returns a reader attached to the controlling terminal.
 // Under `curl | bash`, stdin is the pipe - but /dev/tty still reaches the
 // user's keyboard, so prompts keep working. Returns nil if truly headless.
 func promptReader() *bufio.Reader {
-	if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
-		return bufio.NewReader(os.Stdin)
+	f := promptTerminal()
+	if f == nil {
+		return nil
 	}
-	if tty, err := os.Open("/dev/tty"); err == nil {
-		return bufio.NewReader(tty)
-	}
-	return nil
+	return bufio.NewReader(f)
 }
 
 func prompt(label string) string {
@@ -252,7 +265,8 @@ func setupTokenTo(d setupTokenDeps) error {
 		return nil
 	}
 
-	if b, err := os.ReadFile(d.apiKeyPath); err == nil {
+	b, err := os.ReadFile(d.apiKeyPath)
+	if err == nil {
 		if key := strings.TrimSpace(string(b)); key != "" {
 			if !validAPIKey(key) {
 				return fmt.Errorf("API key in %s is not valid (expected urn_ followed by 52 letters or digits)", d.apiKeyPath)
@@ -260,6 +274,8 @@ func setupTokenTo(d setupTokenDeps) error {
 			fmt.Fprintf(d.out, "[setup] API key found at %s\n", d.apiKeyPath)
 			return nil
 		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read API key %s: %w", d.apiKeyPath, err)
 	}
 	if b, err := os.ReadFile(d.path); err == nil && len(strings.TrimSpace(string(b))) > 0 {
 		fmt.Fprintf(d.out, "[setup] token found at %s\n", d.path)
@@ -302,19 +318,25 @@ func setupTokenTo(d setupTokenDeps) error {
 	return nil
 }
 
-// askSecret prompts for a secret and clears the line after it is read so it
-// does not linger in scrollback.
+// askSecret prompts for a secret without echoing it on the terminal and then
+// prints a newline. It never falls back to echoed input, so the value stays
+// out of the screen and the scrollback.
 func askSecret(label string) string {
-	value := prompt(label)
-	if r := promptReader(); r != nil {
-		clearLine()
+	f := promptTerminal()
+	if f == nil {
+		fmt.Printf("%s(skipped: no terminal available)\n", label)
+		return ""
 	}
-	return value
-}
-
-// clearLine erases the current terminal line (best effort, POSIX terminals).
-func clearLine() {
-	fmt.Print("\033[2K\r")
+	if f != os.Stdin {
+		defer f.Close()
+	}
+	fmt.Print(label)
+	b, err := term.ReadPassword(int(f.Fd()))
+	fmt.Println()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 func exchangeAuthCode(code string) (string, error) {
@@ -513,9 +535,7 @@ func setupInstallServices() {
 		fatal("daemon-reload: %v", err)
 	}
 
-	jwt := filepath.Join(home, ".urnetwork", "jwt")
-	b, err := os.ReadFile(jwt)
-	hasToken := err == nil && len(strings.TrimSpace(string(b))) > 0
+	hasToken := installedCredential(home)
 	for _, args := range serviceCommands(hasToken) {
 		run = exec.Command("systemctl", args...)
 		run.Stdout, run.Stderr = os.Stdout, os.Stderr
@@ -528,6 +548,20 @@ func setupInstallServices() {
 		return
 	}
 	fmt.Println("[setup] done. dashboard: http://127.0.0.1:3001")
+}
+
+// installedCredential reports whether home has a saved session token or a
+// dashboard-owned API key file, so a key-only install starts the units too.
+func installedCredential(home string) bool {
+	for _, path := range []string{
+		filepath.Join(home, ".urnetwork", "jwt"),
+		filepath.Join(home, ".urwebdash", "api_key"),
+	} {
+		if b, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(b)) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // serviceCommands enables the units at boot, and restarts them when a token

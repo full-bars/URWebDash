@@ -3,11 +3,13 @@ package main
 // Long-lived URnetwork account API keys.
 //
 // The server accepts a key from https://ur.io/app/account/api-keys wherever a
-// network JWT is accepted: Authorization: Bearer urn_... . The key is a
-// network credential and never expires; revoking it revokes every client it
-// opened. It is a secret on the same level as the session token, so it stays
-// in the credential file (0600) or the environment and never appears in a
-// URL, a log or the browser.
+// network JWT is accepted: Authorization: Bearer <key>. The key is a network
+// credential and never expires. Removing it stops future requests at once; it
+// is not a session and does not revoke sessions or clients already created
+// with it (only agent keys, which this dashboard refuses, revoke the clients
+// they opened). It is a secret on the same level as the session token, so it
+// stays in the credential file (0600) or the environment and never appears in
+// a URL, a log or the browser.
 
 import (
 	"crypto/sha256"
@@ -68,18 +70,26 @@ func apiKeyFingerprint(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// apiKeyIdentity is what GET /network/user tells about the key's account: the
+// stable user id that names local history, and the display name.
+type apiKeyIdentity struct {
+	UserID      string
+	NetworkName string
+}
+
 // networkName returns the name of the signed-in network for display. A JWT
 // carries it; an API key is opaque, so its name is read from /network/user.
 func networkName(token string) string {
 	if !isAPIKeyCredential(token) {
 		return networkNameFromJWT(token)
 	}
-	return apiKeyNetworkName(token)
+	return apiKeyIdentityFor(token).NetworkName
 }
 
 type apiKeyNameCache struct {
 	mu       sync.Mutex
 	key      string // fingerprint of the key the cache belongs to
+	userID   string
 	name     string
 	loading  bool
 	failedAt time.Time
@@ -90,6 +100,7 @@ var apiKeyNames apiKeyNameCache
 // resetAPIKeyNameLocked clears the cache for key fp; caller holds the mutex.
 func resetAPIKeyNameLocked(fp string) {
 	apiKeyNames.key = fp
+	apiKeyNames.userID = ""
 	apiKeyNames.name = ""
 	apiKeyNames.loading = false
 	apiKeyNames.failedAt = time.Time{}
@@ -97,28 +108,28 @@ func resetAPIKeyNameLocked(fp string) {
 
 /* test hooks */
 var (
-	apiKeyNameFetch = fetchNetworkName
-	apiKeyNameClock = time.Now
-	apiKeyNameAsync = func(f func()) { go f() }
+	apiKeyIdentityFetch = fetchAPIKeyIdentity
+	apiKeyNameClock     = time.Now
+	apiKeyNameAsync     = func(f func()) { go f() }
 )
 
 // apiKeyNameRetry is the wait after a failed name lookup before another one
 // is started.
 const apiKeyNameRetry = time.Minute
 
-// apiKeyNetworkName returns the cached display name for an API key and starts
-// one background lookup when it has none. It never waits on the network: a
-// page render must not stall because the coordinator is slow.
-func apiKeyNetworkName(token string) string {
+// apiKeyIdentityFor returns the cached identity for an API key and starts one
+// background lookup when it has none. It never waits on the network: a page
+// render must not stall because the coordinator is slow.
+func apiKeyIdentityFor(token string) apiKeyIdentity {
 	fp := apiKeyFingerprint(token)
 	apiKeyNames.mu.Lock()
 	if apiKeyNames.key != fp {
 		resetAPIKeyNameLocked(fp)
 	}
 	if apiKeyNames.name != "" {
-		name := apiKeyNames.name
+		id := apiKeyIdentity{UserID: apiKeyNames.userID, NetworkName: apiKeyNames.name}
 		apiKeyNames.mu.Unlock()
-		return name
+		return id
 	}
 	now := apiKeyNameClock()
 	shouldFetch := !apiKeyNames.loading &&
@@ -128,25 +139,37 @@ func apiKeyNetworkName(token string) string {
 	}
 	apiKeyNames.mu.Unlock()
 	if shouldFetch {
-		apiKeyNameAsync(func() { _ = loadAPIKeyNetworkName(token, fp) })
+		apiKeyNameAsync(func() { _ = loadAPIKeyIdentity(token, fp) })
 	}
 	apiKeyNames.mu.Lock()
 	defer apiKeyNames.mu.Unlock()
-	return apiKeyNames.name
+	return apiKeyIdentity{UserID: apiKeyNames.userID, NetworkName: apiKeyNames.name}
 }
 
-// loadAPIKeyNetworkName fetches the name and stores it in the cache. It is
+// apiKeyIdentityCached returns the identity only when the cache already holds
+// it, without starting a lookup.
+func apiKeyIdentityCached(token string) apiKeyIdentity {
+	fp := apiKeyFingerprint(token)
+	apiKeyNames.mu.Lock()
+	defer apiKeyNames.mu.Unlock()
+	if apiKeyNames.key != fp {
+		return apiKeyIdentity{}
+	}
+	return apiKeyIdentity{UserID: apiKeyNames.userID, NetworkName: apiKeyNames.name}
+}
+
+// loadAPIKeyIdentity fetches the identity and stores it in the cache. It is
 // called by the background lookup and by the bounded startup warm.
-func loadAPIKeyNetworkName(token, fp string) error {
-	name, err := apiKeyNameFetch(token)
+func loadAPIKeyIdentity(token, fp string) error {
+	id, err := apiKeyIdentityFetch(token)
 	apiKeyNames.mu.Lock()
 	defer apiKeyNames.mu.Unlock()
 	if apiKeyNames.key != fp {
 		return err
 	}
 	apiKeyNames.loading = false
-	if err == nil && name != "" {
-		apiKeyNames.name = name
+	if err == nil && id.NetworkName != "" {
+		apiKeyNames.userID, apiKeyNames.name = id.UserID, id.NetworkName
 		apiKeyNames.failedAt = time.Time{}
 		return nil
 	}
@@ -157,9 +180,44 @@ func loadAPIKeyNetworkName(token, fp string) error {
 	return err
 }
 
-// prefetchAPIKeyNetworkName resolves and caches the name at startup so the
+// apiKeyIdentityResolve returns the key's identity, fetching once when the
+// cache has none. The poller uses it before saving history so rows are keyed
+// by user id when the coordinator answers.
+func apiKeyIdentityResolve(token string) (apiKeyIdentity, error) {
+	fp := apiKeyFingerprint(token)
+	apiKeyNames.mu.Lock()
+	if apiKeyNames.key != fp {
+		resetAPIKeyNameLocked(fp)
+	}
+	if apiKeyNames.name != "" {
+		id := apiKeyIdentity{UserID: apiKeyNames.userID, NetworkName: apiKeyNames.name}
+		apiKeyNames.mu.Unlock()
+		return id, nil
+	}
+	apiKeyNames.loading = true
+	apiKeyNames.mu.Unlock()
+	id, err := apiKeyIdentityFetch(token)
+	apiKeyNames.mu.Lock()
+	defer apiKeyNames.mu.Unlock()
+	if apiKeyNames.key != fp {
+		return id, err
+	}
+	apiKeyNames.loading = false
+	if err == nil && id.NetworkName != "" {
+		apiKeyNames.userID, apiKeyNames.name = id.UserID, id.NetworkName
+		apiKeyNames.failedAt = time.Time{}
+		return id, nil
+	}
+	apiKeyNames.failedAt = apiKeyNameClock()
+	if err == nil {
+		err = errors.New("network name: empty name")
+	}
+	return apiKeyIdentity{}, err
+}
+
+// prefetchAPIKeyIdentity resolves and caches the identity at startup so the
 // first page render has it. It does nothing for a JWT, which carries its name.
-func prefetchAPIKeyNetworkName(token string) {
+func prefetchAPIKeyIdentity(token string) {
 	if !isAPIKeyCredential(token) {
 		return
 	}
@@ -174,17 +232,18 @@ func prefetchAPIKeyNetworkName(token string) {
 	}
 	apiKeyNames.loading = true
 	apiKeyNames.mu.Unlock()
-	if err := loadAPIKeyNetworkName(token, fp); err != nil {
+	if err := loadAPIKeyIdentity(token, fp); err != nil {
 		fmt.Printf("[network] API key name lookup failed: %v\n", err)
 	}
 }
 
-// fetchNetworkName reads the network's display name from GET /network/user.
-// It sends the caller's bearer and keeps only network_user.network_name; the
-// account fields in that answer are discarded.
-func fetchNetworkName(token string) (string, error) {
+// fetchAPIKeyIdentity reads the account identity from GET /network/user. It
+// sends the caller's bearer and keeps only network_user.user_id and
+// network_user.network_name; the other account fields are discarded.
+func fetchAPIKeyIdentity(token string) (apiKeyIdentity, error) {
 	var out struct {
 		NetworkUser *struct {
+			UserID      string `json:"user_id"`
 			NetworkName string `json:"network_name"`
 		} `json:"network_user"`
 		Error *struct {
@@ -192,14 +251,14 @@ func fetchNetworkName(token string) (string, error) {
 		} `json:"error"`
 	}
 	if err := fetchJSON(coordBaseURL+"/network/user", token, &out); err != nil {
-		return "", err
+		return apiKeyIdentity{}, err
 	}
 	if out.Error != nil {
 		/* do not relay an arbitrary server message: only the lookup failed */
-		return "", errors.New("network name: API refused the request")
+		return apiKeyIdentity{}, errors.New("network name: API refused the request")
 	}
 	if out.NetworkUser == nil || out.NetworkUser.NetworkName == "" {
-		return "", errors.New("network name: response has no network_name")
+		return apiKeyIdentity{}, errors.New("network name: response has no network_name")
 	}
-	return out.NetworkUser.NetworkName, nil
+	return apiKeyIdentity{UserID: out.NetworkUser.UserID, NetworkName: out.NetworkUser.NetworkName}, nil
 }

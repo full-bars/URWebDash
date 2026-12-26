@@ -153,7 +153,7 @@ var (
 	payoutLastUpdate   string
 	payoutLastPoints   float64
 
-	httpClient = &http.Client{Timeout: statsFetchTimeout}
+	httpClient = &http.Client{Timeout: statsFetchTimeout, CheckRedirect: noRedirect}
 	cachedJWT  string
 
 	// Payout notification dedup state, persisted to disk so a process
@@ -551,6 +551,12 @@ func openDB() (*sql.DB, error) {
 	return db, nil
 }
 
+// noRedirect stops a coordinator API client from following a redirect, so the
+// bearer token is never sent to a URL or scheme the API host points at.
+func noRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
 // readJWT returns the credential to send to the URnetwork API: a session JWT
 // or a long-lived account API key. URNETWORK_API_KEY wins when set, then the
 // dashboard-owned API key file, then the credential file (JWT_PATH or
@@ -576,6 +582,8 @@ func readJWT() (string, error) {
 			liveToken.start(cachedJWT)
 			return cachedJWT, nil
 		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("read API key %s: %w", apiKeyPath(), err)
 	}
 	b, err := os.ReadFile(jwtPath())
 	if err != nil {
@@ -1261,7 +1269,7 @@ func serveHTTP(port string) {
 		/* an API key is opaque and does not carry the network name; resolve it
 		   once here so the first page render has it. Bounded by startupWarmWait
 		   like the other startup work. */
-		prefetchAPIKeyNetworkName(token)
+		prefetchAPIKeyIdentity(token)
 	})
 	startPayoutPrimer(token, false)
 	/* keep live quotes moving on the warm pooled sockets, faster while the

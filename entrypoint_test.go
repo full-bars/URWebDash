@@ -24,14 +24,14 @@ func readEntrypoint(t *testing.T) string {
 }
 
 // TestEntrypoint_JWTPreferenceOrder guards the resolution order:
-// URNETWORK_API_KEY wins when set; otherwise existing /data/jwt beats
-// /host-jwt, which beats URNETWORK_AUTH_CODE.
+// URNETWORK_API_KEY env wins when set; otherwise a saved API key file beats
+// existing /data/jwt, which beats /host-jwt, which beats URNETWORK_AUTH_CODE.
 func TestEntrypoint_JWTPreferenceOrder(t *testing.T) {
 	s := readEntrypoint(t)
 
 	// Search only executable lines (skip the doc comment which mentions all).
 	lines := strings.Split(s, "\n")
-	var iExisting, iHost, iAuthCode, iAPIKey = -1, -1, -1, -1
+	var iExisting, iHost, iAuthCode, iAPIKey, iSavedKey = -1, -1, -1, -1, -1
 	for idx, ln := range lines {
 		if strings.HasPrefix(strings.TrimSpace(ln), "#") {
 			continue
@@ -39,23 +39,26 @@ func TestEntrypoint_JWTPreferenceOrder(t *testing.T) {
 		if iExisting == -1 && strings.Contains(ln, `[ -s "$JWT" ]`) {
 			iExisting = idx
 		}
+		if iSavedKey == -1 && strings.Contains(ln, `[ -s "$API_KEY_FILE" ]`) {
+			iSavedKey = idx
+		}
 		if iHost == -1 && strings.Contains(ln, `-s /host-jwt`) {
 			iHost = idx
 		}
-		if iAuthCode == -1 && strings.Contains(ln, `URNETWORK_AUTH_CODE:-`) {
+		if iAuthCode == -1 && strings.Contains(ln, `elif [ -n "${URNETWORK_AUTH_CODE:-}" ]`) {
 			iAuthCode = idx
 		}
-		if iAPIKey == -1 && strings.Contains(ln, `URNETWORK_API_KEY:-`) {
+		if iAPIKey == -1 && strings.Contains(ln, `if [ -n "$URNETWORK_API_KEY" ]`) {
 			iAPIKey = idx
 		}
 	}
 
-	if iExisting == -1 || iHost == -1 || iAuthCode == -1 || iAPIKey == -1 {
+	if iExisting == -1 || iHost == -1 || iAuthCode == -1 || iAPIKey == -1 || iSavedKey == -1 {
 		t.Fatalf("entrypoint missing one of the credential source branches")
 	}
-	if !(iAPIKey < iExisting && iExisting < iHost && iHost < iAuthCode) {
-		t.Errorf("credential branch order wrong: api-key(%d) must precede existing(%d) must precede host-mount(%d) must precede auth-code(%d)",
-			iAPIKey, iExisting, iHost, iAuthCode)
+	if !(iAPIKey < iSavedKey && iSavedKey < iExisting && iExisting < iHost && iHost < iAuthCode) {
+		t.Errorf("credential branch order wrong: api-key-env(%d) must precede saved-key(%d) must precede existing(%d) must precede host-mount(%d) must precede auth-code(%d)",
+			iAPIKey, iSavedKey, iExisting, iHost, iAuthCode)
 	}
 }
 
@@ -263,6 +266,7 @@ func TestEntrypointSavesAPIKey(t *testing.T) {
 		{"short", "urn_short", "old-token", false},
 		{"bad prefix", "abc_" + strings.Repeat("A", 52), "", false},
 		{"bad char", "urn_" + strings.Repeat("A", 51) + "-", "", false},
+		{"underscore in body", "urn_" + strings.Repeat("A", 51) + "_", "", false},
 		{"long", "urn_" + strings.Repeat("A", 53), "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -328,5 +332,135 @@ func TestEntrypointSavesAPIKey(t *testing.T) {
 				t.Fatalf("missing save message: %s", out)
 			}
 		})
+	}
+}
+
+// Starting twice, first with URNETWORK_API_KEY and then with the variable
+// removed, must keep using the saved key file without exiting.
+func TestEntrypointRestartsWithSavedAPIKey(t *testing.T) {
+	root := t.TempDir()
+	stub := filepath.Join(root, "id")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho 1000\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	jwt := filepath.Join(root, "jwt")
+	keyFile := filepath.Join(root, "state", "api_key")
+	key := "urn_" + strings.Repeat("A", 52)
+	run := func(name string, env []string) (string, error) {
+		cmd := exec.Command("sh", entrypointScript, "true")
+		cmd.Env = append([]string{
+			"PATH=" + root + ":" + os.Getenv("PATH"),
+			"JWT_PATH=" + jwt,
+			"API_KEY_PATH=" + keyFile,
+		}, env...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	out, err := run("first", []string{"URNETWORK_API_KEY=" + key, "URNETWORK_AUTH_CODE="})
+	if err != nil {
+		t.Fatalf("first start failed: %v\n%s", err, out)
+	}
+	if strings.Contains(out, key) {
+		t.Fatalf("first start printed the key: %s", out)
+	}
+	out, err = run("second", []string{"URNETWORK_AUTH_CODE="})
+	if err != nil {
+		t.Fatalf("second start without the variable failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "using saved API key at "+keyFile) {
+		t.Fatalf("second start did not use the saved key: %s", out)
+	}
+	if strings.Contains(out, key) {
+		t.Fatalf("second start printed the key: %s", out)
+	}
+	/* a saved key wins over a new auth code and warns without using it */
+	out, err = run("auth code ignored", []string{"URNETWORK_AUTH_CODE=authcode123"})
+	if err != nil {
+		t.Fatalf("start with ignored auth code failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "saved API key wins over URNETWORK_AUTH_CODE") {
+		t.Fatalf("start did not warn that the saved key wins: %s", out)
+	}
+	if b, _ := os.ReadFile(jwt); len(b) != 0 {
+		t.Fatalf("saved key start exchanged the auth code into %q", b)
+	}
+}
+
+// The API key is trimmed of surrounding whitespace, an old key file (here a
+// symlink to a wider-mode target) is removed before writing, and the stored
+// file ends owner-only without touching the symlink target.
+func TestEntrypointTrimsAndReplacesAPIKeyFile(t *testing.T) {
+	root := t.TempDir()
+	stub := filepath.Join(root, "id")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho 1000\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "target")
+	if err := os.WriteFile(target, []byte("old-target"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	keyFile := filepath.Join(root, "state", "api_key")
+	if err := os.MkdirAll(filepath.Dir(keyFile), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, keyFile); err != nil {
+		t.Fatal(err)
+	}
+	key := "urn_" + strings.Repeat("B", 52)
+	cmd := exec.Command("sh", entrypointScript, "true")
+	cmd.Env = append(os.Environ(),
+		"PATH="+root+":"+os.Getenv("PATH"),
+		"JWT_PATH="+filepath.Join(root, "jwt"),
+		"API_KEY_PATH="+keyFile,
+		"URNETWORK_API_KEY="+"\x20\x09"+key+"\x20\n",
+		"URNETWORK_AUTH_CODE=")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("entrypoint failed: %v\n%s", err, out)
+	}
+	if strings.Contains(string(out), key) {
+		t.Fatalf("entrypoint printed the key: %s", out)
+	}
+	fi, err := os.Lstat(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		t.Fatal("key was written through the old symlink instead of replacing it")
+	}
+	if fi.Mode().Perm() != 0600 {
+		t.Fatalf("key file mode = %v, want 0600", fi.Mode().Perm())
+	}
+	if b, _ := os.ReadFile(keyFile); string(b) != key {
+		t.Fatalf("stored key length %d, want the trimmed key (%d)", len(b), len(key))
+	}
+	if b, _ := os.ReadFile(target); string(b) != "old-target" {
+		t.Fatalf("old symlink target was overwritten: %q", b)
+	}
+}
+
+// With no credential at all, the message names no credential rather than a JWT.
+func TestEntrypointNoCredentialMessage(t *testing.T) {
+	root := t.TempDir()
+	stub := filepath.Join(root, "id")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho 1000\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", entrypointScript, "true")
+	cmd.Env = append(os.Environ(),
+		"PATH="+root+":"+os.Getenv("PATH"),
+		"JWT_PATH="+filepath.Join(root, "jwt"),
+		"API_KEY_PATH="+filepath.Join(root, "missing_key"),
+		"URNETWORK_API_KEY=",
+		"URNETWORK_AUTH_CODE=")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("entrypoint started without a credential: %s", out)
+	}
+	if !strings.Contains(string(out), "no credential found.") {
+		t.Fatalf("missing no credential message: %s", out)
+	}
+	if strings.Contains(string(out), "no JWT found") {
+		t.Fatalf("old no JWT message still present: %s", out)
 	}
 }

@@ -28,7 +28,7 @@ func resetCredentialGlobals(t *testing.T) {
 	oldFirst, oldCurrent, oldRefused, oldChecked := liveToken.first, liveToken.current, liveToken.refused, liveToken.checked
 	liveToken.mu.Unlock()
 	oldCached := cachedJWT
-	oldFetch := apiKeyNameFetch
+	oldFetch := apiKeyIdentityFetch
 	oldClock := apiKeyNameClock
 	oldAsync := apiKeyNameAsync
 	oldBase := coordBaseURL
@@ -37,7 +37,7 @@ func resetCredentialGlobals(t *testing.T) {
 		liveToken.first, liveToken.current, liveToken.refused, liveToken.checked = oldFirst, oldCurrent, oldRefused, oldChecked
 		liveToken.mu.Unlock()
 		cachedJWT = oldCached
-		apiKeyNameFetch = oldFetch
+		apiKeyIdentityFetch = oldFetch
 		apiKeyNameClock = oldClock
 		apiKeyNameAsync = oldAsync
 		coordBaseURL = oldBase
@@ -104,23 +104,24 @@ func TestAPIKeyPath(t *testing.T) {
 	}
 }
 
-func TestFetchNetworkName(t *testing.T) {
+func TestFetchAPIKeyIdentity(t *testing.T) {
 	resetCredentialGlobals(t)
 	key := testAPIKey('A')
 	for _, c := range []struct {
 		name    string
 		status  int
 		body    string
-		want    string
+		want    apiKeyIdentity
 		wantErr bool
 	}{
-		{"ok", 200, `{"network_user":{"network_name":"uranium-mainnet","user_auth":"private@example.com"}}`, "uranium-mainnet", false},
-		{"api error", 400, `{"error":{"message":"Not authorized."}}`, "", true},
-		{"empty error message", 200, `{"error":{}}`, "", true},
-		{"missing user", 200, `{}`, "", true},
-		{"empty name", 200, `{"network_user":{"network_name":""}}`, "", true},
-		{"server error", 500, `failed`, "", true},
-		{"bad json", 200, `{`, "", true},
+		{"ok", 200, `{"network_user":{"user_id":"user-1","network_name":"uranium-mainnet","user_auth":"private@example.com"}}`, apiKeyIdentity{UserID: "user-1", NetworkName: "uranium-mainnet"}, false},
+		{"name without user id", 200, `{"network_user":{"network_name":"uranium-mainnet"}}`, apiKeyIdentity{NetworkName: "uranium-mainnet"}, false},
+		{"api error", 400, `{"error":{"message":"Not authorized."}}`, apiKeyIdentity{}, true},
+		{"empty error message", 200, `{"error":{}}`, apiKeyIdentity{}, true},
+		{"missing user", 200, `{}`, apiKeyIdentity{}, true},
+		{"empty name", 200, `{"network_user":{"user_id":"user-1","network_name":""}}`, apiKeyIdentity{}, true},
+		{"server error", 500, `failed`, apiKeyIdentity{}, true},
+		{"bad json", 200, `{`, apiKeyIdentity{}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var gotAuth, gotPath, gotQuery, gotAccept string
@@ -134,9 +135,9 @@ func TestFetchNetworkName(t *testing.T) {
 			}))
 			defer srv.Close()
 			coordBaseURL = srv.URL
-			got, err := fetchNetworkName(key)
+			got, err := fetchAPIKeyIdentity(key)
 			if got != c.want || (err != nil) != c.wantErr {
-				t.Fatalf("fetchNetworkName = %q, %v; want %q err=%v", got, err, c.want, c.wantErr)
+				t.Fatalf("fetchAPIKeyIdentity = %+v, %v; want %+v err=%v", got, err, c.want, c.wantErr)
 			}
 			if gotPath != "/network/user" || gotQuery != "" {
 				t.Errorf("request path %q query %q, want /network/user with no query", gotPath, gotQuery)
@@ -159,9 +160,9 @@ func TestAPIKeyNetworkNameCache(t *testing.T) {
 	keyA, keyB := testAPIKey('A'), testAPIKey('B')
 	calls := 0
 	apiKeyNameAsync = func(f func()) { f() }
-	apiKeyNameFetch = func(token string) (string, error) {
+	apiKeyIdentityFetch = func(token string) (apiKeyIdentity, error) {
 		calls++
-		return fmt.Sprintf("net-%d", calls), nil
+		return apiKeyIdentity{UserID: "user-" + token[len(token)-1:], NetworkName: fmt.Sprintf("net-%d", calls)}, nil
 	}
 
 	if got := networkName(keyA); got != "net-1" {
@@ -185,12 +186,12 @@ func TestAPIKeyNetworkNameFailureRetries(t *testing.T) {
 	apiKeyNameClock = func() time.Time { return now }
 	apiKeyNameAsync = func(f func()) { f() }
 	calls := 0
-	apiKeyNameFetch = func(string) (string, error) {
+	apiKeyIdentityFetch = func(string) (apiKeyIdentity, error) {
 		calls++
 		if calls == 1 {
-			return "", errors.New("offline")
+			return apiKeyIdentity{}, errors.New("offline")
 		}
-		return "uranium-mainnet", nil
+		return apiKeyIdentity{UserID: "user-1", NetworkName: "uranium-mainnet"}, nil
 	}
 	if got := networkName(key); got != "" || calls != 1 {
 		t.Fatalf("failure: name %q calls %d, want empty and one call", got, calls)
@@ -216,7 +217,10 @@ func TestAPIKeyNetworkNameDoesNotBlockOrDuplicate(t *testing.T) {
 	key := testAPIKey('A')
 	var pending func()
 	starts, calls := 0, 0
-	apiKeyNameFetch = func(string) (string, error) { calls++; return "net", nil }
+	apiKeyIdentityFetch = func(string) (apiKeyIdentity, error) {
+		calls++
+		return apiKeyIdentity{UserID: "user-1", NetworkName: "net"}, nil
+	}
 	apiKeyNameAsync = func(f func()) { starts++; pending = f }
 	if got := networkName(key); got != "" {
 		t.Fatalf("name before fetch = %q, want empty", got)
@@ -241,11 +245,11 @@ func TestAPIKeyNetworkNameDropsStaleLookup(t *testing.T) {
 	keyA, keyB := testAPIKey('A'), testAPIKey('B')
 	var pending func()
 	apiKeyNameAsync = func(f func()) { pending = f }
-	apiKeyNameFetch = func(token string) (string, error) {
+	apiKeyIdentityFetch = func(token string) (apiKeyIdentity, error) {
 		if token == keyA {
-			return "net-a", nil
+			return apiKeyIdentity{UserID: "user-a", NetworkName: "net-a"}, nil
 		}
-		return "net-b", nil
+		return apiKeyIdentity{UserID: "user-b", NetworkName: "net-b"}, nil
 	}
 	if got := networkName(keyA); got != "" || pending == nil {
 		t.Fatalf("first lookup = %q pending %v", got, pending == nil)
@@ -269,43 +273,49 @@ func TestAPIKeyNetworkNameDropsStaleLookup(t *testing.T) {
 	}
 }
 
-func TestPrefetchAPIKeyNetworkName(t *testing.T) {
+func TestPrefetchAPIKeyIdentity(t *testing.T) {
 	resetCredentialGlobals(t)
 	jwt := "h." + base64.RawURLEncoding.EncodeToString([]byte(`{"network_name":"JWT Net"}`)) + ".s"
 	calls := 0
-	apiKeyNameFetch = func(string) (string, error) { calls++; return "key-net", nil }
-	prefetchAPIKeyNetworkName(jwt)
+	apiKeyIdentityFetch = func(string) (apiKeyIdentity, error) {
+		calls++
+		return apiKeyIdentity{UserID: "user-key", NetworkName: "key-net"}, nil
+	}
+	prefetchAPIKeyIdentity(jwt)
 	if calls != 0 {
 		t.Fatalf("prefetch for a JWT made %d calls, want 0", calls)
 	}
 	key := testAPIKey('A')
-	prefetchAPIKeyNetworkName(key)
+	prefetchAPIKeyIdentity(key)
 	if calls != 1 {
 		t.Fatalf("prefetch calls = %d, want 1", calls)
 	}
 	if got := networkName(key); got != "key-net" {
 		t.Fatalf("prefetched name = %q, want key-net", got)
 	}
-	prefetchAPIKeyNetworkName(key)
+	if got := apiKeyIdentityCached(key).UserID; got != "user-key" {
+		t.Fatalf("prefetched user id = %q, want user-key", got)
+	}
+	prefetchAPIKeyIdentity(key)
 	if calls != 1 {
 		t.Fatalf("second prefetch made %d calls, want still 1", calls)
 	}
 
 	/* a fetch already in flight is not started again */
 	apiKeyNames.mu.Lock()
-	apiKeyNames.key, apiKeyNames.name, apiKeyNames.loading = apiKeyFingerprint(testAPIKey('B')), "", true
+	apiKeyNames.key, apiKeyNames.userID, apiKeyNames.name, apiKeyNames.loading = apiKeyFingerprint(testAPIKey('B')), "", "", true
 	apiKeyNames.mu.Unlock()
-	prefetchAPIKeyNetworkName(testAPIKey('B'))
+	prefetchAPIKeyIdentity(testAPIKey('B'))
 	if calls != 1 {
 		t.Fatalf("prefetch while loading made %d calls, want still 1", calls)
 	}
 
 	/* a failure records the attempt without caching a name */
-	apiKeyNameFetch = func(string) (string, error) { calls++; return "", errors.New("down") }
+	apiKeyIdentityFetch = func(string) (apiKeyIdentity, error) { calls++; return apiKeyIdentity{}, errors.New("down") }
 	apiKeyNames.mu.Lock()
-	apiKeyNames.key, apiKeyNames.name, apiKeyNames.loading = "", "", false
+	apiKeyNames.key, apiKeyNames.userID, apiKeyNames.name, apiKeyNames.loading = "", "", "", false
 	apiKeyNames.mu.Unlock()
-	prefetchAPIKeyNetworkName(key)
+	prefetchAPIKeyIdentity(key)
 	if got := networkName(key); got != "" {
 		t.Fatalf("failed prefetch name = %q, want empty", got)
 	}
@@ -319,7 +329,10 @@ func TestNetworkNameDispatchesByCredential(t *testing.T) {
 	jwtPayload, _ := json.Marshal(map[string]string{"network_name": "jwt-net"})
 	jwt := "h." + base64.RawURLEncoding.EncodeToString(jwtPayload) + ".s"
 	calls := 0
-	apiKeyNameFetch = func(string) (string, error) { calls++; return "key-net", nil }
+	apiKeyIdentityFetch = func(string) (apiKeyIdentity, error) {
+		calls++
+		return apiKeyIdentity{UserID: "user-1", NetworkName: "key-net"}, nil
+	}
 	apiKeyNameAsync = func(f func()) { f() }
 	if got := networkName(jwt); got != "jwt-net" || calls != 0 {
 		t.Fatalf("JWT name = %q calls %d, want jwt-net and 0 calls", got, calls)
@@ -335,7 +348,9 @@ func TestNetworkNameDispatchesByCredential(t *testing.T) {
 func TestBuildDashDataAndNetworkHandlerUseCredentialName(t *testing.T) {
 	resetCredentialGlobals(t)
 	key := testAPIKey('A')
-	apiKeyNameFetch = func(string) (string, error) { return "key-net", nil }
+	apiKeyIdentityFetch = func(string) (apiKeyIdentity, error) {
+		return apiKeyIdentity{UserID: "user-1", NetworkName: "key-net"}, nil
+	}
 	apiKeyNameAsync = func(f func()) { f() }
 	d, _, _ := buildDashData(nil, key)
 	if d.NetworkName != "key-net" {
@@ -468,6 +483,7 @@ func TestTokenFollowerRefusesChangedAPIKeyFile(t *testing.T) {
 }
 
 func TestReliabilityUserKeyAPIKey(t *testing.T) {
+	resetCredentialGlobals(t)
 	keyA, keyB := testAPIKey('A'), testAPIKey('B')
 	a := reliabilityUserKey(keyA)
 	if a != reliabilityUserKey(keyA) {
@@ -481,6 +497,19 @@ func TestReliabilityUserKeyAPIKey(t *testing.T) {
 	}
 	if strings.Contains(a, keyA) || strings.Contains(a, apiKeyPrefix) {
 		t.Fatalf("reliability key exposes the API key: %q", a)
+	}
+
+	/* once /network/user names the user id, rows use the same key as a JWT */
+	apiKeyIdentityFetch = func(string) (apiKeyIdentity, error) {
+		return apiKeyIdentity{UserID: "user-1", NetworkName: "net"}, nil
+	}
+	apiKeyNameAsync = func(f func()) { f() }
+	if got := apiKeyIdentityFor(keyA).UserID; got != "user-1" {
+		t.Fatalf("identity user id = %q, want user-1", got)
+	}
+	jwt := "h." + base64.RawURLEncoding.EncodeToString([]byte(`{"user_id":"user-1"}`)) + ".s"
+	if got := reliabilityUserKey(keyA); got != "user-1" || got != reliabilityUserKey(jwt) {
+		t.Fatalf("keyed reliability id for API key = %q, want user-1 (same as JWT %q)", got, reliabilityUserKey(jwt))
 	}
 }
 

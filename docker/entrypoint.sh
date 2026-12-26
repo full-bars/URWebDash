@@ -18,7 +18,17 @@ fi
 JWT="${JWT_PATH:-/data/jwt}"
 API_KEY_FILE="${API_KEY_PATH:-/data/.urwebdash/api_key}"
 
-if [ -n "${URNETWORK_API_KEY:-}" ]; then
+# Trim leading and trailing whitespace the way the binary does for values read
+# from the environment. Newlines inside a value become spaces so they still
+# fail the shape checks instead of hiding a second line.
+trim() {
+  printf '%s' "$1" | tr '\n\r' '  ' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
+}
+
+URNETWORK_API_KEY="$(trim "${URNETWORK_API_KEY:-}")"
+URNETWORK_AUTH_CODE="$(trim "${URNETWORK_AUTH_CODE:-}")"
+
+if [ -n "$URNETWORK_API_KEY" ]; then
   # Validate the same shape the server accepts (urn_ + 52 letters/digits)
   # without ever echoing the key.
   case "$URNETWORK_API_KEY" in
@@ -29,16 +39,23 @@ if [ -n "${URNETWORK_API_KEY:-}" ]; then
     echo "[entrypoint] URNETWORK_API_KEY is not a valid API key" >&2
     exit 1
   fi
-  case "$URNETWORK_API_KEY" in
-    *[!A-Za-z0-9_]*)
+  case "${URNETWORK_API_KEY#urn_}" in
+    *[!A-Za-z0-9]*)
       echo "[entrypoint] URNETWORK_API_KEY is not a valid API key" >&2
       exit 1 ;;
   esac
   (umask 077; mkdir -p "$(dirname "$API_KEY_FILE")")
+  # Remove any old file first, so a wider mode or symlink is never written to.
+  rm -f "$API_KEY_FILE"
   (umask 077; printf '%s' "$URNETWORK_API_KEY" > "$API_KEY_FILE")
   chmod 600 "$API_KEY_FILE" 2>/dev/null || true
   unset URNETWORK_API_KEY URNETWORK_AUTH_CODE
   echo "[entrypoint] API key saved to $API_KEY_FILE"
+elif [ -s "$API_KEY_FILE" ]; then
+  echo "[entrypoint] using saved API key at $API_KEY_FILE"
+  if [ -n "${URNETWORK_AUTH_CODE:-}" ]; then
+    echo "[entrypoint] saved API key wins over URNETWORK_AUTH_CODE; remove $API_KEY_FILE to go back to an auth code" >&2
+  fi
 elif [ -s "$JWT" ]; then
   echo "[entrypoint] using existing JWT at $JWT"
 elif [ -s /host-jwt ]; then
@@ -83,7 +100,7 @@ elif [ -n "${URNETWORK_AUTH_CODE:-}" ]; then
       exit 1 ;;
   esac
 else
-  echo "[entrypoint] no JWT found."
+  echo "[entrypoint] no credential found."
   echo "  Mount your host jwt:      -v ~/.urnetwork/jwt:/host-jwt:ro"
   echo "  Or set URNETWORK_AUTH_CODE (get one at https://ur.io)."
   echo "  Or set URNETWORK_API_KEY (create one at https://ur.io/app/account/api-keys)."

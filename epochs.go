@@ -433,6 +433,8 @@ func settlementFor(epoch, firstV2 int64, fromCoordinator string) string {
 /* the coordinator base is a var so tests can point it at a local server */
 var coordBaseURL = "https://api.bringyour.com"
 
+var fetchJSONClient = &http.Client{Timeout: 20 * time.Second, CheckRedirect: noRedirect}
+
 // fetchJSON is the one place the bearer token is attached.
 func fetchJSON(rawURL, token string, out interface{}) error {
 	req, err := http.NewRequest("GET", rawURL, nil)
@@ -441,7 +443,7 @@ func fetchJSON(rawURL, token string, out interface{}) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+bearerToken(token))
 	start := time.Now()
-	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	resp, err := fetchJSONClient.Do(req)
 	dur := time.Since(start)
 	if err != nil {
 		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())

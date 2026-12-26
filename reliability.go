@@ -121,15 +121,18 @@ func fetchReliability(token string) (*reliabilityWindow, []byte, error) {
 	return w, body, err
 }
 
-// reliabilityUserKey names the account the rows belong to. It reads a user or
-// network id from the token and falls back to the network name, so a box that
-// switches account keeps the two histories apart.
+// reliabilityUserKey names the account the rows belong to. A JWT carries its
+// user id; an API key's id comes from GET /network/user once fetched, and
+// until then the old key-fingerprint key is used so saved history is found.
 func reliabilityUserKey(token string) string {
 	if isAPIKeyCredential(token) {
+		if id := apiKeyIdentityCached(token); id.UserID != "" {
+			return id.UserID
+		}
 		/* an API key is opaque and secret: key the rows by a hash prefix, so a
 		   different key (another account) gets its own history and the key
 		   itself is never stored */
-		return "api_key:" + apiKeyFingerprint(token)[:16]
+		return apiKeyLegacyKey(token)
 	}
 	parts := strings.Split(token, ".")
 	if len(parts) >= 2 {
@@ -145,6 +148,78 @@ func reliabilityUserKey(token string) string {
 		}
 	}
 	return "default"
+}
+
+// apiKeyLegacyKey is the history key an API key used before rows were keyed
+// by the account user id.
+func apiKeyLegacyKey(token string) string {
+	return "api_key:" + apiKeyFingerprint(token)[:16]
+}
+
+// reliabilityUser resolves the history key for token and moves rows saved
+// under the old API-key fingerprint key to the account user id, so history
+// saved under either form stays together and is not lost.
+func reliabilityUser(db *sql.DB, token string) string {
+	if !isAPIKeyCredential(token) {
+		return reliabilityUserKey(token)
+	}
+	/* non-blocking: uses the cached user id or starts one lookup, and falls
+	   back to the old fingerprint key until the lookup answers */
+	apiKeyIdentityFor(token)
+	user := reliabilityUserKey(token)
+	legacy := apiKeyLegacyKey(token)
+	if user == legacy || db == nil {
+		return user
+	}
+	if err := mergeReliabilityUser(db, legacy, user); err != nil {
+		return legacy
+	}
+	return user
+}
+
+// mergeReliabilityUser copies rows saved under the old API-key fingerprint key
+// to the account user id. The old rows are kept, so a concurrent reader that
+// falls back to the fingerprint key never loses them; existing target rows win
+// on a shared bucket, and the newer latest window wins.
+func mergeReliabilityUser(db *sql.DB, from, to string) error {
+	if from == "" || to == "" || from == to {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO reliability_buckets(user_key, bucket, time_ms, bucket_seconds, weight, clients, total_clients, saved_ms)
+		SELECT ?, bucket, time_ms, bucket_seconds, weight, clients, total_clients, saved_ms
+		FROM reliability_buckets WHERE user_key = ?`, to, from); err != nil {
+		return err
+	}
+	/* the latest window is one row per account: keep the newer attempt */
+	var fBody, fErr string
+	var fFetched, fAttempt int64
+	ferr := tx.QueryRow(`SELECT body, fetched_ms, attempt_ms, last_error FROM reliability_latest WHERE user_key = ?`, from).
+		Scan(&fBody, &fFetched, &fAttempt, &fErr)
+	if ferr != nil && !errors.Is(ferr, sql.ErrNoRows) {
+		return ferr
+	}
+	if ferr == nil {
+		var tFetched, tAttempt int64
+		terr := tx.QueryRow(`SELECT fetched_ms, attempt_ms FROM reliability_latest WHERE user_key = ?`, to).
+			Scan(&tFetched, &tAttempt)
+		if terr != nil && !errors.Is(terr, sql.ErrNoRows) {
+			return terr
+		}
+		if errors.Is(terr, sql.ErrNoRows) || fFetched > tFetched || (fFetched == tFetched && fAttempt > tAttempt) {
+			if _, err := tx.Exec(`INSERT INTO reliability_latest(user_key, body, fetched_ms, attempt_ms, last_error) VALUES(?,?,?,?,?)
+				ON CONFLICT(user_key) DO UPDATE SET body=excluded.body, fetched_ms=excluded.fetched_ms,
+				attempt_ms=excluded.attempt_ms, last_error=excluded.last_error`,
+				to, fBody, fFetched, fAttempt, fErr); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
 }
 
 func ensureReliabilitySchema(db *sql.DB) error {
@@ -237,7 +312,12 @@ func noteReliabilityFailure(db *sql.DB, user string, cause error, now time.Time)
 // pollReliability does one fetch and save. Any failure is recorded and
 // returned, and never touches data that was saved before.
 func pollReliability(db *sql.DB, token string, fetch func(string) (*reliabilityWindow, []byte, error), now time.Time) error {
-	user := reliabilityUserKey(token)
+	if isAPIKeyCredential(token) {
+		if _, err := apiKeyIdentityResolve(token); err != nil {
+			fmt.Printf("[reliability] API key user lookup failed: %v\n", err)
+		}
+	}
+	user := reliabilityUser(db, token)
 	w, raw, err := fetch(token)
 	if err != nil {
 		noteReliabilityFailure(db, user, err, now)
@@ -453,7 +533,7 @@ func handleReliability(db *sql.DB, token string, nowFn func() time.Time) http.Ha
 			}
 			days = d
 		}
-		p, err := buildReliabilityPayload(db, reliabilityUserKey(token), days, nowFn())
+		p, err := buildReliabilityPayload(db, reliabilityUser(db, token), days, nowFn())
 		if err != nil {
 			http.Error(w, "reliability read failed", 500)
 			return
