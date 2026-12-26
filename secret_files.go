@@ -105,13 +105,34 @@ func passwordSecretConfigFromEnv() (cfg passwordSecretConfig, set bool, err erro
 
 // readSecretValue reads one secret file, trimming surrounding whitespace and
 // refusing an empty value. The error names the variable and path only, never
-// the value.
+// the value. It is for user auth values such as an email or phone.
 func readSecretValue(envName, path string) (string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return "", fmt.Errorf("%s: read %s: %w", envName, path, err)
 	}
 	v := strings.TrimSpace(string(b))
+	if v == "" {
+		return "", fmt.Errorf("%s: %s is empty", envName, path)
+	}
+	return v, nil
+}
+
+// readPasswordSecretValue reads the password file. One trailing line ending
+// ("\n" or "\r\n") is treated as the file's final newline and removed; every
+// other byte is kept, so leading and trailing spaces or tabs are part of the
+// password. The server hashes the exact supplied bytes.
+func readPasswordSecretValue(envName, path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("%s: read %s: %w", envName, path, err)
+	}
+	v := string(b)
+	if strings.HasSuffix(v, "\r\n") {
+		v = strings.TrimSuffix(v, "\r\n")
+	} else if strings.HasSuffix(v, "\n") {
+		v = strings.TrimSuffix(v, "\n")
+	}
 	if v == "" {
 		return "", fmt.Errorf("%s: %s is empty", envName, path)
 	}
@@ -379,7 +400,7 @@ func attemptPasswordSignIn(cfg passwordSecretConfig, now time.Time) (string, err
 	if err != nil {
 		return "", err
 	}
-	password, err := readSecretValue(passwordFileEnv, cfg.passwordFile)
+	password, err := readPasswordSecretValue(passwordFileEnv, cfg.passwordFile)
 	if err != nil {
 		return "", err
 	}
@@ -404,7 +425,7 @@ func passwordCredential(cfg passwordSecretConfig, now time.Time) (string, error)
 	if _, err := readSecretValue(userAuthFileEnv, cfg.userAuthFile); err != nil {
 		return "", err
 	}
-	if _, err := readSecretValue(passwordFileEnv, cfg.passwordFile); err != nil {
+	if _, err := readPasswordSecretValue(passwordFileEnv, cfg.passwordFile); err != nil {
 		return "", err
 	}
 	token, err := readStoredPasswordToken()

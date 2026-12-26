@@ -79,7 +79,7 @@ func TestPasswordSecretValidation(t *testing.T) {
 					passwordFile = filepath.Join(e.secretDir, "missing_password")
 					t.Setenv(passwordFileEnv, passwordFile)
 				case "password empty":
-					if err := os.WriteFile(passwordFile, []byte(" \n\t"), 0600); err != nil {
+					if err := os.WriteFile(passwordFile, []byte("\n"), 0600); err != nil {
 						t.Fatal(err)
 					}
 				case "user empty":
