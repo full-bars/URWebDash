@@ -29,14 +29,6 @@ import (
 //go:embed index.html
 var indexHTML string
 
-type walletStats struct {
-	PaidBytes   uint64 `json:"paid_bytes_provided"`
-	UnpaidBytes uint64 `json:"unpaid_bytes_provided"`
-	Error       *struct {
-		Message string `json:"message"`
-	} `json:"error,omitempty"`
-}
-
 type exportRecord struct {
 	ID                string `json:"id"`
 	UserID            string `json:"user_id"`
@@ -133,10 +125,7 @@ type pointsResponse struct {
 	} `json:"error,omitempty"`
 }
 
-// statsFetchTimeout bounds a single stats fetch (it is httpClient's timeout).
-// It doubles as the margin the poller keeps when retrying inside a window: a
-// fetch started later than windowEnd - statsFetchTimeout could overrun the
-// window it is sampling.
+// statsFetchTimeout bounds a single upstream HTTP request (httpClient's timeout).
 const statsFetchTimeout = 15 * time.Second
 
 var (
@@ -582,102 +571,8 @@ func networkNameFromJWT(token string) string {
 	return claims.NetworkName
 }
 
-func fetchStats(token string) (*walletStats, error) {
-	rawURL := "https://api.bringyour.com/transfer/stats"
-	req, err := http.NewRequest("GET", rawURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+bearerToken(token))
-	req.Header.Set("Accept", "*/*")
-
-	start := time.Now()
-	resp, err := httpClient.Do(req)
-	dur := time.Since(start)
-	if err != nil {
-		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
-		return nil, fmt.Errorf("http: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
-		return nil, fmt.Errorf("read body: %w", err)
-	}
-	if resp.StatusCode != 200 {
-		herr := fmt.Errorf("API %d: %s", resp.StatusCode, string(body))
-		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, herr, time.Now())
-		return nil, herr
-	}
-
-	var s walletStats
-	if err := json.Unmarshal(body, &s); err != nil {
-		sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, err, time.Now())
-		return nil, fmt.Errorf("parse: %w", err)
-	}
-	sourceTelemetry.record("rest:urnetwork", sanitizeHost(rawURL), "api", dur, nil, time.Now())
-	return &s, nil
-}
-
-// fetchStatsForWindow fetches the current sample, retrying until it succeeds
-// or until no further attempt fits inside the window. The window deadline,
-// not a fixed attempt count, is the retry budget: the stats API flaps for
-// seconds to minutes during backend incidents, and the old three-attempt
-// burst (~20s) lost the whole window whenever the API was still down when it
-// gave up. Each attempt can take up to statsFetchTimeout, so retries stop
-// with enough of the window left for one last full attempt. now and sleep
-// are injectable for tests.
-func fetchStatsForWindow(token string, windowEnd time.Time, interval time.Duration, fetch func(string) (*walletStats, error), now func() time.Time, sleep func(time.Duration)) (*walletStats, int, error) {
-	giveUpAt := windowEnd.Add(-statsFetchTimeout)
-	backoff := 5 * time.Second
-	maxBackoff := maxFetchBackoff(interval)
-	for attempts := 1; ; attempts++ {
-		stats, err := fetch(token)
-		if err == nil {
-			return stats, attempts, nil
-		}
-		fmt.Printf("[stats] fetch error (attempt %d): %v\n", attempts, err)
-		t := now()
-		if !t.Before(giveUpAt) {
-			return nil, attempts, err
-		}
-		nap := backoff
-		if rem := giveUpAt.Sub(t); nap > rem {
-			nap = rem
-		}
-		sleep(nap)
-		if !now().Before(windowEnd) {
-			// A pathological wake overshot the whole window; an attempt now
-			// would start after the window it would be stamped with has
-			// ended. A mild overshoot past the give-up instant still gets its
-			// attempt: the counters are cumulative and that late retry is
-			// exactly what salvages a flap clearing in the last minute.
-			return nil, attempts, err
-		}
-		backoff *= 3
-		if backoff > maxBackoff {
-			backoff = maxBackoff
-		}
-	}
-}
-
-// maxFetchBackoff caps the pause between retries at a quarter of the poll
-// interval, bounded to 60s, so the retry ladder stays proportionate whether
-// the interval is 15m or a short custom value.
-func maxFetchBackoff(interval time.Duration) time.Duration {
-	max := interval / 4
-	if max > 60*time.Second {
-		max = 60 * time.Second
-	}
-	if max < 5*time.Second {
-		max = 5 * time.Second
-	}
-	return max
-}
-
 // pollGapNotice tracks consecutive skipped windows and emits one "gap
-// started" message and one "recovered" message per gap, so a stats-API
+// started" message and one "recovered" message per gap, so a coordinator
 // outage is visible in Discord without one message per lost window. State
 // is in-memory: a poller restart mid-gap begins a fresh cycle.
 type pollGapNotice struct {
@@ -931,123 +826,55 @@ func runPolling() {
 
 	interval := statsInterval()
 
-	fmt.Printf("[stats] polling every %s | db=%s\n", interval, dbPath())
-
-	var gap pollGapNotice
-
-	// reconcileGap ends an active poll gap once a window is recorded by any
-	// writer, so a manual refresh winning the race still reports the recovery
-	// the poller would have reported itself.
-	reconcileGap := func(windowStart time.Time) {
-		if msg := gap.storedWindow(windowStart, interval); msg != "" {
-			notifySend(msg)
-		}
-	}
-
-	update := func() time.Time {
-		now := time.Now().UTC()
-
-		// Record at most one sample per interval window. Do NOT gate on the
-		// wall-clock minute: a fixed tick phase can land a moment before the
-		// boundary, and a silent skip there then repeats on every later tick
-		// with the same phase — a poller that stays up but never polls again
-		// until it is restarted. Return the window this call targeted so the
-		// loop can tell whether a boundary slid past during the fetch.
-		windowStart, windowEnd := pollWindow(now, interval)
-		var existingID int64
-		db.QueryRow("SELECT id FROM wallet_stats WHERE created_at >= ? AND created_at < ? LIMIT 1",
-			windowStart.Format(time.RFC3339),
-			windowEnd.Format(time.RFC3339),
-		).Scan(&existingID)
-		if existingID != 0 {
-			reconcileGap(windowStart)
-			return windowStart
-		}
-
-		// Retry inside the window: a transient API flap (seconds to minutes)
-		// must not cost the whole sample the way the old ~20s burst did.
-		stats, attempts, err := fetchStatsForWindow(token, windowEnd, interval, fetchStats, time.Now, time.Sleep)
-		if err != nil {
-			fmt.Printf("[stats] window %s skipped after %d attempts: %v\n", windowStart.Format("15:04"), attempts, err)
-			if msg := gap.skippedWindow(windowStart, attempts, err); msg != "" {
-				notifySend(msg)
-			}
-			return windowStart
-		}
-		if attempts > 1 {
-			fmt.Printf("[stats] window %s fetched on attempt %d\n", windowStart.Format("15:04"), attempts)
-		}
-		// The fetch can retry for minutes; record and spike-check the
-		// completion time, not the pre-retry time. created_at stays at the
-		// window boundary.
-		completedAt := time.Now().UTC()
-
-		// Stamp the row at the WINDOW boundary, not the poll instant. That
-		// keeps every valid sample on the interval grid (cleanupDB and manual
-		// refresh rely on it) and makes two boxes polling the same account write
-		// identical timestamps, so a backup -> primary merge dedupes on
-		// created_at cleanly.
-		windowStr := windowStart.Format(time.RFC3339)
-		res, err := db.Exec(
-			"INSERT OR IGNORE INTO wallet_stats(paid_bytes, unpaid_bytes, created_at, updated_at) VALUES(?, ?, ?, ?)",
-			int64(stats.PaidBytes), int64(stats.UnpaidBytes), windowStr, completedAt.Format(time.RFC3339),
-		)
-		if err != nil {
-			fmt.Printf("[stats] insert error: %v\n", err)
-			if msg := gap.skippedWindow(windowStart, attempts, err); msg != "" {
-				notifySend(msg)
-			}
-			return windowStart
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			// A concurrent writer (manual refresh) recorded this window first;
-			// its sample already went through the spike check.
-			fmt.Printf("[stats] window %s already recorded\n", windowStart.Format("15:04"))
-			reconcileGap(windowStart)
-			return windowStart
-		}
-		fmt.Printf("[stats] stored: paid=%d unpaid=%d window=%s\n", stats.PaidBytes, stats.UnpaidBytes, windowStr)
-
-		reconcileGap(windowStart)
-		return windowStart
-	}
+	fmt.Printf("[stats] polling served bytes every %s | db=%s\n", interval, dbPath())
 
 	// The served-byte figures are fetched on their own schedule, one poll per
-	// window, so a slow request there can never push the stats poll past the
-	// boundary of its window.
+	// window, with missed-poll gap notices when an outage skips a whole window.
 	go keepRunning("served poll", func() {
-		pollForever("[served] poll", func() error { return pollServed(db, token) }, func(now time.Time) time.Time {
-			_, next := pollWindow(now, interval)
-			return next
-		})
+		pollServedLoop(context.Background(), interval, func() error { return pollServed(db, token) }, time.Now, pollSleep, notifySend)
 	})
 
 	// The network reliability window is saved on its own timer. It lives in the
 	// poller so a poller-only install keeps the history too; `serve` only reads.
 	go keepRunning("reliability poll", func() { runReliabilityPoller(db, token) })
 
-	// Immediate first poll so the dashboard has data right away.
-	update()
+	select {}
+}
 
-	// Poll loop. Record the current window, then sleep until the next one
-	// starts and record that, repeating. The boundary is recomputed every
-	// iteration so a clock adjustment (e.g. the NTP sync right after boot) is
-	// absorbed on the next pass instead of leaving the phase permanently
-	// off-grid. If a fetch overlaps a boundary — the window it was recording
-	// ended mid-call — the now-current window is recorded immediately so a
-	// window is never skipped.
-	for {
-		recorded := update()
-		if curStart, _ := pollWindow(time.Now().UTC(), interval); curStart.After(recorded) {
-			update() // a boundary passed while fetching; catch the new window
+// pollServedLoop polls on the STATS_INTERVAL window grid, retrying earlier
+// after a failure (using nextPollAt) and emitting one gap-started notice when
+// a whole window is missed and one recovery notice when polling resumes.
+func pollServedLoop(ctx context.Context, interval time.Duration, poll func() error, now func() time.Time, sleep func(time.Time), notify func(string)) {
+	var gap pollGapNotice
+	fails := 0
+	var winStart time.Time
+	winAttempts := 0
+	for ctx.Err() == nil {
+		curStart, curEnd := pollWindow(now(), interval)
+		if !curStart.Equal(winStart) {
+			winStart = curStart
+			winAttempts = 0
 		}
-		_, next := pollWindow(time.Now().UTC(), interval)
-		sleepDur := time.Until(next)
-		if sleepDur < 0 {
-			sleepDur = 0
+		winAttempts++
+		err := poll()
+		if err != nil {
+			fails++
+			fmt.Printf("[served] poll: %v\n", err)
+		} else {
+			fails = 0
+			if msg := gap.storedWindow(curStart, interval); msg != "" {
+				notify(msg)
+			}
 		}
-		fmt.Printf("[stats] next poll at %s (in %v)\n", next.Format("15:04:05"), sleepDur.Round(time.Second))
-		sleepUntil(next)
+		t := now()
+		_, scheduled := pollWindow(t, interval)
+		nextAt := nextPollAt(t, scheduled, fails)
+		if err != nil && !nextAt.Before(curEnd) {
+			if msg := gap.skippedWindow(curStart, winAttempts, err); msg != "" {
+				notify(msg)
+			}
+		}
+		sleep(nextAt)
 	}
 }
 
@@ -1494,45 +1321,14 @@ func handleRefresh(token string, db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		stats, err := fetchStats(token)
-		if err != nil {
+		if err := pollServed(db, token); err != nil {
 			jsonError(w, err.Error())
 			return
 		}
 
-		now := time.Now().UTC()
-
-		// Record the CURRENT window regardless of the wall-clock minute, and
-		// dedupe against the FULL window (not a one-minute slice). A manual
-		// refresh between boundaries must not drop the sample or double it.
-		windowStart, windowEnd := pollWindow(now, statsInterval())
-		var existingID int64
-		db.QueryRow("SELECT id FROM wallet_stats WHERE created_at >= ? AND created_at < ? ORDER BY created_at ASC LIMIT 1",
-			windowStart.Format(time.RFC3339),
-			windowEnd.Format(time.RFC3339),
-		).Scan(&existingID)
-
-		if existingID == 0 {
-			res, err := db.Exec(
-				"INSERT OR IGNORE INTO wallet_stats(paid_bytes, unpaid_bytes, created_at, updated_at) VALUES(?, ?, ?, ?)",
-				int64(stats.PaidBytes), int64(stats.UnpaidBytes), windowStart.Format(time.RFC3339), now.Format(time.RFC3339),
-			)
-			if err != nil {
-				jsonError(w, err.Error())
-				return
-			}
-			// An ignored insert means the poller stored this window between
-			// the check and the insert: an ordinary dedupe, and its sample
-			// already went through the spike check.
-			if n, _ := res.RowsAffected(); n > 0 {
-			}
-		}
-
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"success":      true,
-			"paid_bytes":   stats.PaidBytes,
-			"unpaid_bytes": stats.UnpaidBytes,
+			"success": true,
 		})
 	}
 }
