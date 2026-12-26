@@ -276,6 +276,68 @@ func TestUninstallProtectsInstalledUnitPaths(t *testing.T) {
 	}
 }
 
+// The older prefixed password file names stay protected and still locate the
+// unit-supplied files, whether they come from the environment or a unit.
+func TestUninstallProtectsLegacyPasswordAliasPaths(t *testing.T) {
+	t.Run("environment alias", func(t *testing.T) {
+		home := t.TempDir()
+		state := filepath.Join(home, ".urwebdash")
+		if err := os.MkdirAll(state, 0700); err != nil {
+			t.Fatal(err)
+		}
+		supplied := filepath.Join(state, "api_key")
+		key := testAPIKey('L')
+		if err := os.WriteFile(supplied, []byte(key), 0600); err != nil {
+			t.Fatal(err)
+		}
+		out := runUninstallExtra(t, home, []string{
+			"URNETWORK_USER_AUTH_FILE=" + supplied,
+			"URWEBDASH_HOME=",
+			"API_KEY_PATH=",
+			"URWEBDASH_UNIT_DIR=" + filepath.Join(home, "no-units"),
+		}, "y\n", true)
+		if b, err := os.ReadFile(supplied); err != nil || string(b) != key {
+			t.Fatalf("supplied legacy secret file was touched: %q, %v", b, err)
+		}
+		if !strings.Contains(out, "were not touched") {
+			t.Fatalf("missing supplied-secret message:\n%s", out)
+		}
+		if strings.Contains(out, "Deleted saved API key file "+supplied) || strings.Contains(out, key) {
+			t.Fatalf("legacy-supplied secret was listed or deleted:\n%s", out)
+		}
+	})
+
+	t.Run("installed unit alias", func(t *testing.T) {
+		home := t.TempDir()
+		state := filepath.Join(home, ".urwebdash")
+		if err := os.MkdirAll(state, 0700); err != nil {
+			t.Fatal(err)
+		}
+		supplied := filepath.Join(state, "api_key")
+		key := testAPIKey('M')
+		if err := os.WriteFile(supplied, []byte(key), 0600); err != nil {
+			t.Fatal(err)
+		}
+		unitDir := t.TempDir()
+		unit := "Environment=URNETWORK_PASSWORD_FILE=" + supplied + "\n"
+		if err := os.WriteFile(filepath.Join(unitDir, "urwebdash-run.service"), []byte(unit), 0600); err != nil {
+			t.Fatal(err)
+		}
+		out := runUninstallExtra(t, home, []string{
+			"URNETWORK_PASSWORD_FILE=",
+			"URWEBDASH_HOME=",
+			"API_KEY_PATH=",
+			"URWEBDASH_UNIT_DIR=" + unitDir,
+		}, "y\n", true)
+		if b, err := os.ReadFile(supplied); err != nil || string(b) != key {
+			t.Fatalf("unit-supplied legacy secret file was touched: %q, %v", b, err)
+		}
+		if strings.Contains(out, "Deleted saved API key file "+supplied) || strings.Contains(out, key) {
+			t.Fatalf("unit legacy secret was listed or deleted:\n%s", out)
+		}
+	})
+}
+
 // uninstall.sh must stay Bash 3.2 compatible (macOS) and handle an empty
 // removal list under set -u.
 func TestUninstallPortableBash(t *testing.T) {

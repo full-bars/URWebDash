@@ -25,6 +25,9 @@ add_protected() {
   fi
 }
 add_protected "${URNETWORK_API_KEY_FILE:-}"
+add_protected "${USER_AUTH_FILE:-}"
+add_protected "${PASSWORD_FILE:-}"
+# Older password builds used the prefixed names; keep accepting them as aliases.
 add_protected "${URNETWORK_USER_AUTH_FILE:-}"
 add_protected "${URNETWORK_PASSWORD_FILE:-}"
 add_protected "${JWT_PATH:-}"
@@ -46,7 +49,7 @@ read_unit_env() {
       value="${line#*=}"
       [ -n "$value" ] || continue
       case "$name" in
-        URNETWORK_API_KEY_FILE|URNETWORK_USER_AUTH_FILE|URNETWORK_PASSWORD_FILE|JWT_PATH)
+        URNETWORK_API_KEY_FILE|USER_AUTH_FILE|PASSWORD_FILE|URNETWORK_USER_AUTH_FILE|URNETWORK_PASSWORD_FILE|JWT_PATH)
           add_protected "$value"
           ;;
         URWEBDASH_HOME)
@@ -238,11 +241,11 @@ if [ "${#FILES[@]}" -gt 0 ]; then
   fi
 fi
 
-# The secret files named by URNETWORK_API_KEY_FILE, URNETWORK_USER_AUTH_FILE and
-# URNETWORK_PASSWORD_FILE are the user's own files, wherever they live. This
+# The secret files named by URNETWORK_API_KEY_FILE, USER_AUTH_FILE and
+# PASSWORD_FILE are the user's own files, wherever they live. This
 # script never reads, deletes or changes them.
-if [ -n "${URNETWORK_API_KEY_FILE:-}" ] || [ -n "${URNETWORK_USER_AUTH_FILE:-}" ] || [ -n "${URNETWORK_PASSWORD_FILE:-}" ]; then
-  log "The secret files you provided (URNETWORK_API_KEY_FILE, URNETWORK_USER_AUTH_FILE, URNETWORK_PASSWORD_FILE) were not touched. Delete them yourself, and revoke the API key or change the password at https://ur.io."
+if [ -n "${URNETWORK_API_KEY_FILE:-}" ] || [ -n "${USER_AUTH_FILE:-}" ] || [ -n "${PASSWORD_FILE:-}" ] || [ -n "${URNETWORK_USER_AUTH_FILE:-}" ] || [ -n "${URNETWORK_PASSWORD_FILE:-}" ]; then
+  log "The secret files you provided (URNETWORK_API_KEY_FILE, USER_AUTH_FILE, PASSWORD_FILE) were not touched. Delete them yourself, and revoke the API key or change the password at https://ur.io."
 fi
 
 echo

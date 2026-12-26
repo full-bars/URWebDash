@@ -255,8 +255,8 @@ var errSetupSkipped = errors.New("token setup skipped")
 // exchange passed in. It never prints a credential or an API key.
 func setupTokenTo(d setupTokenDeps) error {
 	/* both password secret files or neither, checked before any credential */
-	userAuthFile := d.getenv(userAuthFileEnv)
-	passwordFile := d.getenv(passwordFileEnv)
+	userAuthFile := envWithAlias(d.getenv, userAuthFileEnv, legacyUserAuthFileEnv)
+	passwordFile := envWithAlias(d.getenv, passwordFileEnv, legacyPasswordFileEnv)
 	if (userAuthFile == "") != (passwordFile == "") {
 		return fmt.Errorf("%s and %s must both be set, or neither", userAuthFileEnv, passwordFileEnv)
 	}
@@ -565,6 +565,16 @@ func effectiveServiceEnvSettings(preserved map[string]string) map[string]service
 			settings[name] = serviceEnvSetting{value: v}
 		}
 	}
+	for _, pair := range [][2]string{
+		{userAuthFileEnv, legacyUserAuthFileEnv},
+		{passwordFileEnv, legacyPasswordFileEnv},
+	} {
+		if _, exists := settings[pair[0]]; !exists {
+			if v := os.Getenv(pair[1]); v != "" {
+				settings[pair[0]] = serviceEnvSetting{value: v}
+			}
+		}
+	}
 	_, envKeyFile := settings[apiKeyFileEnv]
 	_, envUser := settings[userAuthFileEnv]
 	_, envPass := settings[passwordFileEnv]
@@ -576,6 +586,14 @@ func effectiveServiceEnvSettings(preserved map[string]string) map[string]service
 				continue
 			}
 			v := preserved[name]
+			if v == "" {
+				switch name {
+				case userAuthFileEnv:
+					v = preserved[legacyUserAuthFileEnv]
+				case passwordFileEnv:
+					v = preserved[legacyPasswordFileEnv]
+				}
+			}
 			if v == "" {
 				continue
 			}
@@ -645,12 +663,16 @@ func secretCredentialServiceEnv() ([]string, error) {
 }
 
 // parseServiceEnv reads known path-only Environment= lines from a unit body.
+// Older password variable names are stored under their documented names.
 func parseServiceEnv(body string) map[string]string {
 	allowed := map[string]bool{}
 	for _, name := range serviceEnvNames {
 		allowed[name] = true
 	}
+	allowed[legacyUserAuthFileEnv] = true
+	allowed[legacyPasswordFileEnv] = true
 	out := map[string]string{}
+	legacyOut := map[string]string{}
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "Environment=") {
@@ -661,6 +683,22 @@ func parseServiceEnv(body string) map[string]string {
 		if !ok || !allowed[name] || value == "" {
 			continue
 		}
+		canonical, isLegacy := name, false
+		switch name {
+		case legacyUserAuthFileEnv:
+			canonical, isLegacy = userAuthFileEnv, true
+		case legacyPasswordFileEnv:
+			canonical, isLegacy = passwordFileEnv, true
+		}
+		target := out
+		if isLegacy {
+			target = legacyOut
+		}
+		if _, exists := target[canonical]; !exists {
+			target[canonical] = value
+		}
+	}
+	for name, value := range legacyOut {
 		if _, exists := out[name]; !exists {
 			out[name] = value
 		}
@@ -782,7 +820,8 @@ func checkInstalledCredentialConfig() error {
 // checkInstalledCredentialConfigWith validates the effective service
 // configuration, including path settings preserved from existing units.
 func checkInstalledCredentialConfigWith(preserved map[string]string) error {
-	envU, envP := os.Getenv(userAuthFileEnv), os.Getenv(passwordFileEnv)
+	envU := envWithAlias(os.Getenv, userAuthFileEnv, legacyUserAuthFileEnv)
+	envP := envWithAlias(os.Getenv, passwordFileEnv, legacyPasswordFileEnv)
 	if (envU == "") != (envP == "") {
 		return fmt.Errorf("%s and %s must both be set, or neither", userAuthFileEnv, passwordFileEnv)
 	}

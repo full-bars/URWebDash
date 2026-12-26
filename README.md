@@ -89,13 +89,13 @@ Order of preference:
 
 1. `URNETWORK_API_KEY` (environment value)
 2. `URNETWORK_API_KEY_FILE` (a file holding the API key)
-3. `URNETWORK_USER_AUTH_FILE` with `URNETWORK_PASSWORD_FILE` (password sign-in)
+3. `USER_AUTH_FILE` with `PASSWORD_FILE` (password sign-in)
 4. the dashboard-owned saved key file (`API_KEY_PATH`)
 5. the credential file (`JWT_PATH`, default the provider's JWT)
 
 A set secret-file variable is never ignored: a missing, unreadable or wrong file is a clear error, with no fallback to another credential. Keep the secret files outside the repository and Docker build context; `.gitignore` and `.dockerignore` also exclude the documented names `urnet_key`, `urnet_user` and `urnet_password` as a safety net. Surrounding whitespace in the API key and user auth files is trimmed and the API key shape is checked. The password file is different: one final line ending (`\n` or `\r\n`) is removed and every other byte is kept, so leading or trailing spaces and tabs are part of the password. The API key read from `URNETWORK_API_KEY_FILE` is used in place: it is never copied into the data folder, exported into the environment of any process, or logged. `urwebdash setup` reports the file and does not prompt or copy it, `setup --install-services` writes the three file-path variables into the units (paths only) and the service user must be able to read the files, and `uninstall` never deletes the secret files you provided.
 
-Password sign-in uses two files: `URNETWORK_USER_AUTH_FILE` holds the account email or phone, and `URNETWORK_PASSWORD_FILE` holds the password. Set both or neither; one alone is a clear error. The dashboard signs in once through `POST /auth/login-with-password`, stores only the returned session token owner-only at `~/.urwebdash/password_session_token` (mode 0600; Docker `/data/.urwebdash/password_session_token`), never the password or user name, and never writes it to `JWT_PATH` or `API_KEY_PATH`. The token lives 30 days; the dashboard signs in again only when the token is refused or near expiry, with backoff, never in a loop, and a saved token is bound to a digest of the two secret files so changing the account invalidates it. The failure wait is saved in `~/.urwebdash/password_signin.json` so restarts honor it. There is no plain password environment variable. If the account still needs verification (a code is sent to the email or phone) or the credentials are rejected, the sign-in fails with a clear error and is not retried while the secret files stay unchanged, so restarts do not send more codes or risk locking the account; after verifying the address, remove `~/.urwebdash/password_signin.json` to allow another try (or update a secret file); a running process honors that removal once the current wait ends, and restarting both services retries at once. An account at its active session limit fails with the server's session message.
+Password sign-in uses two files: `USER_AUTH_FILE` holds the account email or phone, and `PASSWORD_FILE` holds the password. Set both or neither; one alone is a clear error. The dashboard signs in once through `POST /auth/login-with-password`, stores only the returned session token owner-only at `~/.urwebdash/password_session_token` (mode 0600; Docker `/data/.urwebdash/password_session_token`), never the password or user name, and never writes it to `JWT_PATH` or `API_KEY_PATH`. The token lives 30 days; the dashboard signs in again only when the token is refused or near expiry, with backoff, never in a loop, and a saved token is bound to a digest of the two secret files so changing the account invalidates it. The failure wait is saved in `~/.urwebdash/password_signin.json` so restarts honor it. There is no plain password environment variable. If the account still needs verification (a code is sent to the email or phone) or the credentials are rejected, the sign-in fails with a clear error and is not retried while the secret files stay unchanged, so restarts do not send more codes or risk locking the account; after verifying the address, remove `~/.urwebdash/password_signin.json` to allow another try (or update a secret file); a running process honors that removal once the current wait ends, and restarting both services retries at once. An account at its active session limit fails with the server's session message.
 
 A password is the most sensitive of the three credentials: it gives full account access and works on the https://ur.io website, so anyone with it can change the payout wallet, create keys and sign-in methods, or delete the account. An API key is the better choice: it can be revoked on its own at https://ur.io/app/account/api-keys without changing the password. Use a password file only when an API key is not an option, keep the files owner-only, and change the password at https://ur.io if one leaks.
 
@@ -120,7 +120,7 @@ For a container started with `docker run`, pull the image, then recreate the con
 curl -fsSL https://raw.githubusercontent.com/full-bars/URWebDash/master/uninstall.sh | bash
 ```
 
-It asks before deleting data and never touches the provider's JWT in `~/.urnetwork/jwt`. It offers to delete the dashboard-owned API key file (`~/.urwebdash/api_key`); whether you keep or delete it, revoke any key you used at https://ur.io/app/account/api-keys. It also offers to delete the saved password sign-in token (`~/.urwebdash/password_session_token`); if you used password sign-in, change the password or sign out the session at https://ur.io. It never deletes the secret files named by `URNETWORK_API_KEY_FILE`, `URNETWORK_USER_AUTH_FILE` or `URNETWORK_PASSWORD_FILE`; delete those yourself.
+It asks before deleting data and never touches the provider's JWT in `~/.urnetwork/jwt`. It offers to delete the dashboard-owned API key file (`~/.urwebdash/api_key`); whether you keep or delete it, revoke any key you used at https://ur.io/app/account/api-keys. It also offers to delete the saved password sign-in token (`~/.urwebdash/password_session_token`); if you used password sign-in, change the password or sign out the session at https://ur.io. It never deletes the secret files named by `URNETWORK_API_KEY_FILE`, `USER_AUTH_FILE` or `PASSWORD_FILE`; delete those yourself.
 
 ## System services
 
@@ -249,7 +249,7 @@ docker run -d --name urwebdash \
   ghcr.io/full-bars/urwebdash
 ```
 
-Password sign-in in Docker uses two more secret files, set together or not at all: `URNETWORK_USER_AUTH_FILE` (the account email or phone) and `URNETWORK_PASSWORD_FILE` (the password). The dashboard signs in and saves only the session token at `/data/.urwebdash/password_session_token` (mode 0600). A password is the most sensitive credential because it gives full account access and works on the website; an API key is the better choice.
+Password sign-in in Docker uses two more secret files, set together or not at all: `USER_AUTH_FILE` (the account email or phone) and `PASSWORD_FILE` (the password). The dashboard signs in and saves only the session token at `/data/.urwebdash/password_session_token` (mode 0600). A password is the most sensitive credential because it gives full account access and works on the website; an API key is the better choice.
 
 To use password sign-in in Compose instead, replace the whole service and top-level secret sections of the preceding example with this complete file:
 
@@ -264,8 +264,8 @@ services:
       - urnet_user
       - urnet_password
     environment:
-      - URNETWORK_USER_AUTH_FILE=/run/secrets/urnet_user
-      - URNETWORK_PASSWORD_FILE=/run/secrets/urnet_password
+      - USER_AUTH_FILE=/run/secrets/urnet_user
+      - PASSWORD_FILE=/run/secrets/urnet_password
     ports:
       - "127.0.0.1:3001:3001"
 
@@ -279,15 +279,15 @@ secrets:
 With plain `docker run`, bind-mount both files read-only and forward their variables by name:
 
 ```bash
-export URNETWORK_USER_AUTH_FILE=/run/secrets/urnet_user
-export URNETWORK_PASSWORD_FILE=/run/secrets/urnet_password
+export USER_AUTH_FILE=/run/secrets/urnet_user
+export PASSWORD_FILE=/run/secrets/urnet_password
 docker run -d --name urwebdash \
   -p 127.0.0.1:3001:3001 \
   -v urwebdash-data:/data \
   -v /path/on/host/urnet_user:/run/secrets/urnet_user:ro \
   -v /path/on/host/urnet_password:/run/secrets/urnet_password:ro \
-  -e URNETWORK_USER_AUTH_FILE \
-  -e URNETWORK_PASSWORD_FILE \
+  -e USER_AUTH_FILE \
+  -e PASSWORD_FILE \
   ghcr.io/full-bars/urwebdash
 ```
 
@@ -351,8 +351,8 @@ Environment variables:
 | `API_KEY_PATH` | `~/.urwebdash/api_key` | Dashboard-owned file for a long-lived API key (Docker: `/data/.urwebdash/api_key`), mode 0600. Read before `JWT_PATH` |
 | `URNETWORK_API_KEY` | *(unset)* | Optional long-lived account API key (`urn_...`) from https://ur.io/app/account/api-keys. When set it wins over the files; `urwebdash setup` or the Docker entrypoint saves it to `API_KEY_PATH` (mode 0600). Never share or commit it |
 | `URNETWORK_API_KEY_FILE` | *(unset)* | Path to a file holding a long-lived API key, for example a Docker secret at `/run/secrets/urnet_key`. Read in place: never copied into the data folder, exported or logged. A set but missing, unreadable or malformed file is an error with no fallback. The container/service user must be able to read it |
-| `URNETWORK_USER_AUTH_FILE` | *(unset)* | Path to a file holding the account email or phone for password sign-in. Set both files or neither. A password is the most sensitive credential (full account access, works on the website); an API key is the better choice |
-| `URNETWORK_PASSWORD_FILE` | *(unset)* | Path to a file holding the account password for password sign-in, only with `URNETWORK_USER_AUTH_FILE`. The dashboard stores only the returned session token (`~/.urwebdash/password_session_token`, mode 0600; Docker `/data/.urwebdash/password_session_token`) and never the password or user name |
+| `USER_AUTH_FILE` | *(unset)* | Path to a file holding the account email or phone for password sign-in. Set both files or neither. A password is the most sensitive credential (full account access, works on the website); an API key is the better choice |
+| `PASSWORD_FILE` | *(unset)* | Path to a file holding the account password for password sign-in, only with `USER_AUTH_FILE`. The dashboard stores only the returned session token (`~/.urwebdash/password_session_token`, mode 0600; Docker `/data/.urwebdash/password_session_token`) and never the password or user name |
 | `URWEBDASH_HOME` | `~/.urwebdash` | Directory for dashboard-owned state: webhook URL, spike threshold, webhook style, timezone and the payout dedup store. `STATS_DB` overrides the database path inside it |
 | `STATS_DB` | `~/.urwebdash/wallet_stats.db` | SQLite database path |
 | `DISCORD_WEBHOOK_URL` | *(unset)* | Webhook for alerts, or `~/.urwebdash/discord_webhook` file (Docker: `/data/.urwebdash/discord_webhook`). Get one: Server Settings -> Integrations -> Webhooks. Also configurable in the dashboard under 🔔 Webhook; the env var wins if both are set |

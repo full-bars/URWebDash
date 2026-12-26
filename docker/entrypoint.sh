@@ -43,17 +43,25 @@ is_valid_api_key() {
 URNETWORK_API_KEY="$(trim "${URNETWORK_API_KEY:-}")"
 URNETWORK_AUTH_CODE="$(trim "${URNETWORK_AUTH_CODE:-}")"
 URNETWORK_API_KEY_FILE="${URNETWORK_API_KEY_FILE:-}"
-URNETWORK_USER_AUTH_FILE="${URNETWORK_USER_AUTH_FILE:-}"
-URNETWORK_PASSWORD_FILE="${URNETWORK_PASSWORD_FILE:-}"
+USER_AUTH_FILE="${USER_AUTH_FILE:-}"
+PASSWORD_FILE="${PASSWORD_FILE:-}"
+# Older password builds used the prefixed names; accept them as aliases when
+# the documented names are unset.
+if [ -z "$USER_AUTH_FILE" ] && [ -n "${URNETWORK_USER_AUTH_FILE:-}" ]; then
+  USER_AUTH_FILE="$URNETWORK_USER_AUTH_FILE"
+fi
+if [ -z "$PASSWORD_FILE" ] && [ -n "${URNETWORK_PASSWORD_FILE:-}" ]; then
+  PASSWORD_FILE="$URNETWORK_PASSWORD_FILE"
+fi
 
 # Both password secret files or neither: one alone is a configuration error
 # even when another credential is set.
-if [ -n "$URNETWORK_USER_AUTH_FILE" ] && [ -z "$URNETWORK_PASSWORD_FILE" ]; then
-  echo "[entrypoint] URNETWORK_USER_AUTH_FILE and URNETWORK_PASSWORD_FILE must both be set, or neither" >&2
+if [ -n "$USER_AUTH_FILE" ] && [ -z "$PASSWORD_FILE" ]; then
+  echo "[entrypoint] USER_AUTH_FILE and PASSWORD_FILE must both be set, or neither" >&2
   exit 1
 fi
-if [ -z "$URNETWORK_USER_AUTH_FILE" ] && [ -n "$URNETWORK_PASSWORD_FILE" ]; then
-  echo "[entrypoint] URNETWORK_USER_AUTH_FILE and URNETWORK_PASSWORD_FILE must both be set, or neither" >&2
+if [ -z "$USER_AUTH_FILE" ] && [ -n "$PASSWORD_FILE" ]; then
+  echo "[entrypoint] USER_AUTH_FILE and PASSWORD_FILE must both be set, or neither" >&2
   exit 1
 fi
 
@@ -75,7 +83,7 @@ if [ -n "$URNETWORK_API_KEY" ]; then
   # The saved key is now the credential. Clear every lower-priority source so
   # the child cannot pick a shadowed file variable ahead of the saved key.
   unset URNETWORK_API_KEY URNETWORK_AUTH_CODE URNETWORK_API_KEY_FILE \
-    URNETWORK_USER_AUTH_FILE URNETWORK_PASSWORD_FILE
+    USER_AUTH_FILE PASSWORD_FILE URNETWORK_USER_AUTH_FILE URNETWORK_PASSWORD_FILE
   echo "[entrypoint] API key saved to $API_KEY_FILE"
 elif [ -n "$URNETWORK_API_KEY_FILE" ]; then
   # A Docker/Swarm secret file or a mounted host file. The key is read only
@@ -94,19 +102,19 @@ elif [ -n "$URNETWORK_API_KEY_FILE" ]; then
   unset FILE_API_KEY
   # The key file wins: clear lower-priority sources the child would prefer
   # over it. Keep URNETWORK_API_KEY_FILE for the child to read in place.
-  unset URNETWORK_API_KEY URNETWORK_AUTH_CODE URNETWORK_USER_AUTH_FILE URNETWORK_PASSWORD_FILE
+  unset URNETWORK_API_KEY URNETWORK_AUTH_CODE USER_AUTH_FILE PASSWORD_FILE URNETWORK_USER_AUTH_FILE URNETWORK_PASSWORD_FILE
   if [ -s "$API_KEY_FILE" ] || [ -s "$JWT" ] || [ -s /host-jwt ]; then
     echo "[entrypoint] using URNETWORK_API_KEY_FILE; another saved credential is ignored while it is set" >&2
   fi
   echo "[entrypoint] using API key from $URNETWORK_API_KEY_FILE"
-elif [ -n "$URNETWORK_USER_AUTH_FILE" ]; then
+elif [ -n "$USER_AUTH_FILE" ]; then
   # Password sign-in from secret files. The files are only checked for
   # readability here: the password is never read into the shell, printed or
   # exported. The binary signs in and saves only the returned session token.
-  for secret_var in URNETWORK_USER_AUTH_FILE URNETWORK_PASSWORD_FILE; do
+  for secret_var in USER_AUTH_FILE PASSWORD_FILE; do
     case "$secret_var" in
-      URNETWORK_USER_AUTH_FILE) secret_path="$URNETWORK_USER_AUTH_FILE" ;;
-      *) secret_path="$URNETWORK_PASSWORD_FILE" ;;
+      USER_AUTH_FILE) secret_path="$USER_AUTH_FILE" ;;
+      *) secret_path="$PASSWORD_FILE" ;;
     esac
     if [ ! -f "$secret_path" ] || [ ! -r "$secret_path" ] || [ ! -s "$secret_path" ]; then
       echo "[entrypoint] $secret_var $secret_path is not a readable non-empty file." >&2
@@ -115,10 +123,14 @@ elif [ -n "$URNETWORK_USER_AUTH_FILE" ]; then
     fi
   done
   unset secret_var secret_path URNETWORK_AUTH_CODE URNETWORK_API_KEY URNETWORK_API_KEY_FILE
+  unset URNETWORK_USER_AUTH_FILE URNETWORK_PASSWORD_FILE
+  # Export the resolved names so the binary sees the pair even when it came
+  # from the older aliases.
+  export USER_AUTH_FILE PASSWORD_FILE
   if [ -s "$API_KEY_FILE" ] || [ -s "$JWT" ] || [ -s /host-jwt ]; then
     echo "[entrypoint] using the password secret files; another saved credential is ignored while they are set" >&2
   fi
-  echo "[entrypoint] using password sign-in from URNETWORK_USER_AUTH_FILE and URNETWORK_PASSWORD_FILE"
+  echo "[entrypoint] using password sign-in from USER_AUTH_FILE and PASSWORD_FILE"
 elif [ -s "$API_KEY_FILE" ]; then
   echo "[entrypoint] using saved API key at $API_KEY_FILE"
   if [ -n "${URNETWORK_AUTH_CODE:-}" ]; then
@@ -174,7 +186,7 @@ else
   echo "  Or set URNETWORK_AUTH_CODE (get one at https://ur.io)."
   echo "  Or set URNETWORK_API_KEY (create one at https://ur.io/app/account/api-keys)."
   echo "  Or mount an API key file and set URNETWORK_API_KEY_FILE."
-  echo "  Or set URNETWORK_USER_AUTH_FILE and URNETWORK_PASSWORD_FILE."
+  echo "  Or set USER_AUTH_FILE and PASSWORD_FILE."
   exit 1
 fi
 

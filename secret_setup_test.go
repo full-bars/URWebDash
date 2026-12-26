@@ -164,6 +164,30 @@ func TestSetupTokenToSecretFiles(t *testing.T) {
 		}
 	})
 
+	t.Run("legacy password names are accepted", func(t *testing.T) {
+		dir := t.TempDir()
+		u, p := writePair(t, dir, "synthetic-user@example.invalid", "synthetic-password-value")
+		r := run(t, "provider-jwt", "", map[string]string{
+			legacyUserAuthFileEnv: u,
+			legacyPasswordFileEnv: p,
+		})
+		if r.err != nil {
+			t.Fatalf("setupTokenTo: %v", r.err)
+		}
+		if r.asks != 0 || r.exchanges != 0 {
+			t.Fatalf("prompted %d exchanged %d, want none", r.asks, r.exchanges)
+		}
+		if !strings.Contains(r.out, "password sign-in configured from "+u) {
+			t.Fatalf("output = %q", r.out)
+		}
+		if strings.Contains(r.out, "synthetic-user@example.invalid") || strings.Contains(r.out, "synthetic-password-value") {
+			t.Fatalf("output leaked a secret: %q", r.out)
+		}
+		if _, err := os.Stat(r.keyFile); !os.IsNotExist(err) {
+			t.Fatalf("setupTokenTo wrote a key file: %v", err)
+		}
+	})
+
 	t.Run("half password pair is an error", func(t *testing.T) {
 		dir := t.TempDir()
 		u, p := writePair(t, dir, "synthetic-user@example.invalid", "synthetic-password-value")

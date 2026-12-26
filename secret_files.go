@@ -2,7 +2,7 @@ package main
 
 // Secret-file credentials read from mounted files instead of environment
 // values: a long-lived API key (URNETWORK_API_KEY_FILE) and a user
-// auth/password pair (URNETWORK_USER_AUTH_FILE, URNETWORK_PASSWORD_FILE).
+// auth/password pair (USER_AUTH_FILE, PASSWORD_FILE).
 //
 // Only file paths come from the environment. Secret values stay in memory,
 // are sent only to the coordinator, and never reach the data folder, a log
@@ -32,10 +32,21 @@ import (
 )
 
 const (
-	apiKeyFileEnv   = "URNETWORK_API_KEY_FILE"
-	userAuthFileEnv = "URNETWORK_USER_AUTH_FILE"
-	passwordFileEnv = "URNETWORK_PASSWORD_FILE"
+	apiKeyFileEnv         = "URNETWORK_API_KEY_FILE"
+	userAuthFileEnv       = "USER_AUTH_FILE"
+	passwordFileEnv       = "PASSWORD_FILE"
+	legacyUserAuthFileEnv = "URNETWORK_USER_AUTH_FILE"
+	legacyPasswordFileEnv = "URNETWORK_PASSWORD_FILE"
 )
+
+// envWithAlias returns getenv(name), or getenv(alias) when name is unset.
+// The documented name wins when both are set.
+func envWithAlias(getenv func(string) string, name, alias string) string {
+	if v := getenv(name); v != "" {
+		return v
+	}
+	return getenv(alias)
+}
 
 // A network session token lives 30 days. Sign in again when a week or less
 // remains, so a working token is not replaced on every start.
@@ -98,10 +109,11 @@ type passwordSecretConfig struct {
 }
 
 // passwordSecretConfigFromEnv returns the configured password sign-in files.
-// Both variables or neither: one alone is a configuration error.
+// Both variables or neither: one alone is a configuration error. The older
+// prefixed names stay accepted as aliases when the new name is unset.
 func passwordSecretConfigFromEnv() (cfg passwordSecretConfig, set bool, err error) {
-	u := os.Getenv(userAuthFileEnv)
-	p := os.Getenv(passwordFileEnv)
+	u := envWithAlias(os.Getenv, userAuthFileEnv, legacyUserAuthFileEnv)
+	p := envWithAlias(os.Getenv, passwordFileEnv, legacyPasswordFileEnv)
 	if u == "" && p == "" {
 		return passwordSecretConfig{}, false, nil
 	}
