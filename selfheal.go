@@ -303,24 +303,23 @@ func signature(token string) string {
 }
 
 // sameAccount tells whether two tokens name the same user and network. Both
-// must name a user id and at least one network field, and those must agree; a
-// token that names neither never matches.
+// must name a user id. When both name a stable network id, equal ids are the
+// same network even after a rename; otherwise both must name the same network
+// name. A legacy token with only a network id and another with only a name
+// share no network field and never match.
 func sameAccount(a, b string) bool {
 	ua, na, nna := tokenAccount(a)
 	ub, nb, nnb := tokenAccount(b)
 	if ua == "" || ub == "" || ua != ub {
 		return false
 	}
-	if na == "" && nna == "" || nb == "" && nnb == "" {
-		return false
+	if na != "" && nb != "" {
+		return na == nb
 	}
-	if na != "" && nb != "" && na != nb {
-		return false
+	if nna != "" && nnb != "" {
+		return nna == nnb
 	}
-	if nna != "" && nnb != "" && nna != nnb {
-		return false
-	}
-	return true
+	return false
 }
 
 func tokenAccount(token string) (user, networkID, networkName string) {

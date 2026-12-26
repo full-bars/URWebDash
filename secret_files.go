@@ -778,7 +778,15 @@ func passwordCredential(cfg passwordSecretConfig, now time.Time) (string, error)
 	if token != "" && !passwordTokenNearExpiry(token, now) {
 		return token, nil
 	}
-	fresh, err := attemptPasswordSignInLocked(token, userAuth, password, binding, now)
+	/* An expired token cannot be used, so never make a fresh sign-in match
+	   it: a renamed or legacy account would discard every new session. */
+	expected := ""
+	if token != "" {
+		if exp, ok := jwtExpiry(token); ok && now.Before(exp) {
+			expected = token
+		}
+	}
+	fresh, err := attemptPasswordSignInLocked(expected, userAuth, password, binding, now)
 	if err == nil {
 		return fresh, nil
 	}
