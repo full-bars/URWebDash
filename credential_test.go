@@ -47,6 +47,7 @@ func resetCredentialGlobals(t *testing.T) {
 		apiKeyNameAsync = oldAsync
 		coordBaseURL = oldBase
 		passwordNow = oldPasswordNow
+		resetPasswordSignInMemory()
 		apiKeyNames.mu.Lock()
 		resetAPIKeyNameLocked("")
 		apiKeyNames.mu.Unlock()
@@ -58,6 +59,7 @@ func resetCredentialGlobals(t *testing.T) {
 	liveToken.mu.Unlock()
 	cachedJWT = ""
 	passwordNow = time.Now
+	resetPasswordSignInMemory()
 	apiKeyNames.mu.Lock()
 	resetAPIKeyNameLocked("")
 	apiKeyNames.mu.Unlock()

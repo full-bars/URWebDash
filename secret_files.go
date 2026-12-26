@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -52,6 +53,10 @@ const passwordRefreshCooldown = time.Minute
 
 /* test hooks */
 var passwordNow = time.Now
+
+// writePasswordSession is replaceable in tests to simulate a token save
+// failure after a successful sign-in.
+var writePasswordSession = writeStoredPasswordSession
 
 // readAPIKeyFileAt reads and validates the API key in path: surrounding
 // whitespace is trimmed and the server's shape (urn_ followed by 52 letters or
@@ -287,14 +292,98 @@ func passwordTokenNearExpiry(token string, now time.Time) bool {
 }
 
 type passwordSignInBackoff struct {
-	Failures    int   `json:"failures"`
-	NextAttempt int64 `json:"next_attempt"`
+	Failures    int    `json:"failures"`
+	NextAttempt int64  `json:"next_attempt"`
+	Credential  string `json:"credential,omitempty"`
+	Rejected    bool   `json:"rejected,omitempty"`
+	Message     string `json:"message,omitempty"`
 }
 
-func readPasswordSignInBackoff() passwordSignInBackoff {
+// passwordSignInRejectedError marks an answer that rejects the configured
+// credentials (wrong password, wrong user auth, or needed verification).
+type passwordSignInRejectedError struct{ msg string }
+
+func (e *passwordSignInRejectedError) Error() string { return e.msg }
+
+func passwordSignInWasRejected(err error) bool {
+	var r *passwordSignInRejectedError
+	return errors.As(err, &r)
+}
+
+// passwordSignInMemory keeps a per-state-dir backoff guard in the process, so
+// an unreadable or unwritable state file cannot let an attempt through.
+type passwordSignInMemoryGuard struct {
+	mu     sync.Mutex
+	states map[string]passwordSignInBackoff
+}
+
+var passwordSignInMemory = passwordSignInMemoryGuard{states: map[string]passwordSignInBackoff{}}
+
+func resetPasswordSignInMemory() {
+	passwordSignInMemory.mu.Lock()
+	passwordSignInMemory.states = map[string]passwordSignInBackoff{}
+	passwordSignInMemory.mu.Unlock()
+}
+
+func passwordSignInMemoryGet() (passwordSignInBackoff, bool) {
+	passwordSignInMemory.mu.Lock()
+	defer passwordSignInMemory.mu.Unlock()
+	st, ok := passwordSignInMemory.states[passwordBackoffPath()]
+	return st, ok
+}
+
+func passwordSignInMemoryStore(st passwordSignInBackoff) {
+	passwordSignInMemory.mu.Lock()
+	defer passwordSignInMemory.mu.Unlock()
+	if st.Failures == 0 && st.NextAttempt == 0 && !st.Rejected && st.Message == "" && st.Credential == "" {
+		delete(passwordSignInMemory.states, passwordBackoffPath())
+		return
+	}
+	passwordSignInMemory.states[passwordBackoffPath()] = st
+}
+
+// loadPasswordSignInBackoff reads and validates the durable retry state. A
+// missing file is an empty state; any read or parse failure is an error so a
+// broken state path stops sign-in instead of silently discarding the limit.
+func loadPasswordSignInBackoff() (passwordSignInBackoff, error) {
 	var st passwordSignInBackoff
-	if b, err := os.ReadFile(passwordBackoffPath()); err == nil {
-		_ = json.Unmarshal(b, &st)
+	path := passwordBackoffPath()
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return st, nil
+	}
+	if err != nil {
+		return st, fmt.Errorf("read password sign-in state %s: %w", path, err)
+	}
+	if err := json.Unmarshal(b, &st); err != nil {
+		return st, fmt.Errorf("read password sign-in state %s: %w", path, err)
+	}
+	if st.Failures < 0 || st.NextAttempt < 0 {
+		return st, fmt.Errorf("password sign-in state %s is invalid", path)
+	}
+	return st, nil
+}
+
+func savePasswordSignInBackoff(st passwordSignInBackoff) error {
+	b, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(stateDir(), 0700); err != nil {
+		return fmt.Errorf("write password sign-in state %s: %w", passwordBackoffPath(), err)
+	}
+	if err := writeFileAtomic(passwordBackoffPath(), b, 0600); err != nil {
+		return fmt.Errorf("write password sign-in state %s: %w", passwordBackoffPath(), err)
+	}
+	return nil
+}
+
+// readPasswordSignInBackoff is the tolerant reader used by tests and status
+// checks; retry decisions use loadPasswordSignInBackoff.
+func readPasswordSignInBackoff() passwordSignInBackoff {
+	st, err := loadPasswordSignInBackoff()
+	if err != nil {
+		return passwordSignInBackoff{}
 	}
 	if st.Failures < 0 {
 		st.Failures = 0
@@ -303,18 +392,38 @@ func readPasswordSignInBackoff() passwordSignInBackoff {
 }
 
 func writePasswordSignInBackoff(st passwordSignInBackoff) {
-	b, err := json.Marshal(st)
-	if err != nil {
-		return
-	}
-	_ = os.MkdirAll(stateDir(), 0700)
-	_ = writeFileAtomic(passwordBackoffPath(), b, 0600)
+	passwordSignInMemoryStore(st)
+	_ = savePasswordSignInBackoff(st)
 }
 
-// passwordSignInBlocked reports whether a failed sign-in's backoff window is
-// still open, and for how long.
-func passwordSignInBlocked(now time.Time) (time.Duration, bool) {
-	st := readPasswordSignInBackoff()
+// unixCeil rounds a deadline up to a whole Unix second, so storing it never
+// shortens the wait.
+func unixCeil(t time.Time) int64 {
+	sec := t.Unix()
+	if t.Nanosecond() > 0 {
+		sec++
+	}
+	return sec
+}
+
+func passwordBackoffWait(failures int, retryAfter time.Duration) time.Duration {
+	if failures < 1 {
+		failures = 1
+	}
+	wait := passwordSignInBaseBackoff
+	for i := 1; i < failures && wait < passwordSignInMaxBackoff; i++ {
+		wait *= 2
+	}
+	if wait > passwordSignInMaxBackoff {
+		wait = passwordSignInMaxBackoff
+	}
+	if retryAfter > wait {
+		wait = retryAfter
+	}
+	return wait
+}
+
+func passwordBackoffBlocked(st passwordSignInBackoff, now time.Time) (time.Duration, bool) {
 	if st.NextAttempt <= 0 {
 		return 0, false
 	}
@@ -325,28 +434,88 @@ func passwordSignInBlocked(now time.Time) (time.Duration, bool) {
 	return 0, false
 }
 
+func passwordSignInBlockedErr(now time.Time) (time.Duration, bool, error) {
+	var maxWait time.Duration
+	var blocked bool
+	if mem, ok := passwordSignInMemoryGet(); ok {
+		if wait, b := passwordBackoffBlocked(mem, now); b && wait > maxWait {
+			maxWait, blocked = wait, true
+		}
+		if now.Before(time.Unix(mem.NextAttempt, 0)) {
+			blocked = true
+			if d := time.Unix(mem.NextAttempt, 0).Sub(now); d > maxWait {
+				maxWait = d
+			}
+		}
+	}
+	st, err := loadPasswordSignInBackoff()
+	if err != nil {
+		if blocked {
+			return maxWait, true, nil
+		}
+		return 0, false, err
+	}
+	if wait, b := passwordBackoffBlocked(st, now); b {
+		blocked = true
+		if wait > maxWait {
+			maxWait = wait
+		}
+	}
+	return maxWait, blocked, nil
+}
+
+// passwordSignInBlocked reports whether a failed sign-in's backoff window is
+// still open, and for how long.
+func passwordSignInBlocked(now time.Time) (time.Duration, bool) {
+	wait, blocked, _ := passwordSignInBlockedErr(now)
+	return wait, blocked
+}
+
 // recordPasswordSignInFailure records a failed sign-in and opens the next
 // window: the waits double from passwordSignInBaseBackoff up to
 // passwordSignInMaxBackoff, and are never shorter than a server Retry-After.
+// The stored deadline is rounded up from now.
 func recordPasswordSignInFailure(now time.Time, retryAfter time.Duration) {
-	st := readPasswordSignInBackoff()
+	st, err := loadPasswordSignInBackoff()
+	if err != nil {
+		st = passwordSignInBackoff{}
+	}
 	st.Failures++
-	wait := passwordSignInBaseBackoff
-	for i := 1; i < st.Failures && wait < passwordSignInMaxBackoff; i++ {
-		wait *= 2
-	}
-	if wait > passwordSignInMaxBackoff {
-		wait = passwordSignInMaxBackoff
-	}
-	if retryAfter > wait {
-		wait = retryAfter
-	}
-	st.NextAttempt = now.Add(wait).Unix()
+	st.NextAttempt = unixCeil(now.Add(passwordBackoffWait(st.Failures, retryAfter)))
+	st.Rejected, st.Credential, st.Message = false, "", ""
 	writePasswordSignInBackoff(st)
 }
 
+// recordPasswordSignInFailureStrict is recordPasswordSignInFailure returning
+// storage errors, for callers that must stop on them.
+func recordPasswordSignInFailureStrict(now time.Time, retryAfter time.Duration) error {
+	st, err := loadPasswordSignInBackoff()
+	if err != nil {
+		return err
+	}
+	st.Failures++
+	st.NextAttempt = unixCeil(now.Add(passwordBackoffWait(st.Failures, retryAfter)))
+	st.Rejected, st.Credential, st.Message = false, "", ""
+	if err := savePasswordSignInBackoff(st); err != nil {
+		return err
+	}
+	passwordSignInMemoryStore(st)
+	return nil
+}
+
 func clearPasswordSignInBackoff() {
-	writePasswordSignInBackoff(passwordSignInBackoff{})
+	passwordSignInMemoryStore(passwordSignInBackoff{})
+	_ = savePasswordSignInBackoff(passwordSignInBackoff{})
+}
+
+// passwordSignInRejectedMessage explains why a rejected credential is not
+// retried while the secret files stay unchanged.
+func passwordSignInRejectedMessage(st passwordSignInBackoff) error {
+	msg := st.Message
+	if msg == "" {
+		msg = "sign-in credentials were rejected"
+	}
+	return fmt.Errorf("%s; not retried while the secret files are unchanged. Update the secret files, or remove %s after fixing the account", msg, passwordBackoffPath())
 }
 
 // passwordSignInHTTPClient refuses redirects so the password body is never
@@ -407,10 +576,8 @@ func signInWithPassword(userAuth, password string) (token string, retryAfter tim
 		return "", 0, fmt.Errorf("sign-in request failed: %w", err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", 0, fmt.Errorf("sign-in response: %w", err)
-	}
+	/* Status and Retry-After are checked before the body so a broken or slow
+	   429 body cannot discard the server's wait. */
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusTooManyRequests:
@@ -425,6 +592,10 @@ func signInWithPassword(userAuth, password string) (token string, retryAfter tim
 	default:
 		return "", 0, fmt.Errorf("sign-in failed: HTTP %d", resp.StatusCode)
 	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", 0, fmt.Errorf("sign-in response: %w", err)
+	}
 	var out passwordSignInResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return "", 0, errors.New("sign-in response could not be read")
@@ -432,15 +603,15 @@ func signInWithPassword(userAuth, password string) (token string, retryAfter tim
 	if out.Error != nil {
 		switch out.Error.Message {
 		case "Invalid user or password.":
-			return "", 0, errors.New("sign-in refused: invalid user or password")
+			return "", 0, &passwordSignInRejectedError{msg: "sign-in refused: invalid user or password"}
 		case "Invalid user auth.":
-			return "", 0, errors.New("sign-in refused: invalid user auth")
+			return "", 0, &passwordSignInRejectedError{msg: "sign-in refused: invalid user auth"}
 		default:
 			return "", 0, errors.New("sign-in refused by the server")
 		}
 	}
 	if out.VerificationRequired != nil {
-		return "", 0, errors.New("sign-in requires a verification code for this account; verify the address, then retry, or use an API key instead")
+		return "", 0, &passwordSignInRejectedError{msg: "sign-in requires a verification code for this account; verify the address, then retry, or use an API key instead"}
 	}
 	if out.Network == nil || out.Network.ByJWT == nil || strings.TrimSpace(*out.Network.ByJWT) == "" {
 		return "", 0, errors.New("sign-in response has no session token")
@@ -458,12 +629,23 @@ func attemptPasswordSignIn(cfg passwordSecretConfig, now time.Time) (string, err
 	return attemptPasswordSignInFor(cfg, "", now)
 }
 
+// savePasswordSignInFailure reserves or records the window from receipt, with
+// the deadline rounded up, and keeps the in-memory guard equal to it.
+func savePasswordSignInFailure(st passwordSignInBackoff, receipt time.Time, retryAfter time.Duration, rejected bool, binding, msg string) error {
+	st.NextAttempt = unixCeil(receipt.Add(passwordBackoffWait(st.Failures, retryAfter)))
+	st.Rejected, st.Credential, st.Message = rejected, binding, ""
+	if rejected {
+		st.Message = msg
+	}
+	passwordSignInMemoryStore(st)
+	return savePasswordSignInBackoff(st)
+}
+
 // attemptPasswordSignInFor signs in and saves the token only when the returned
 // session names the same account as expected (when expected is non-empty).
+// A shared retry window is written durably before the POST, so a crash, a
+// restart or an unwritable state path cannot remove the backoff.
 func attemptPasswordSignInFor(cfg passwordSecretConfig, expected string, now time.Time) (string, error) {
-	if wait, blocked := passwordSignInBlocked(now); blocked {
-		return "", fmt.Errorf("password sign-in is waiting %s before the next attempt after a failed sign-in", wait.Round(time.Second))
-	}
 	userAuth, err := readSecretValue(userAuthFileEnv, cfg.userAuthFile)
 	if err != nil {
 		return "", err
@@ -473,15 +655,79 @@ func attemptPasswordSignInFor(cfg passwordSecretConfig, expected string, now tim
 		return "", err
 	}
 	binding := passwordCredentialBinding(userAuth, password)
+
+	st, loadErr := loadPasswordSignInBackoff()
+	mem, memOK := passwordSignInMemoryGet()
+	if loadErr != nil {
+		if memOK && mem.Rejected && mem.Credential == binding {
+			return "", passwordSignInRejectedMessage(mem)
+		}
+		if memOK {
+			if wait, blocked := passwordBackoffBlocked(mem, now); blocked {
+				return "", fmt.Errorf("password sign-in is waiting %s before the next attempt after a failed sign-in", wait.Round(time.Second))
+			}
+		}
+		return "", fmt.Errorf("password sign-in state: %w", loadErr)
+	}
+	if st.Rejected && st.Credential != "" && st.Credential != binding {
+		/* the operator changed the rejected credentials: allow a fresh try */
+		st = passwordSignInBackoff{}
+		passwordSignInMemoryStore(st)
+	}
+	if st.Rejected && st.Credential == binding {
+		return "", passwordSignInRejectedMessage(st)
+	}
+	if memOK && mem.Rejected && mem.Credential == binding {
+		return "", passwordSignInRejectedMessage(mem)
+	}
+	var wait time.Duration
+	var blocked bool
+	if w, b := passwordBackoffBlocked(st, now); b {
+		wait, blocked = w, true
+	}
+	if memOK {
+		if w, b := passwordBackoffBlocked(mem, now); b && (!blocked || w > wait) {
+			wait, blocked = w, true
+		}
+	}
+	if blocked {
+		return "", fmt.Errorf("password sign-in is waiting %s before the next attempt after a failed sign-in", wait.Round(time.Second))
+	}
+
+	/* reserve the window before the request: if this process dies mid-POST
+	   or the state path is unusable, no sibling can retry at once */
+	st.Failures++
+	st.NextAttempt = unixCeil(now.Add(passwordBackoffWait(st.Failures, 0)))
+	st.Credential = binding
+	st.Rejected, st.Message = false, ""
+	if err := savePasswordSignInBackoff(st); err != nil {
+		return "", fmt.Errorf("password sign-in state: %w", err)
+	}
+	passwordSignInMemoryStore(st)
+
 	token, retryAfter, err := signInWithPassword(userAuth, password)
+	receipt := passwordNow()
+	if receipt.IsZero() || receipt.Before(now) {
+		receipt = now
+	}
 	if err != nil {
-		recordPasswordSignInFailure(now, retryAfter)
+		rejected := passwordSignInWasRejected(err)
+		if saveErr := savePasswordSignInFailure(st, receipt, retryAfter, rejected, binding, err.Error()); saveErr != nil {
+			return "", fmt.Errorf("%w (also could not record the sign-in wait: %v)", err, saveErr)
+		}
 		return "", err
 	}
 	if expected != "" && !sameAccount(expected, token) {
-		return "", errors.New("sign-in returned a session token for another account")
+		e := errors.New("sign-in returned a session token for another account")
+		if saveErr := savePasswordSignInFailure(st, receipt, 0, false, binding, ""); saveErr != nil {
+			return "", fmt.Errorf("%w (also could not record the sign-in wait: %v)", e, saveErr)
+		}
+		return "", e
 	}
-	if err := writeStoredPasswordSession(token, binding); err != nil {
+	if err := writePasswordSession(token, binding); err != nil {
+		if saveErr := savePasswordSignInFailure(st, receipt, 0, false, binding, ""); saveErr != nil {
+			return "", fmt.Errorf("save password session token: %w (also could not record the sign-in wait: %v)", err, saveErr)
+		}
 		return "", fmt.Errorf("save password session token: %w", err)
 	}
 	clearPasswordSignInBackoff()
@@ -544,7 +790,9 @@ func passwordRefreshTokenFor(current string, cfg passwordSecretConfig, now, last
 		return "", nil
 	}
 	if !lastSignIn.IsZero() && now.Sub(lastSignIn) < passwordRefreshCooldown {
-		recordPasswordSignInFailure(now, 0)
+		if err := recordPasswordSignInFailureStrict(now, 0); err != nil {
+			return "", err
+		}
 		return "", nil
 	}
 	return attemptPasswordSignInFor(cfg, current, now)

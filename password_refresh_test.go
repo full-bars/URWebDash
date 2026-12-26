@@ -90,6 +90,8 @@ func TestPasswordTokenFollowerRefresh(t *testing.T) {
 			http.Error(w, "down", http.StatusInternalServerError)
 		})
 		coordBaseURL = srv.srv.URL
+		clock := now
+		passwordNow = func() time.Time { return clock }
 		var f tokenFollower
 		f.startPassword(oldToken, cfg)
 
@@ -106,7 +108,8 @@ func TestPasswordTokenFollowerRefresh(t *testing.T) {
 			t.Fatalf("calls inside backoff = %d, want 1", srv.callCount())
 		}
 		/* window passed: second attempt, then a 2m window */
-		f.get(oldToken, now.Add(time.Minute))
+		clock = now.Add(time.Minute)
+		f.get(oldToken, clock)
 		if srv.callCount() != 2 {
 			t.Fatalf("calls at 1m = %d, want 2", srv.callCount())
 		}
@@ -117,7 +120,8 @@ func TestPasswordTokenFollowerRefresh(t *testing.T) {
 		if srv.callCount() != 2 {
 			t.Fatalf("calls inside 2m window = %d, want 2", srv.callCount())
 		}
-		f.get(oldToken, now.Add(3*time.Minute))
+		clock = now.Add(3 * time.Minute)
+		f.get(oldToken, clock)
 		if srv.callCount() != 3 {
 			t.Fatalf("calls at 3m = %d, want 3", srv.callCount())
 		}

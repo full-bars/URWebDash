@@ -1,12 +1,22 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"strings"
 	"testing"
 	"time"
 )
+
+type failingBody struct{}
+
+func (failingBody) Read([]byte) (int, error) { return 0, errors.New("broken body") }
+func (failingBody) Close() error             { return nil }
+
+type passwordSigInRoundTrip func(*http.Request) (*http.Response, error)
+
+func (f passwordSigInRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // Password secret files keep spaces and tabs; only one final line ending is
 // removed, because the server hashes the exact bytes supplied.
@@ -241,6 +251,188 @@ func TestPasswordSessionBoundToAccount(t *testing.T) {
 		}
 		if _, statErr := os.Stat(passwordTokenPath()); !os.IsNotExist(statErr) {
 			t.Fatalf("another account's token was saved: %v", statErr)
+		}
+	})
+}
+
+// Retry limits stay enforced when the state path is unusable, a failed save
+// still records a cooldown, the deadline is rounded up from receipt, and a
+// rejected credential is not retried while the secret files are unchanged.
+func TestPasswordSignInRetryState(t *testing.T) {
+	const userAuth = "synthetic-user@example.invalid"
+	const password = "synthetic-password-value"
+	now := time.Now()
+
+	t.Run("unusable state path stops before POST and memory keeps blocking", func(t *testing.T) {
+		resetCredentialGlobals(t)
+		e := newSecretTestEnv(t)
+		u, p := passwordSecretEnv(t, e, userAuth, password)
+		srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {
+			w.Header().Set("Retry-After", "300")
+			w.WriteHeader(http.StatusTooManyRequests)
+		})
+		coordBaseURL = srv.srv.URL
+		passwordNow = func() time.Time { return now }
+		cfg := passwordSecretConfig{u, p}
+		if err := os.MkdirAll(passwordBackoffPath(), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := passwordCredential(cfg, now); err == nil {
+			t.Fatal("sign-in succeeded with an unusable state path")
+		}
+		if _, err := passwordCredential(cfg, now); err == nil {
+			t.Fatal("second sign-in succeeded with an unusable state path")
+		}
+		if srv.callCount() != 0 {
+			t.Fatalf("sign-in POSTs with unusable state = %d, want 0", srv.callCount())
+		}
+		if err := os.Remove(passwordBackoffPath()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := passwordCredential(cfg, now); err == nil {
+			t.Fatal("expected the 429 error")
+		}
+		if srv.callCount() != 1 {
+			t.Fatalf("sign-in POSTs = %d, want 1", srv.callCount())
+		}
+		st := storedBackoff(t)
+		if st.Failures != 1 || st.NextAttempt < unixCeil(now.Add(300*time.Second)) {
+			t.Fatalf("stored backoff = %+v, want failures 1 and deadline at least 300s from receipt", st)
+		}
+		/* state broken again: the in-memory guard still blocks the retry */
+		if err := os.Remove(passwordBackoffPath()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(passwordBackoffPath(), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := passwordCredential(cfg, now.Add(time.Second)); err == nil {
+			t.Fatal("sign-in succeeded while memory guard should block")
+		}
+		if srv.callCount() != 1 {
+			t.Fatalf("memory guard let a POST through: calls = %d", srv.callCount())
+		}
+	})
+
+	t.Run("deadline from receipt rounded up", func(t *testing.T) {
+		resetCredentialGlobals(t)
+		e := newSecretTestEnv(t)
+		u, p := passwordSecretEnv(t, e, userAuth, password)
+		receipt := time.Date(2026, 12, 25, 12, 0, 0, 250_000_000, time.UTC)
+		srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {
+			http.Error(w, "down", http.StatusInternalServerError)
+		})
+		coordBaseURL = srv.srv.URL
+		passwordNow = func() time.Time { return receipt }
+		cfg := passwordSecretConfig{u, p}
+		if _, err := passwordCredential(cfg, receipt); err == nil {
+			t.Fatal("expected a failed sign-in")
+		}
+		want := unixCeil(receipt.Add(time.Minute))
+		if want != receipt.Add(time.Minute).Truncate(time.Second).Add(time.Second).Unix() {
+			t.Fatalf("test arithmetic: want %d", want)
+		}
+		st := storedBackoff(t)
+		if st.NextAttempt != want {
+			t.Fatalf("NextAttempt = %d, want %d (rounded up from receipt)", st.NextAttempt, want)
+		}
+		if _, blocked := passwordSignInBlocked(receipt.Add(time.Minute)); !blocked {
+			t.Fatal("deadline was truncated: retry at receipt+1m was not blocked")
+		}
+		if _, blocked := passwordSignInBlocked(time.Unix(want, 0)); blocked {
+			t.Fatal("retry at the rounded deadline is still blocked")
+		}
+	})
+
+	t.Run("429 header is honored before the body", func(t *testing.T) {
+		resetCredentialGlobals(t)
+		oldClient := passwordSignInHTTPClient
+		defer func() { passwordSignInHTTPClient = oldClient }()
+		passwordSignInHTTPClient = &http.Client{Transport: passwordSigInRoundTrip(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     http.Header{"Retry-After": []string{"300"}},
+				Body:       failingBody{},
+			}, nil
+		})}
+		_, retryAfter, err := signInWithPassword(userAuth, password)
+		if err == nil || !strings.Contains(err.Error(), "rate limited") {
+			t.Fatalf("error = %v, want rate limited", err)
+		}
+		if retryAfter != 300*time.Second {
+			t.Fatalf("retryAfter = %v, want 300s even with a broken body", retryAfter)
+		}
+	})
+
+	t.Run("token save failure records a cooldown", func(t *testing.T) {
+		resetCredentialGlobals(t)
+		e := newSecretTestEnv(t)
+		u, p := passwordSecretEnv(t, e, userAuth, password)
+		token := syntheticSessionToken("synthetic-net", "user-1", now.Add(30*24*time.Hour))
+		srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {
+			writeSignInJSON(w, token)
+		})
+		coordBaseURL = srv.srv.URL
+		passwordNow = func() time.Time { return now }
+		oldWrite := writePasswordSession
+		defer func() { writePasswordSession = oldWrite }()
+		writePasswordSession = func(string, string) error { return errors.New("disk full") }
+		cfg := passwordSecretConfig{u, p}
+		if _, err := passwordCredential(cfg, now); err == nil || !strings.Contains(err.Error(), "save password session token") {
+			t.Fatalf("error = %v, want token save error", err)
+		}
+		st := storedBackoff(t)
+		if st.Failures != 1 || st.NextAttempt < unixCeil(now.Add(time.Minute)) {
+			t.Fatalf("stored backoff after save failure = %+v, want cooldown", st)
+		}
+		if _, err := passwordCredential(cfg, now.Add(10*time.Second)); err == nil {
+			t.Fatal("retry inside the save-failure cooldown succeeded")
+		}
+		if srv.callCount() != 1 {
+			t.Fatalf("sign-in calls = %d, want 1", srv.callCount())
+		}
+	})
+
+	t.Run("rejected credential is not retried unchanged", func(t *testing.T) {
+		resetCredentialGlobals(t)
+		e := newSecretTestEnv(t)
+		u, p := passwordSecretEnv(t, e, userAuth, password)
+		token := syntheticSessionToken("synthetic-net", "user-1", now.Add(30*24*time.Hour))
+		srv := newSignInTestServer(t, func(w http.ResponseWriter, n int) {
+			if n == 1 {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"error":{"message":"Invalid user or password."}}`))
+				return
+			}
+			writeSignInJSON(w, token)
+		})
+		coordBaseURL = srv.srv.URL
+		passwordNow = func() time.Time { return now }
+		cfg := passwordSecretConfig{u, p}
+		if _, err := passwordCredential(cfg, now); err == nil || !strings.Contains(err.Error(), "invalid user or password") {
+			t.Fatalf("first error = %v", err)
+		}
+		st := storedBackoff(t)
+		if !st.Rejected || st.NextAttempt < now.Add(time.Minute).Unix() {
+			t.Fatalf("rejected state = %+v", st)
+		}
+		/* a process restart drops only memory, not the durable rejection */
+		resetPasswordSignInMemory()
+		later := now.Add(2 * time.Minute)
+		if _, err := passwordCredential(cfg, later); err == nil || !strings.Contains(err.Error(), "not retried while the secret files are unchanged") {
+			t.Fatalf("restart error = %v, want rejected-credential stop", err)
+		}
+		if srv.callCount() != 1 {
+			t.Fatalf("unchanged rejected credential was retried: calls = %d", srv.callCount())
+		}
+		if err := os.WriteFile(p, []byte("a-new-password\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := passwordCredential(passwordSecretConfig{u, p}, later); err != nil || got != token {
+			t.Fatalf("after changing the password = %q, %v; want a successful sign-in", got, err)
+		}
+		if srv.callCount() != 2 {
+			t.Fatalf("sign-in calls after password change = %d, want 2", srv.callCount())
 		}
 	})
 }
