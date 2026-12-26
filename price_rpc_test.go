@@ -29,6 +29,9 @@ import (
 // stops when CI has no node, so the JS behaviour tests cannot skip silently.
 func TestMain(m *testing.M) {
 	rpcEndpoints = nil
+	/* t.TempDir is usually under /tmp, which the unit check refuses; the tests
+	   for that check put the list back with refusePrivateTmp */
+	privateTmpDirs = nil
 	if err := requireNodeInCI(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

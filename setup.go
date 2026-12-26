@@ -508,13 +508,17 @@ func checkUnitPath(path string) error {
 	return nil
 }
 
+// privateTmpDirs are the directories PrivateTmp=true hides from a unit. It is a
+// variable because the tests keep their own files under the temporary directory.
+var privateTmpDirs = []string{"/tmp", "/var/tmp"}
+
 // checkUnitEnvValue refuses a secret-file path a systemd unit cannot carry.
 func checkUnitEnvValue(name, value string) error {
 	if value == "" || strings.ContainsAny(value, " 	\n\r\"'\\%$;&") {
 		return fmt.Errorf("cannot write %s into the services: move the secret file to a path without spaces or special characters", name)
 	}
 	cleaned := filepath.Clean(value)
-	for _, dir := range []string{"/tmp", "/var/tmp"} {
+	for _, dir := range privateTmpDirs {
 		if cleaned == dir || strings.HasPrefix(cleaned, dir+"/") {
 			return fmt.Errorf("cannot use %s=%s in the services: PrivateTmp gives each service its own /tmp and /var/tmp; move it outside /tmp and /var/tmp", name, value)
 		}

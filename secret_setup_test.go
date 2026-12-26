@@ -383,7 +383,16 @@ func TestServiceUnitsSecretFileEnv(t *testing.T) {
 
 // Paths under /tmp and /var/tmp are refused: PrivateTmp gives each unit its
 // own private temporary directories, so a host file there is invisible.
+// refusePrivateTmp turns on the /tmp refusal that TestMain switches off.
+func refusePrivateTmp(t *testing.T) {
+	t.Helper()
+	prev := privateTmpDirs
+	privateTmpDirs = []string{"/tmp", "/var/tmp"}
+	t.Cleanup(func() { privateTmpDirs = prev })
+}
+
 func TestServiceUnitsRejectPrivateTmpPaths(t *testing.T) {
+	refusePrivateTmp(t)
 	clear := func(t *testing.T) {
 		for _, name := range []string{
 			"URNETWORK_API_KEY", apiKeyFileEnv, userAuthFileEnv, passwordFileEnv,

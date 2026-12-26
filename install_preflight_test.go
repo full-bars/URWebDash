@@ -126,6 +126,7 @@ func TestInstallServicesChecksProposedCredentialFirst(t *testing.T) {
 	})
 
 	t.Run("credential paths under tmp are rejected before writing any unit", func(t *testing.T) {
+		refusePrivateTmp(t)
 		for _, c := range []struct{ name, value string }{
 			{apiKeyFileEnv, "/tmp/urwebdash-key"},
 			{"URWEBDASH_HOME", "/var/tmp/urwebdash-state"},
