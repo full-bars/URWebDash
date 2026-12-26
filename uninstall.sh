@@ -5,8 +5,8 @@ set -euo pipefail
 
 BIN_NAME="urwebdash"
 
-log() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*"; }
+log() { printf '\033[1;32m==>\\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33mwarning:\\033[0m %s\n' "$*"; }
 
 # --- systemd services (if present) ----------------------------------------
 if [ "$(id -u)" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
@@ -29,26 +29,116 @@ if [ -f "$HOME/.local/bin/$BIN_NAME" ]; then
 fi
 
 # --- data (opt-in) ---------------------------------------------------------
-DATA_DIR="$HOME/.urnetwork"
-API_KEY_FILE="$HOME/.urwebdash/api_key"
-PASSWORD_TOKEN_FILE="$HOME/.urwebdash/password_session_token"
-HAS_KEY_FILE=0
-[ -f "$API_KEY_FILE" ] && HAS_KEY_FILE=1
-HAS_PASSWORD_TOKEN=0
-[ -f "$PASSWORD_TOKEN_FILE" ] && HAS_PASSWORD_TOKEN=1
-if [ -d "$DATA_DIR" ] || [ -f "$DATA_DIR" ] || [ "$HAS_KEY_FILE" -eq 1 ] || [ "$HAS_PASSWORD_TOKEN" -eq 1 ]; then
-  echo
-  WHAT="Delete all URWebDash data ($DATA_DIR)?"
-  if [ "$HAS_KEY_FILE" -eq 1 ] && [ "$HAS_PASSWORD_TOKEN" -eq 1 ]; then
-    WHAT="Delete URWebDash data ($DATA_DIR). This also deletes the dashboard-owned saved API key file ($API_KEY_FILE) and saved password sign-in token ($PASSWORD_TOKEN_FILE). This cannot be undone. [y/N] "
-  elif [ "$HAS_KEY_FILE" -eq 1 ]; then
-    WHAT="Delete URWebDash data ($DATA_DIR) and the saved API key file ($API_KEY_FILE)? This cannot be undone. [y/N] "
-  elif [ "$HAS_PASSWORD_TOKEN" -eq 1 ]; then
-    WHAT="Delete URWebDash data ($DATA_DIR) and the saved password sign-in token ($PASSWORD_TOKEN_FILE)? This cannot be undone. [y/N] "
-  else
-    WHAT="Delete all URWebDash data ($DATA_DIR)? This cannot be undone. [y/N] "
+# Explicit list of files the dashboard owns, in the current state directory
+# (URWEBDASH_HOME or ~/.urwebdash) and the legacy locations. Provider files
+# such as jwt are never on this list, and paths supplied as secret files or
+# provider JWTs are protected even if a variable points at one of them.
+STATE_DIR="${URWEBDASH_HOME:-$HOME/.urwebdash}"
+LEGACY_DATA_DIR="$HOME/.urnetwork"
+LEGACY_STATE_DIR="$HOME/.urwebdash"
+
+declare -a PROTECTED=()
+add_protected() {
+  if [ -n "${1:-}" ]; then
+    PROTECTED+=("$1")
   fi
-  printf '%s' "$WHAT"
+}
+add_protected "${URNETWORK_API_KEY_FILE:-}"
+add_protected "${URNETWORK_USER_AUTH_FILE:-}"
+add_protected "${URNETWORK_PASSWORD_FILE:-}"
+add_protected "${JWT_PATH:-}"
+add_protected "$LEGACY_DATA_DIR/jwt"
+
+is_protected() {
+  local p="$1" x
+  for x in "${PROTECTED[@]}"; do
+    [ "$p" = "$x" ] && return 0
+  done
+  return 1
+}
+
+declare -a FILES=()
+declare -A SEEN=()
+add_candidate() {
+  local p="$1"
+  [ -n "$p" ] || return 0
+  if is_protected "$p"; then
+    return 0
+  fi
+  if [ -f "$p" ] || [ -L "$p" ]; then
+    if [ -z "${SEEN[$p]:-}" ]; then
+      SEEN[$p]=1
+      FILES+=("$p")
+    fi
+  fi
+}
+
+STATE_FILES=(
+  wallet_stats.db wallet_stats.db-shm wallet_stats.db-wal wallet_stats.db-journal
+  payout_notified.json discord_webhook spike_threshold webhook_style timezone
+  rootwatch_notified.json
+  password_session_token password_session_account password_signin.json password_signin.lock
+  api_key
+)
+add_state_dir() {
+  local d="$1" name
+  [ -n "$d" ] || return 0
+  [ "$d" != "/" ] || return 0
+  for name in "${STATE_FILES[@]}"; do
+    add_candidate "$d/$name"
+  done
+}
+
+add_state_dir "$STATE_DIR"
+add_state_dir "$LEGACY_STATE_DIR"
+add_state_dir "$LEGACY_DATA_DIR"
+add_state_dir "$STATE_DIR/.urnetwork"
+add_state_dir "$HOME/.urwebdash/.urnetwork"
+
+if [ -n "${API_KEY_PATH:-}" ]; then
+  add_candidate "$API_KEY_PATH"
+fi
+if [ -n "${STATS_DB:-}" ]; then
+  add_candidate "$STATS_DB"
+  add_candidate "$STATS_DB-shm"
+  add_candidate "$STATS_DB-wal"
+  add_candidate "$STATS_DB-journal"
+fi
+if [ -n "${PAYOUT_NOTIFY_STORE:-}" ]; then
+  add_candidate "$PAYOUT_NOTIFY_STORE"
+fi
+
+is_key_path() {
+  local p="$1"
+  [ "$p" = "$STATE_DIR/api_key" ] && return 0
+  [ "$p" = "$LEGACY_STATE_DIR/api_key" ] && return 0
+  [ -n "${API_KEY_PATH:-}" ] && [ "$p" = "$API_KEY_PATH" ] && return 0
+  return 1
+}
+is_token_path() {
+  local p="$1"
+  [ "$p" = "$STATE_DIR/password_session_token" ] && return 0
+  [ "$p" = "$LEGACY_STATE_DIR/password_session_token" ] && return 0
+  return 1
+}
+
+declare -a KEY_FILES=() TOKEN_FILES=()
+for f in "${FILES[@]}"; do
+  if is_key_path "$f"; then
+    KEY_FILES+=("$f")
+  elif is_token_path "$f"; then
+    TOKEN_FILES+=("$f")
+  fi
+done
+
+if [ "${#FILES[@]}" -gt 0 ]; then
+  echo
+  log "URWebDash will remove these files:"
+  for f in "${FILES[@]}"; do
+    printf '  %s\n' "$f"
+  done
+  echo
+  printf 'Delete these URWebDash files? This cannot be undone. [y/N] '
   if [ -t 0 ]; then
     read -r ANSWER
     ANSWER="${ANSWER:-n}"
@@ -57,38 +147,34 @@ if [ -d "$DATA_DIR" ] || [ -f "$DATA_DIR" ] || [ "$HAS_KEY_FILE" -eq 1 ] || [ "$
   fi
   case "$ANSWER" in
     y|Y|yes|YES)
-      # only delete files WE own; never touch a jwt that might belong to a provider install
-      for f in wallet_stats.db wallet_stats.db-shm wallet_stats.db-wal \
-               payout_notified.json discord_webhook spike_threshold; do
-        [ -f "$DATA_DIR/$f" ] && rm -f "$DATA_DIR/$f"
+      for f in "${FILES[@]}"; do
+        rm -f -- "$f"
+        if is_key_path "$f"; then
+          log "Deleted saved API key file $f"
+        elif is_token_path "$f"; then
+          log "Deleted saved password sign-in token $f"
+        else
+          log "Deleted $f"
+        fi
       done
-      rmdir "$DATA_DIR" 2>/dev/null || true   # remove dir only if empty (provider jwt left intact)
       log "Deleted URWebDash data"
-      if [ "$HAS_KEY_FILE" -eq 1 ]; then
-        rm -f "$API_KEY_FILE"
-        rmdir "$HOME/.urwebdash" 2>/dev/null || true
-        log "Deleted saved API key file $API_KEY_FILE"
-      fi
-      if [ "$HAS_PASSWORD_TOKEN" -eq 1 ]; then
-        rm -f "$PASSWORD_TOKEN_FILE"
-        rmdir "$HOME/.urwebdash" 2>/dev/null || true
-        log "Deleted saved password sign-in token $PASSWORD_TOKEN_FILE"
-      fi
       ;;
     *)
-      log "Kept $DATA_DIR"
-      if [ "$HAS_KEY_FILE" -eq 1 ]; then
-        log "Kept saved API key file $API_KEY_FILE"
-      fi
-      if [ "$HAS_PASSWORD_TOKEN" -eq 1 ]; then
-        log "Kept saved password sign-in token $PASSWORD_TOKEN_FILE"
-      fi
+      for f in "${FILES[@]}"; do
+        if is_key_path "$f"; then
+          log "Kept saved API key file $f"
+        elif is_token_path "$f"; then
+          log "Kept saved password sign-in token $f"
+        else
+          log "Kept $f"
+        fi
+      done
       ;;
   esac
-  if [ "$HAS_KEY_FILE" -eq 1 ]; then
+  if [ "${#KEY_FILES[@]}" -gt 0 ]; then
     log "Remove the API key at https://ur.io/app/account/api-keys even if the file is deleted; deleting the file does not revoke it."
   fi
-  if [ "$HAS_PASSWORD_TOKEN" -eq 1 ]; then
+  if [ "${#TOKEN_FILES[@]}" -gt 0 ]; then
     log "Remove the password sign-in token's session or change the account password at https://ur.io even if the token file is deleted; deleting the file does not revoke the session."
   fi
 fi
