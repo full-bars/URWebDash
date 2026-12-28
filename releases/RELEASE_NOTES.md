@@ -1,3 +1,27 @@
+# v0.0.40
+
+This release adds a payout `@here` switch for Discord and a notice when no webhook is saved. It also fixes traffic gap fill, the epoch card and a layout overflow.
+
+### Webhook
+
+- **Payout @here (new).** Open the Webhook page and tick the payout `@here` box to tag `@here` on new and completed payout alerts. It is off by default. The Send test alert button follows the switch.
+- Traffic spike alerts never tag `@here`.
+- If no webhook is saved, the Webhook page now says that alerts are off.
+
+### Dashboard
+
+- Missing traffic hours are filled as estimates for gaps up to 24 hours. Estimated hours are marked in every view.
+- A gap longer than three poll windows no longer sends a traffic spike alert.
+- The weekly rollover tail uses the closed epoch's total. Its hours are marked as estimates.
+- The Per day arrows no longer move when Latest appears.
+- An epoch whose finalize block equals its commit deadline now shows on the Bittensor card. Before, the poll was rejected.
+- The Bittensor bar no longer makes the page overflow at 100 percent.
+
+### Upgrade notes
+
+- No settings or data changes are needed.
+- To tag `@here` on payout alerts, tick the box on the Webhook page, or set `WEBHOOK_PAYOUT_HERE=1`. The box is off until you tick it.
+
 # v0.0.39
 
 This release adds daily history and two new ways to sign in to URWebDash:

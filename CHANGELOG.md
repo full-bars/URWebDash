@@ -4,9 +4,22 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ## Unreleased
 
+## v0.0.40 - 2026-12-28
+
 ### Added
 
 - The Webhook page has a switch that tags `@here` on new and completed payout alerts (`GET`/`POST /api/webhook-payout-here`, `WEBHOOK_PAYOUT_HERE`). It is off by default and saved in `~/.urwebdash/webhook_payout_here`. Discord reads a mention from the message text, so payout alerts put the tag in content with `allowed_mentions` allowing everyone. Traffic spike alerts and every other message carry an empty `allowed_mentions` parse list and cannot ping. The Send test alert button and `urwebdash testwebhook` follow the switch.
+- The Webhook page shows a notice when no webhook is saved. It says that alerts are off and no Discord notifications are sent. The notice hides while a webhook is saved, and when the saved state cannot be read.
+
+### Fixed
+
+- The weekly rollover tail is filled from the closed epoch's figure. Filled hours are marked estimated in every view, and the closed epoch's exact total is shown as a bounded average.
+- A gap of up to 24 hours between served readings is filled as estimates and marked in every view. A gap longer than three poll windows no longer sends a traffic spike alert.
+- The week comparison takes the longer estimate for each hour, so two estimates for the same hour are not added. The lookahead includes the next epoch's closing row for older saved rows.
+- The Per day arrows stay in place when Latest appears, so a second click no longer jumps back to the newest week.
+- An epoch whose finalize block equals its commit deadline is accepted. Before, every poll with that epoch was rejected. A poll with unusable epoch geometry keeps the saved history and served samples.
+- The phase durations on the Bittensor epoch card come from the epoch data. The card says when finalize and the commit deadline land together.
+- The Bittensor bar no longer overflows the page at 100 percent. The pulse at the bar's edge is clipped, and the root status pills wrap.
 
 ## v0.0.39 - 2026-12-26
 

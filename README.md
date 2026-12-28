@@ -19,7 +19,7 @@ Self-hosted wallet and payout stats dashboard for [URnetwork](https://ur.io) pro
 - Legacy Payouts is the last item in the sidebar.
 
 - Served bytes from the server's per-epoch figures, which arrive about hourly and two to three hours behind live traffic: total served, this week, the open epoch, last 24 hours, a weekly chart and a transfer rate chart, with byte counts auto-scaled between GB and TB. The old paid and unpaid counters stopped moving when USDC payouts ended and stay as an archive
-- Traffic patterns from sampled served-byte intervals: a local-hour clock, day-and-hour heatmap, matched week comparison, and records. Gaps and intervals longer than three hours are excluded, and bytes are spread evenly across each measured interval. Comparisons use up to 15 days of history (subject to the sample cap).
+- Traffic patterns from sampled served-byte intervals: a local-hour clock, day-and-hour heatmap, matched week comparison, and records. Bytes are spread evenly across each measured interval. A gap or interval longer than three hours is spread evenly as an estimate and marked as one, up to 24 hours. Longer gaps are excluded. Comparisons use up to 15 days of history (subject to the sample cap).
 - Traffic-scaled Bittensor hero animation with bright streaks and reduced-motion support
 - Mainnet Notices and Outages pages: the original ur.xyz/mainnet and ur.io/outages pages in a sandboxed frame. The dashboard fetches them on demand, keeps a copy in the state directory for 30 minutes and marks an old copy when a refresh fails. Links open the original site, except outage reports, which stay in the frame
 - Release notice with install-specific update commands and checksum-verified binary updates
