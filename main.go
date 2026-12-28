@@ -1975,13 +1975,6 @@ func spanLabel(gap time.Duration) string {
 	return fmt.Sprintf("%dh%02dm", m/60, m%60)
 }
 
-// backfillSkipSpan is how old the previous row must be before a delta is
-// treated as a historical backfill lump rather than a live burst. Generous
-// (6h) so ordinary missed windows still alert with their real span.
-func backfillSkipSpan() time.Duration {
-	return 6 * time.Hour
-}
-
 // discordWebhookPath is the file where a URL saved from the dashboard is
 // stored (0600). It is the same path discordWebhookURL() reads, so a URL
 // saved from the UI takes effect on the next notification without a restart.
@@ -2083,6 +2076,11 @@ func sendDiscordNotificationJSON(body string) {
 		fmt.Println("[webhook] DISCORD_WEBHOOK_URL not set and no webhook file in state dir")
 		return
 	}
+	notifySendJSON(url, body)
+}
+
+/* a variable so a test can see an async webhook send without sleeping */
+var notifySendJSON = func(url, body string) {
 	go postDiscordNotification(url, body, os.Stdout)
 }
 

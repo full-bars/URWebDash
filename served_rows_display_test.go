@@ -14,8 +14,9 @@ const html=servedPanelHTML({epochs:[],served:{block:{blockStartMillis:start,asOf
 assert(html.includes("<th class=\"r\">Length</th>")&&html.includes("Per hour"),"missing columns");
 assert(html.includes("30m")&&html.includes("1h 01m")&&html.includes("3h 52m"),"duration formatting");
 assert(html.includes("2.00 GB/h"),"hourly rate");
-assert((html.match(/Long window: this is an average over/g)||[]).length===1,"long threshold");
-assert(html.includes("Long window: this is an average over 3h 52m"),"long note");
-assert(!html.includes("999999 B/s"),"long interval in sparkline");
+assert(html.includes("Estimated hourly rate: exact total averaged over 3h 52m"),"the 3h 52m gap carries the estimate note");
+assert((html.match(/Long window: this is an average over/g)||[]).length===0,"a gap up to 24h is an estimate, not a plain long window");
+assert(/srvd-long-mark/.test(html),"the long window mark stays on the row");
+assert(!html.includes("999999 B/s"),"estimated interval in sparkline");
 `)
 }

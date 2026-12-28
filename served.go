@@ -82,6 +82,12 @@ type servedInterval struct {
 	Kind        string  `json:"kind"`
 	Bytes       *int64  `json:"bytes"`       // nil unless Kind is "interval"
 	BytesPerSec float64 `json:"bytesPerSec"` // 0 unless Kind is "interval"
+	// Estimated marks the filled rollover tail. The total bytes are exact,
+	// taken from the closed epoch, and the split over time is an estimate.
+	// The hourly views also spread a plain interval longer than the measured
+	// poll window as an estimate, up to a day, when a later reading gives the
+	// exact total on the other side.
+	Estimated bool `json:"estimated,omitempty"`
 }
 
 func ensureServedSchema(db *sql.DB) error {
@@ -265,29 +271,153 @@ func readServedSamples(db *sql.DB, limit int) ([]servedSample, error) {
 
 // servedIntervals turns consecutive samples into intervals. Two samples of one
 // block give the bytes served between their as-of times. A change of block
-// leaves a gap the dashboard cannot measure, and a figure that went backwards
-// is a revision by the server, so neither is shown as traffic.
+// leaves a gap unless the closed epoch reports the old week's tail afterwards,
+// in which case the gap splits into measured intervals. A figure that went
+// backwards is a revision by the server, so neither it nor an unmeasured gap
+// is shown as traffic.
 func servedIntervals(samples []servedSample) []servedInterval {
 	out := make([]servedInterval, 0, len(samples))
 	for i := 1; i < len(samples); i++ {
 		prev, cur := samples[i-1], samples[i]
-		iv := servedInterval{FromMillis: prev.AsOfMillis, ToMillis: cur.AsOfMillis, BlockNumber: cur.BlockNumber}
-		switch {
-		case cur.BlockNumber != prev.BlockNumber:
-			iv.Kind = servedKindRollover
-		case cur.BlockBytes < prev.BlockBytes:
-			iv.Kind = servedKindCorrection
-		default:
-			iv.Kind = servedKindInterval
-			b := cur.BlockBytes - prev.BlockBytes
-			iv.Bytes = &b
-			if span := time.Duration(cur.AsOfMillis-prev.AsOfMillis) * time.Millisecond; span > 0 {
-				iv.BytesPerSec = float64(b) / span.Seconds()
+		if cur.BlockNumber != prev.BlockNumber {
+			if filled, ok := servedRolloverFill(samples, i); ok {
+				out = append(out, filled...)
+				continue
 			}
+			out = append(out, servedInterval{
+				FromMillis: prev.AsOfMillis, ToMillis: cur.AsOfMillis,
+				BlockNumber: cur.BlockNumber, Kind: servedKindRollover,
+			})
+			continue
 		}
-		out = append(out, iv)
+		if cur.BlockBytes < prev.BlockBytes {
+			out = append(out, servedInterval{
+				FromMillis: prev.AsOfMillis, ToMillis: cur.AsOfMillis,
+				BlockNumber: cur.BlockNumber, Kind: servedKindCorrection,
+			})
+			continue
+		}
+		out = append(out, servedMeasured(prev.AsOfMillis, cur.AsOfMillis, cur.BlockNumber, cur.BlockBytes-prev.BlockBytes))
 	}
 	return out
+}
+
+// servedMeasured builds a measured interval and its average rate.
+func servedMeasured(from, to, block, bytes int64) servedInterval {
+	iv := servedInterval{FromMillis: from, ToMillis: to, BlockNumber: block, Kind: servedKindInterval}
+	b := bytes
+	iv.Bytes = &b
+	if span := time.Duration(to-from) * time.Millisecond; span > 0 {
+		iv.BytesPerSec = float64(bytes) / span.Seconds()
+	}
+	return iv
+}
+
+// servedRolloverNewEpoch reports whether cur's block opens a later epoch than
+// prev's. A block epoch that names its own epoch settles it. Rows stored
+// before block_epoch was kept fall back to the closed epoch's end: the epoch
+// must finish before the new block does, or it spans both blocks and its
+// figure holds the new block's bytes too.
+func servedRolloverNewEpoch(prev, cur servedSample) bool {
+	if prev.Epoch == nil {
+		return false
+	}
+	if cur.BlockEpoch > 0 {
+		return cur.BlockEpoch != *prev.Epoch
+	}
+	return prev.EpochEndMillis != nil && *prev.EpochEndMillis < cur.BlockEndMillis
+}
+
+// servedRolloverFill measures the tail that the block change at samples[i]
+// left open, when the server's epoch figure proves it. Before the reset the
+// old block's counter and the open epoch's counter agree, so the epoch figure
+// counted through the reset minus the last block figure is the traffic from
+// the last old-block reading to the new block start. The new block's own
+// figure from its start to the first new-block reading follows as a second
+// interval when that reading lands after the start. A block gap wider than
+// one week, a block change that stays in the same epoch, a pair whose two
+// counters did not agree, a new-block reading whose as-of sits before its
+// block start, and a partial epoch figure stay unknown.
+func servedRolloverFill(samples []servedSample, i int) ([]servedInterval, bool) {
+	prev, cur := samples[i-1], samples[i]
+	if cur.BlockNumber != prev.BlockNumber+1 ||
+		cur.BlockStartMillis <= 0 || cur.BlockStartMillis <= prev.AsOfMillis ||
+		cur.AsOfMillis < cur.BlockStartMillis || !servedRolloverNewEpoch(prev, cur) {
+		return nil, false
+	}
+	if prev.EpochBytes == nil || *prev.EpochBytes != prev.BlockBytes {
+		return nil, false
+	}
+	final, ok, _ := servedRolloverFinal(samples[i:], *prev.Epoch, cur.BlockStartMillis)
+	if !ok || final < prev.BlockBytes {
+		return nil, false
+	}
+	tail := servedMeasured(prev.AsOfMillis, cur.BlockStartMillis, prev.BlockNumber, final-prev.BlockBytes)
+	tail.Estimated = true
+	out := []servedInterval{tail}
+	if cur.AsOfMillis > cur.BlockStartMillis {
+		out = append(out, servedMeasured(cur.BlockStartMillis, cur.AsOfMillis, cur.BlockNumber, cur.BlockBytes))
+	}
+	return out, true
+}
+
+// servedRolloverSettleMillis is how far past a reset a reading without
+// epoch_as_of_millis must sit before its figure is taken as final.
+const servedRolloverSettleMillis = int64(4 * time.Hour / time.Millisecond)
+
+// servedRolloverFinal finds the closed epoch's figure counted through the
+// reset at blockStart. The first reading whose epoch as-of time reached the
+// reset has it, and the closed epoch means no later reading can raise it.
+// Rows stored before that time was kept have no as-of, so their highest
+// figure at or after the reset stands in only once a later reading shows the
+// epoch closed or the row sits at least the settle window past the reset. A
+// figure whose as-of time sits before the reset is still partial and gives
+// nothing, and a row without epoch_as_of_millis never overrides a row that
+// carries an explicit partial as-of. The proven result reports whether the
+// figure cannot grow with later readings, so a lookahead can skip its query.
+func servedRolloverFinal(from []servedSample, epoch, blockStart int64) (final int64, ok, proven bool) {
+	var highest, settledHighest int64
+	hasHighest, hasSettled, sawPartial := false, false, false
+	closed := false
+	for _, s := range from {
+		if s.Epoch == nil {
+			continue
+		}
+		if *s.Epoch != epoch {
+			closed = true
+			break
+		}
+		if s.EpochBytes == nil {
+			continue
+		}
+		if s.EpochAsOfMillis != nil {
+			if *s.EpochAsOfMillis >= blockStart {
+				return *s.EpochBytes, true, true
+			}
+			sawPartial = true
+			continue
+		}
+		if s.AsOfMillis < blockStart {
+			continue
+		}
+		if !hasHighest || *s.EpochBytes > highest {
+			highest, hasHighest = *s.EpochBytes, true
+		}
+		if s.AsOfMillis >= blockStart+servedRolloverSettleMillis &&
+			(!hasSettled || *s.EpochBytes > settledHighest) {
+			settledHighest, hasSettled = *s.EpochBytes, true
+		}
+	}
+	if sawPartial {
+		return 0, false, false
+	}
+	if closed && hasHighest {
+		return highest, true, true
+	}
+	if hasSettled {
+		return settledHighest, true, false
+	}
+	return 0, false, false
 }
 
 // servedWindow is the traffic between an earlier sample and the newest one.
@@ -897,6 +1027,54 @@ func readServedDaysSamples(db *sql.DB, start, end int64) ([]servedSample, error)
 	return samples, nil
 }
 
+// servedDaysLookaheadCap bounds the extra readings pulled past the range.
+const servedDaysLookaheadCap = 24
+
+// servedDaysLookahead appends the readings after the range that a rollover at
+// its edge needs to resolve. A range that ends at a block reset returns only
+// the first reading after the reset, which can hold a partial epoch figure, so
+// the final figure that lands a poll later would be out of reach. Only a
+// trailing block change whose two counters agreed is looked at. The readings
+// are not filtered by epoch: a legacy row without epoch_as_of_millis is proven
+// final by the next epoch's first reading, and the fill stops there.
+func servedDaysLookahead(db *sql.DB, samples []servedSample) ([]servedSample, error) {
+	if len(samples) < 2 {
+		return samples, nil
+	}
+	change := -1
+	for i := len(samples) - 1; i > 0; i-- {
+		if samples[i].BlockNumber != samples[i-1].BlockNumber {
+			change = i
+			break
+		}
+	}
+	if change < 0 {
+		return samples, nil
+	}
+	prev, cur := samples[change-1], samples[change]
+	if cur.BlockNumber != prev.BlockNumber+1 ||
+		cur.BlockStartMillis <= 0 || cur.BlockStartMillis <= prev.AsOfMillis ||
+		cur.AsOfMillis < cur.BlockStartMillis || !servedRolloverNewEpoch(prev, cur) ||
+		prev.EpochBytes == nil || *prev.EpochBytes != prev.BlockBytes {
+		return samples, nil
+	}
+	if _, ok, proven := servedRolloverFinal(samples[change:], *prev.Epoch, cur.BlockStartMillis); ok && proven {
+		return samples, nil
+	}
+	rows, err := db.Query(`SELECT `+servedSampleColumns+` FROM block_samples
+		WHERE as_of_millis > ?
+		ORDER BY as_of_millis ASC LIMIT ?`,
+		samples[len(samples)-1].AsOfMillis, servedDaysLookaheadCap)
+	if err != nil {
+		return samples, err
+	}
+	extra, err := scanServedSamples(rows)
+	if err != nil {
+		return samples, err
+	}
+	return append(samples, extra...), nil
+}
+
 // buildServedDaysPayload answers one /api/served/days request. The bounds are
 // checked before any query: a range longer than a calendar month, reversed or
 // with no start is refused.
@@ -910,11 +1088,21 @@ func buildServedDaysPayload(db *sql.DB, startMillis, endMillis int64) (servedDay
 	if err != nil {
 		return p, err
 	}
+	samples, err = servedDaysLookahead(db, samples)
+	if err != nil {
+		return p, err
+	}
 	if err := db.QueryRow(`SELECT COALESCE(MIN(as_of_millis), 0), COALESCE(MAX(as_of_millis), 0)
 		FROM block_samples`).Scan(&p.FirstAsOf, &p.LatestAsOf); err != nil {
 		return p, err
 	}
-	p.Intervals = servedIntervals(samples)
+	/* readings pulled past the end only resolve a rollover at the edge, so
+	   their own intervals stay out of the answer */
+	for _, iv := range servedIntervals(samples) {
+		if iv.FromMillis <= endMillis {
+			p.Intervals = append(p.Intervals, iv)
+		}
+	}
 	if s := archiveEnd(db); s != "" {
 		if t, perr := time.Parse(time.RFC3339, s); perr == nil {
 			p.ArchiveEnd = t.UnixMilli()
@@ -981,20 +1169,24 @@ func checkServedSpike(db *sql.DB, asOf int64, now time.Time) {
 	if err != nil || len(pair) < 2 {
 		return
 	}
+	/* a block change is never a live poll window, so a filled rollover tail
+	   cannot be a spike */
+	if pair[0].BlockNumber != pair[1].BlockNumber {
+		return
+	}
 	iv := servedIntervals([]servedSample{pair[1], pair[0]})
 	if len(iv) != 1 || iv[0].Kind != servedKindInterval || iv[0].Bytes == nil {
 		return
 	}
 	span := time.Duration(iv[0].ToMillis-iv[0].FromMillis) * time.Millisecond
-	/* the guard has to scale with the poll window: a longer STATS_INTERVAL
-	   puts consecutive samples further apart, so a fixed ceiling would skip
-	   every live interval at once. A gap past three poll windows is a
-	   backfill lump, not a live burst. */
-	liveSpan := backfillSkipSpan()
-	if w := 3 * statsInterval(); w > liveSpan {
-		liveSpan = w
-	}
-	if span <= 0 || span > liveSpan {
+	/* only a live poll window can be a spike. A gap past three poll windows
+	   is a backfill lump the hourly views spread as an estimate, so it never
+	   alerts; at the default hourly cadence that is anything over three
+	   hours, the longest interval those views count as measured. The guard
+	   has to scale with the poll window: a longer STATS_INTERVAL puts
+	   consecutive samples further apart, so a fixed ceiling would skip every
+	   live interval at once. */
+	if span <= 0 || span > 3*statsInterval() {
 		return
 	}
 	scaled := float64(*iv[0].Bytes) * float64(servedSpikeWindow()) / float64(span)
@@ -1067,10 +1259,16 @@ func buildAlertSample(db *sql.DB) (alertSample, error) {
 		}
 		at := time.UnixMilli(iv.ToMillis)
 		var total int64
+		matched := false
 		for _, s := range samples {
-			if s.AsOfMillis == iv.ToMillis {
-				total = s.BlockBytes
+			if s.AsOfMillis == iv.ToMillis && s.BlockNumber == iv.BlockNumber {
+				total, matched = s.BlockBytes, true
 			}
+		}
+		/* an interval filled from the closed epoch has no block reading of
+		   its own and can never fire as an alert, so it is not the example */
+		if !matched {
+			continue
 		}
 		return withBodies(alertSample{
 			OK: true, DeltaGB: float64(*iv.Bytes) / 1e9, TotalGB: float64(total) / 1e9,
