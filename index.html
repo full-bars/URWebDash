@@ -2394,7 +2394,8 @@ window.URTHEMES = window.URTHEMES || {};
       /* ring geometry: r=96, three arcs drawn to block scale */
       var R = 96, C = 2 * Math.PI * R, sp = H.span(D), sg = H.segs(D), gap = 5, off = 0, arcs = '';
       sg.forEach(function (len, i) {
-        var L = len / sp * C - gap;
+        if (!(len > 0)) return;
+        var L = Math.max(0, len / sp * C - gap);
         arcs += '<circle cx="120" cy="120" r="' + R + '" fill="none" stroke="' + cols[i] + '" stroke-opacity="' +
           (i === live ? '.28' : '.16') + '" stroke-width="16" stroke-dasharray="' + L.toFixed(2) + ' ' + (C - L).toFixed(2) +
           '" stroke-dashoffset="' + (-off).toFixed(2) + '" transform="rotate(-90 120 120)"/>';
@@ -2519,6 +2520,7 @@ window.URTHEMES = window.URTHEMES || {};
       var pos = function (b) { return ((b - e.startBlock) / sp * 100); };
       var segs = '', acc = 0;
       sg.forEach(function (len, i) {
+        if (!(len > 0)) return;
         var wd = len / sp * 100;
         var fill = i === 0 && EPK(D) ? e.elapsedBlocks / len * 100 : 0;
         segs += '<div class="seg" style="left:' + acc.toFixed(3) + '%;width:' + wd.toFixed(3) + '%;background:#2c1820">' +
@@ -2529,8 +2531,10 @@ window.URTHEMES = window.URTHEMES || {};
       var ticks =
         '<div class="tk l" style="left:0">start<br>' + H.n(e.startBlock, 0) + '</div>' +
         '<div class="tk" style="left:' + pos(e.earningEndBlock).toFixed(3) + '%;top:-44px"><span style="color:' + cols[0] + '">earning ends</span><br>' + H.n(e.earningEndBlock, 0) + '</div>' +
-        '<div class="tk" style="left:' + pos(e.commitBlock).toFixed(3) + '%">commit<br>' + H.n(e.commitBlock, 0) + '</div>' +
-        '<div class="tk r" style="left:100%">finalize<br>' + H.n(e.finalizeBlock, 0) + '</div>';
+        (e.finalizeBlock > e.commitBlock
+          ? '<div class="tk" style="left:' + pos(e.commitBlock).toFixed(3) + '%">commit<br>' + H.n(e.commitBlock, 0) + '</div>' +
+            '<div class="tk r" style="left:100%">finalize<br>' + H.n(e.finalizeBlock, 0) + '</div>'
+          : '<div class="tk r" style="left:100%">commit · finalize<br>' + H.n(e.commitBlock, 0) + '</div>');
       var headx = EPK(D) ? (e.elapsedBlocks / sp * 100).toFixed(3) : 0;
       var legend = names.map(function (n, i) {
         var tm = i === 0 ? EP_N(D, e.leftBlocks) + ' blocks left' : i === 1 ? e.commitIn : e.finalizeIn;

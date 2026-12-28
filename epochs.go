@@ -333,6 +333,28 @@ func storeEpochPoll(db *sql.DB, rows []epochRow, acc epochAPIAccount, state snEp
 	return tx.Commit()
 }
 
+/*
+storeEpochHistory commits the epoch history and the served figures on those
+rows without touching the live geometry. A poll whose geometry value is not
+trustworthy still has good history to keep: one bad number must not throw away
+the rows or the served-block sample that came with them, and the last good
+geometry stays in place.
+*/
+func storeEpochHistory(db *sql.DB, rows []epochRow, acc epochAPIAccount, now time.Time) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := storeEpochsTx(tx, rows, now); err != nil {
+		return err
+	}
+	if err := storeEpochServed(tx, acc); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // storeEpochAttempt records when the poll last ran and what it said, so a
 // dashboard with no epochs can explain itself instead of showing "never polled".
 func storeEpochAttempt(db *sql.DB, at time.Time, err error) {
@@ -548,8 +570,11 @@ func fetchSNEpoch(token string) (snEpoch, error) {
 	}
 	/* decoding {} succeeds, and a zero epoch would then overwrite real geometry
 	   with a negative earning window. Reject anything that cannot be a real
-	   epoch rather than trusting the shape. */
-	if e.Epoch <= 0 || e.StartBlock <= 0 || e.CommitBlock <= e.StartBlock || e.Finalize <= e.CommitBlock {
+	   epoch rather than trusting the shape. The server computes both the
+	   commit deadline and the finalize block as close + an offset, so the two
+	   can be the same block; only a finalize before the commit deadline is
+	   impossible. */
+	if e.Epoch <= 0 || e.StartBlock <= 0 || e.CommitBlock <= e.StartBlock || e.Finalize < e.CommitBlock {
 		return snEpoch{}, fmt.Errorf("sn/epoch: implausible geometry (epoch %d, start %d, commit %d, finalize %d)",
 			e.Epoch, e.StartBlock, e.CommitBlock, e.Finalize)
 	}
@@ -634,20 +659,25 @@ func pollEpochs(db *sql.DB, token string, firstV2 int64) (err error) {
 		return err
 	}
 	rows := epochRowsFrom(acc, firstV2)
-	state, err := fetchSNEpoch(token)
-	if err != nil {
-		return err
-	}
-	if err := storeEpochPoll(db, rows, acc, state, time.Now()); err != nil {
+	now := time.Now()
+	/* A rejected geometry value is reported, but the epoch history and the
+	   served figures came from /account/epochs independently and are still
+	   good: keep them, with the last good geometry untouched. */
+	state, geomErr := fetchSNEpoch(token)
+	if geomErr != nil {
+		if err := storeEpochHistory(db, rows, acc, now); err != nil {
+			return err
+		}
+	} else if err := storeEpochPoll(db, rows, acc, state, now); err != nil {
 		return err
 	}
 	/* the block sample and its spike check serve the traffic pages, not this
 	   payload; a failure here is reported but must not hide the epochs that
 	   were stored */
-	if err := ingestServedBlock(db, acc, time.Now()); err != nil {
+	if err := ingestServedBlock(db, acc, now); err != nil {
 		fmt.Printf("[served] %v\n", err)
 	}
-	return nil
+	return geomErr
 }
 
 // firstV2Epoch is the first epoch that settled under the v2 payout model. The
