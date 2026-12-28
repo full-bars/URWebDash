@@ -4,6 +4,10 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ## Unreleased
 
+### Added
+
+- The Webhook page has a switch that tags `@here` on new and completed payout alerts (`GET`/`POST /api/webhook-payout-here`, `WEBHOOK_PAYOUT_HERE`). It is off by default and saved in `~/.urwebdash/webhook_payout_here`. Discord reads a mention from the message text, so payout alerts put the tag in content with `allowed_mentions` allowing everyone. Traffic spike alerts and every other message carry an empty `allowed_mentions` parse list and cannot ping. The Send test alert button and `urwebdash testwebhook` follow the switch.
+
 ## v0.0.39 - 2026-12-26
 
 ### Added

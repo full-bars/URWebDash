@@ -467,3 +467,41 @@ global.fetch = async (u, o) => { calls.push({ u: u, o: o }); return response; };
 `
 	runNodeAsync(t, node, harness)
 }
+
+func TestPayoutHereDocumented(t *testing.T) {
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(readEnvTable(t), "| `WEBHOOK_PAYOUT_HERE` |") {
+		t.Error("README env table has no WEBHOOK_PAYOUT_HERE row")
+	}
+	for _, want := range []string{"GET /api/webhook-payout-here", "POST /api/webhook-payout-here"} {
+		if !strings.Contains(string(readme), want) {
+			t.Errorf("README API table is missing %q", want)
+		}
+	}
+	example, err := os.ReadFile("example.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(example), "#WEBHOOK_PAYOUT_HERE=") {
+		t.Error("example.env has no WEBHOOK_PAYOUT_HERE entry")
+	}
+	notes, err := os.ReadFile("CHANGELOG.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(notes)
+	i := strings.Index(s, "## Unreleased")
+	if i < 0 {
+		t.Fatal("CHANGELOG.md has no Unreleased section")
+	}
+	rest := s[i+len("## Unreleased"):]
+	if j := strings.Index(rest, "\n## "); j >= 0 {
+		rest = rest[:j]
+	}
+	if !strings.Contains(rest, "@here") {
+		t.Error("CHANGELOG.md Unreleased has no release note line for the payout @here switch")
+	}
+}
