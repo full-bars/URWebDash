@@ -182,6 +182,54 @@ func TestEqualFinalizeGeometryStages(t *testing.T) {
 	}
 }
 
+// A poll whose geometry fetch fails stores the new history without the older
+// geometry. The open-epoch card must not present the stale geometry as the
+// open epoch or derive its phase, head or close time from it.
+func TestStaleGeometryShowsUnknownPosition(t *testing.T) {
+	db := testDB(t)
+	now := time.Now()
+	sn := snEpoch{Epoch: 11, StartBlock: 1000, CommitBlock: 6000, Finalize: 7000, TEpochBlock: 58800, ChainID: 964, Netuid: 25}
+	if err := storeSNEpoch(db, sn, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := storeEpochs(db, []epochRow{
+		{Epoch: 12, Points: 5, ShareBps: 100, StartMillis: now.Add(-time.Hour).UnixMilli(), EndMillis: now.Add(6 * 24 * time.Hour).UnixMilli()},
+		{Epoch: 11, Points: 10, ShareBps: 100, StartMillis: now.Add(-7 * 24 * time.Hour).UnixMilli(), EndMillis: now.Add(-time.Hour).UnixMilli()},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	priceCache.mu.Lock()
+	oldDoc, oldAt := priceCache.doc, priceCache.at
+	priceCache.doc = priceDoc{AlphaUSD: 1, Block: 6500}
+	priceCache.at = time.Now()
+	priceCache.mu.Unlock()
+	t.Cleanup(func() {
+		priceCache.mu.Lock()
+		priceCache.doc, priceCache.at = oldDoc, oldAt
+		priceCache.mu.Unlock()
+	})
+
+	d, _, _ := buildDashData(db, "")
+	if d.Epoch.N != 12 {
+		t.Fatalf("open epoch = %d, want the newest stored epoch 12", d.Epoch.N)
+	}
+	if d.Epoch.HeadKnown {
+		t.Fatalf("head known from stale geometry: %+v", d.Epoch)
+	}
+	if d.Epoch.Phase != "unknown" {
+		t.Fatalf("phase = %q, want unknown", d.Epoch.Phase)
+	}
+	if d.Epoch.CloseAt != "" {
+		t.Fatalf("close time derived from stale geometry: %q", d.Epoch.CloseAt)
+	}
+	if d.Alpha.ThisEpoch == "finalized" || d.Alpha.ThisEpoch == "pending finalize" {
+		t.Fatalf("alpha state derived from stale geometry: %q", d.Alpha.ThisEpoch)
+	}
+	if d.Epoch.Note == "" {
+		t.Fatal("stale geometry has no note")
+	}
+}
+
 // Every theme draws the equal-finalize geometry without a broken value: the
 // zero-length finalize segment must not make a negative arc or a duplicate
 // tick stacked on the commit mark.

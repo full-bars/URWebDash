@@ -451,55 +451,70 @@ func buildDashData(db *sql.DB, token string) (dashData, dashHist, []dashPay) {
 	/* epoch geometry, with the head estimated because the coordinator does not
 	   report one: epoch N+1 starts where N ended, and the epoch length is known */
 	if sn.Epoch > 0 {
-		end := sn.EarningEnd
-		if end == 0 {
-			end = sn.earningEndBlock()
-		}
-		/* a block read from the chain is a measurement, the served-bytes sample
-		   is an older one, and an estimate from the previous epoch's end is the
-		   last resort; with none of them the position is unknown */
-		liveBlock := int64(0)
-		if doc, age, ok := peekPrice(); ok && age <= 5*time.Minute {
-			liveBlock = doc.Block
-		}
-		now := time.Now()
-		blockSecs := servedBlockSeconds(db, now)
-		headResult := epochHeadFrom(sn, liveBlock, recentServedBlock(db, now), epochs, now, blockSecs)
-		head := headResult.Block
-		left := end - head
-		if left < 0 {
-			left = 0
-		}
-		phase := "earning"
-		switch {
-		case head >= sn.Finalize:
-			phase = "finalized"
-		case head >= sn.CommitBlock:
-			phase = "committing"
-		case head >= end:
-			phase = "root posting"
-		}
-		d.Epoch = dashEpoch{
-			Known: true,
-			N:     sn.Epoch, NextEpoch: sn.Epoch + 1, Phase: phase,
-			StartBlock: sn.StartBlock, EarningEndBlock: end,
-			CommitBlock: sn.CommitBlock, FinalizeBlock: sn.Finalize,
-			TBlocks: sn.TEpochBlock, BlockSeconds: blockSecs,
-			HeadKnown: headResult.Known,
-			Note:      epochNote(sn, epochs, headResult, time.Now()),
-			Head:      head, ElapsedBlocks: head - sn.StartBlock, LeftBlocks: left,
-			Pct:             percent(head-sn.StartBlock, sn.TEpochBlock),
-			EpochLengthDays: float64(sn.TEpochBlock*blockSecs) / 86400,
-		}
-		if headResult.Known {
-			d.Epoch.CloseAt = now.Add(time.Duration(left) * time.Duration(blockSecs) * time.Second).UTC().Format("Mon 02 Jan 15:04 MST")
-			d.Epoch.CommitIn = humanBlocksAt(sn.CommitBlock-head, blockSecs)
-			d.Epoch.FinalizeIn = humanBlocksAt(sn.Finalize-head, blockSecs)
-		}
-		_ = snAt
-		d.Alpha.ThisEpoch = "pending finalize"
-		if phase == "finalized" {
-			d.Alpha.ThisEpoch = "finalized"
+		if len(epochs) > 0 && epochs[0].Epoch > sn.Epoch {
+			/* the history moved past the stored geometry when a poll's
+			   geometry fetch was rejected: do not present the older epoch
+			   as open or derive its phase, head and close time from it */
+			d.Epoch = dashEpoch{
+				Known:     true,
+				N:         epochs[0].Epoch,
+				NextEpoch: epochs[0].Epoch + 1,
+				Phase:     "unknown",
+				HeadKnown: false,
+				Note:      "Epoch geometry is stale: the stored history is ahead of the live geometry, so the position and close time are unknown until the next geometry fetch succeeds.",
+			}
+			d.Alpha.ThisEpoch = "unknown"
+		} else {
+			end := sn.EarningEnd
+			if end == 0 {
+				end = sn.earningEndBlock()
+			}
+			/* a block read from the chain is a measurement, the served-bytes sample
+			   is an older one, and an estimate from the previous epoch's end is the
+			   last resort; with none of them the position is unknown */
+			liveBlock := int64(0)
+			if doc, age, ok := peekPrice(); ok && age <= 5*time.Minute {
+				liveBlock = doc.Block
+			}
+			now := time.Now()
+			blockSecs := servedBlockSeconds(db, now)
+			headResult := epochHeadFrom(sn, liveBlock, recentServedBlock(db, now), epochs, now, blockSecs)
+			head := headResult.Block
+			left := end - head
+			if left < 0 {
+				left = 0
+			}
+			phase := "earning"
+			switch {
+			case head >= sn.Finalize:
+				phase = "finalized"
+			case head >= sn.CommitBlock:
+				phase = "committing"
+			case head >= end:
+				phase = "root posting"
+			}
+			d.Epoch = dashEpoch{
+				Known: true,
+				N:     sn.Epoch, NextEpoch: sn.Epoch + 1, Phase: phase,
+				StartBlock: sn.StartBlock, EarningEndBlock: end,
+				CommitBlock: sn.CommitBlock, FinalizeBlock: sn.Finalize,
+				TBlocks: sn.TEpochBlock, BlockSeconds: blockSecs,
+				HeadKnown: headResult.Known,
+				Note:      epochNote(sn, epochs, headResult, time.Now()),
+				Head:      head, ElapsedBlocks: head - sn.StartBlock, LeftBlocks: left,
+				Pct:             percent(head-sn.StartBlock, sn.TEpochBlock),
+				EpochLengthDays: float64(sn.TEpochBlock*blockSecs) / 86400,
+			}
+			if headResult.Known {
+				d.Epoch.CloseAt = now.Add(time.Duration(left) * time.Duration(blockSecs) * time.Second).UTC().Format("Mon 02 Jan 15:04 MST")
+				d.Epoch.CommitIn = humanBlocksAt(sn.CommitBlock-head, blockSecs)
+				d.Epoch.FinalizeIn = humanBlocksAt(sn.Finalize-head, blockSecs)
+			}
+			_ = snAt
+			d.Alpha.ThisEpoch = "pending finalize"
+			if phase == "finalized" {
+				d.Alpha.ThisEpoch = "finalized"
+			}
 		}
 	}
 
