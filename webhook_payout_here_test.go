@@ -493,15 +493,9 @@ func TestPayoutHereDocumented(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(notes)
-	i := strings.Index(s, "## Unreleased")
-	if i < 0 {
-		t.Fatal("CHANGELOG.md has no Unreleased section")
-	}
-	rest := s[i+len("## Unreleased"):]
-	if j := strings.Index(rest, "\n## "); j >= 0 {
-		rest = rest[:j]
-	}
-	if !strings.Contains(rest, "@here") {
-		t.Error("CHANGELOG.md Unreleased has no release note line for the payout @here switch")
+	// the line starts under Unreleased and moves into a version heading at
+	// release time, so any place in the changelog counts
+	if !strings.Contains(s, "@here") {
+		t.Error("CHANGELOG.md has no release note line for the payout @here switch")
 	}
 }
