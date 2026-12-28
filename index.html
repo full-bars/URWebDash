@@ -4974,8 +4974,8 @@ function tpClock(data){
     wedges+=`<path d="M${p(62,a)} L${p(r,a)} A${r},${r} 0 0 1 ${p(r,b)} L${p(62,b)} A62,62 0 0 0 ${p(62,a)} Z" class="${v===null?'tp-missing':h===best?'tp-best':'tp-wedge'}" tabindex="0" aria-label="${label}" data-tip="${v===null?label.replace('no measured data','no data for this period'):label}"></path>`;
   });
   const hasEst=data.hours.some(x=>x.estMs>0);
-  const legend=`<div class="tp-legend"><span><i class="tp-sw tp-wedge"></i>Rate by local hour (wedge length)</span><span><i class="tp-sw"></i>Busiest hour</span>${hasEst?'<span><i class="tp-sw tp-est"></i>Includes rollover estimate</span>':''}<span><i class="tp-sw tp-missing"></i>No measurements</span></div>`;
-  return legend+`<svg class="tp-clock" viewBox="-12 -12 324 324" role="group" aria-label="Average measured traffic by local hour">${wedges}<text x="150" y="139" text-anchor="middle">Busiest</text><text class="tp-clock-strong" x="150" y="161" text-anchor="middle">${tpHour(best)}</text><text x="150" y="5" text-anchor="middle">${tpHour(0)}</text><text x="300" y="154" text-anchor="end">${tpHour(6)}</text><text x="150" y="302" text-anchor="middle">${tpHour(12)}</text><text x="0" y="154">${tpHour(18)}</text></svg><p>Average rate by local hour over the last 7 days. Outlined hours have no measurements. Hover or focus an hour for coverage.</p>`;
+  const legend=`<div class="tp-legend"><span><i class="tp-sw tp-wedge"></i>Rate by local hour (wedge length)</span><span><i class="tp-sw"></i>Busiest hour</span><span><i class="tp-sw tp-missing"></i>No measurements</span></div>`;
+  return legend+`<svg class="tp-clock" viewBox="-12 -12 324 324" role="group" aria-label="Average measured traffic by local hour">${wedges}<text x="150" y="139" text-anchor="middle">Busiest</text><text class="tp-clock-strong" x="150" y="161" text-anchor="middle">${tpHour(best)}</text><text x="150" y="5" text-anchor="middle">${tpHour(0)}</text><text x="300" y="154" text-anchor="end">${tpHour(6)}</text><text x="150" y="302" text-anchor="middle">${tpHour(12)}</text><text x="0" y="154">${tpHour(18)}</text></svg><p>Average rate by local hour over the last 7 days. Outlined hours have no measurements. Hover or focus an hour for coverage.${hasEst?' Hours with a rollover estimate say so on hover or focus.':''}</p>`;
 }
 /* Daily pace bars. A local day adds to both bars only for hours measured in both weeks. */
 function tpSetMode(m){ window.__tpMode=m; svFill(); }
@@ -4988,16 +4988,17 @@ function tpComparisonDays(ivs,start,end){
   for(let t=start;t<end;){
     const next=Math.min(end,t+3600e3);
     const x=tpCoverage(ivs,t,next), y=tpCoverage(ivs,t-week,next-week), hit=!!(x&&y);
-    const he=hit?(x.estMs||0)+(y.estMs||0):0;
+    const curEst=hit?(x.estMs||0):0, prevEst=hit?(y.estMs||0):0;
+    const he=Math.max(curEst,prevEst);
     if(hit){current+=x.bytes;previous+=y.bytes;measured+=next-t;estMs+=he;}
     hours.push({start:t,end:next,hit,cur:hit?x.bytes:0,prev:hit?y.bytes:0,estMs:he});
     let cur=hit?x.bytes:0, prev=hit?y.bytes:0;
     for(let a=t;a<next;){
       const key=svDayStart(a), b=Math.min(next,svNextDay(key));
-      if(!day||day.start!==key){day={start:key,cur:0,prev:0,ms:0,estMs:0};days.push(day);}
+      if(!day||day.start!==key){day={start:key,cur:0,prev:0,ms:0,estMs:0,curEstMs:0,prevEstMs:0};days.push(day);}
       if(hit){
         const last=b>=next, f=(b-a)/(next-t), pc=last?cur:x.bytes*f, pp=last?prev:y.bytes*f;
-        day.cur+=pc;day.prev+=pp;day.ms+=b-a;day.estMs+=he*f;cur-=pc;prev-=pp;
+        day.cur+=pc;day.prev+=pp;day.ms+=b-a;day.estMs+=he*f;day.curEstMs+=curEst*f;day.prevEstMs+=prevEst*f;cur-=pc;prev-=pp;
       }
       a=b;
     }
@@ -5071,7 +5072,7 @@ function tpComparison(ivs,end,blockStart){
       g=rect(diff<0?'tp-delta tp-behind':'tp-delta tp-ahead',cx-bw/2,diff<0?75:75-h,h,`${label}, ${hrs} matched hours: this week ${svBytes(d.cur)}, last week ${svBytes(d.prev)}, difference ${diff<0?'-':'+'}${svBytes(Math.abs(diff))}${note}`);
     }else{
       const hp=d.prev/max*115, hc=d.cur/max*115;
-      g=rect('tp-previous',cx-bw-1,135-hp,hp,`${label} last week: ${svBytes(d.prev)} in ${hrs} matched hours${note}`)+rect('tp-current',cx+1,135-hc,hc,`${label} this week: ${svBytes(d.cur)} in ${hrs} matched hours${note}`);
+      g=rect('tp-previous',cx-bw-1,135-hp,hp,`${label} last week: ${svBytes(d.prev)} in ${hrs} matched hours${estNote(d.prevEstMs)}`)+rect('tp-current',cx+1,135-hc,hc,`${label} this week: ${svBytes(d.cur)} in ${hrs} matched hours${estNote(d.curEstMs)}`);
     }
     return `<g class="tp-day">${g}<text x="${cx.toFixed(1)}" y="153" text-anchor="middle">${label}</text></g>`;
   }).join('');

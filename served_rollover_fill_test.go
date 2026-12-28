@@ -427,3 +427,36 @@ func rollStore(t *testing.T, db *sql.DB, s servedSample) {
 		t.Fatalf("store sample: %v", err)
 	}
 }
+
+// A legacy edge row without epoch_as_of_millis cannot be proven final until a
+// later row shows the epoch closed. That closure row belongs to the next
+// epoch, so the lookahead query must not filter it out by epoch.
+func TestServedDaysLookaheadClosesNullEpochAsOfRow(t *testing.T) {
+	db := servedTestDB(t)
+	edgeAt := rollReset.Add(5 * time.Minute)
+	edge := rollSampleAt(rollReset, 27, 13, edgeAt, tenthsGB(82), 12, rollFinalBytes, nil)
+	closeAt := rollReset.Add(15 * time.Minute)
+	closed := rollSampleAt(rollReset, 27, 13, closeAt, tenthsGB(90), 13, tenthsGB(90), rollTimePtr(closeAt))
+	for _, s := range []servedSample{rollS1(), rollS2(), edge, closed} {
+		rollStore(t, db, s)
+	}
+	p, err := buildServedDaysPayload(db, rollBlock26.UnixMilli(), rollReset.UnixMilli())
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, iv := range p.Intervals {
+		if iv.FromMillis > rollReset.UnixMilli() {
+			t.Errorf("interval starts after the range end: %+v", iv)
+		}
+		if iv.FromMillis == rollS2At.UnixMilli() && iv.ToMillis == rollReset.UnixMilli() {
+			found = true
+			if iv.Kind != servedKindInterval || iv.Bytes == nil || *iv.Bytes != rollTailBytes || !iv.Estimated {
+				t.Errorf("tail = %+v, want the estimated %d byte tail", iv, rollTailBytes)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no filled tail in the payload: %+v", p.Intervals)
+	}
+}

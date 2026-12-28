@@ -1031,7 +1031,9 @@ const servedDaysLookaheadCap = 24
 // its edge needs to resolve. A range that ends at a block reset returns only
 // the first reading after the reset, which can hold a partial epoch figure, so
 // the final figure that lands a poll later would be out of reach. Only a
-// trailing block change whose two counters agreed is looked at.
+// trailing block change whose two counters agreed is looked at. The readings
+// are not filtered by epoch: a legacy row without epoch_as_of_millis is proven
+// final by the next epoch's first reading, and the fill stops there.
 func servedDaysLookahead(db *sql.DB, samples []servedSample) ([]servedSample, error) {
 	if len(samples) < 2 {
 		return samples, nil
@@ -1057,9 +1059,9 @@ func servedDaysLookahead(db *sql.DB, samples []servedSample) ([]servedSample, er
 		return samples, nil
 	}
 	rows, err := db.Query(`SELECT `+servedSampleColumns+` FROM block_samples
-		WHERE as_of_millis > ? AND epoch = ?
+		WHERE as_of_millis > ?
 		ORDER BY as_of_millis ASC LIMIT ?`,
-		samples[len(samples)-1].AsOfMillis, *prev.Epoch, servedDaysLookaheadCap)
+		samples[len(samples)-1].AsOfMillis, servedDaysLookaheadCap)
 	if err != nil {
 		return samples, err
 	}

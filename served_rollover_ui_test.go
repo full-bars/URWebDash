@@ -116,7 +116,8 @@ assert(heat.includes('Hatched cells include an estimate from the rollover tail.'
 
 const clock=tpClock(b);
 assert(clock.includes('1.0 h estimated from rollover'),'clock estimated hours missing');
-assert(clock.includes('Includes rollover estimate'),'clock estimated legend missing');
+assert(!clock.includes('tp-sw tp-est'),'clock legend must not show a swatch no wedge uses');
+assert(clock.includes('Hours with a rollover estimate say so on hover or focus.'),'clock estimate note missing');
 
 const covMixed=tpCoverage(ivs,D0+11*H,D0+12*H);
 assert(covMixed&&covMixed.estimated===true&&covMixed.estMs===1800e3&&Math.abs(covMixed.bytes-5.5e9)<1,'mixed hour coverage: '+JSON.stringify(covMixed));
@@ -143,6 +144,43 @@ assert(cmp.includes('this week: 30.00 GB in 12.0 matched hours, includes 2.0 h e
 window.__tpMode='pace';
 const pace=tpComparison(all,D0+12*H,D0);
 assert(pace.includes('includes 1.0 h estimated from rollover'),'pace hour tooltip estimate note missing: '+pace);
+window.__tpMode=undefined;
+`)
+}
+
+// Estimated hours are rolled into one shared matched-hour total by taking the
+// longer estimate of the two weeks, not their sum: a one-hour slot cannot
+// hold two hours of estimate, and each week's day bar keeps its own estimate.
+func TestTrafficPatternsComparisonDoesNotDoubleCountEstimatedHours(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	runNodeTZ(t, node, "UTC", `const assert=(b,m)=>{ if(!b) throw Error(m); };
+let clockChoice='24h'; const window={}; let D={epochs:[]};
+`+funcBody(t, indexHTML, "function clockFormat(")+
+		sliceBetween(t, indexHTML, "function svBytes(", "/* The three figures that lead")+`
+const H=3600e3, D0=Date.UTC(2030,0,5), week=7*86400e3, prev=D0-week;
+const iv=(from,to,bytes,opt)=>Object.assign({kind:'interval',fromMillis:from,toMillis:to,bytes,bytesPerSec:bytes/((to-from)/1000)},opt||{});
+const curIvs=[];
+for(let h=0;h<10;h++) curIvs.push(iv(D0+h*H,D0+(h+1)*H,1e9));
+curIvs.push(iv(D0+10*H,D0+12*H,20e9,{estimated:true}));
+const prevIvs=[];
+for(let h=0;h<11;h++) prevIvs.push(iv(prev+h*H,prev+(h+1)*H,1e9));
+prevIvs.push(iv(prev+11*H,prev+12*H,10e9,{estimated:true}));
+const all=[...prevIvs,...curIvs];
+const cmp=tpComparison(all,D0+12*H,D0);
+assert(cmp.includes('this week 30.00 GB, last week 21.00 GB'),'summary numbers: '+cmp);
+assert(cmp.includes('includes 2.0 h estimated from rollover'),'shared estimate must use the longer week, not the sum: '+cmp);
+assert(!cmp.includes('3.0 h estimated'),'estimated hours were double counted: '+cmp);
+assert(cmp.includes('last week: 21.00 GB in 12.0 matched hours, includes 1.0 h estimated from rollover'),'last week bar keeps its own estimate: '+cmp);
+assert(cmp.includes('this week: 30.00 GB in 12.0 matched hours, includes 2.0 h estimated from rollover'),'this week bar keeps its own estimate: '+cmp);
+window.__tpMode='pace';
+const pace=tpComparison(all,D0+12*H,D0);
+assert(pace.includes('same 11.0 matched hours, includes 1.0 h estimated from rollover'),'matched hour 10 estimate: '+pace);
+assert(pace.includes('same 12.0 matched hours, includes 1.0 h estimated from rollover'),'matched hour 11 estimate: '+pace);
+assert(!pace.includes('same 11.0 matched hours, includes 2.0 h'),'hour 10 sums both weeks estimates');
+assert(!pace.includes('same 12.0 matched hours, includes 2.0 h'),'hour 11 sums both weeks estimates');
 window.__tpMode=undefined;
 `)
 }
