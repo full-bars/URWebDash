@@ -173,14 +173,15 @@ func TestMirrorLinksFinalBaseAndFragments(t *testing.T) {
 func TestSandboxOriginCannotPost(t *testing.T) {
 	db := testDB(t)
 	handlers := map[string]http.HandlerFunc{
-		"/api/refresh":         handleRefresh("token", db),
-		"/api/refresh-payout":  handleRefreshPayout("token"),
-		"/api/refresh-epochs":  handleRefreshEpochs(db, "token"),
-		"/api/webhook":         handleWebhook,
-		"/api/webhook-test":    handleWebhookTest,
-		"/api/spike-threshold": handleSpikeThreshold,
-		"/api/webhook-style":   handleWebhookStyle,
-		"/api/timezone":        handleTimezone,
+		"/api/refresh":             handleRefresh("token", db),
+		"/api/refresh-payout":      handleRefreshPayout("token"),
+		"/api/refresh-epochs":      handleRefreshEpochs(db, "token"),
+		"/api/webhook":             handleWebhook,
+		"/api/webhook-test":        handleWebhookTest,
+		"/api/spike-threshold":     handleSpikeThreshold,
+		"/api/webhook-style":       handleWebhookStyle,
+		"/api/webhook-payout-here": handleWebhookPayoutHere,
+		"/api/timezone":            handleTimezone,
 	}
 	for p, h := range handlers {
 		t.Run(p, func(t *testing.T) {

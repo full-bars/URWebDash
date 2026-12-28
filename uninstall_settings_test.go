@@ -46,7 +46,7 @@ func TestUninstallRemovesCurrentStateAndCustomPaths(t *testing.T) {
 	}
 	stateNames := []string{
 		"password_signin.json", "discord_webhook", "spike_threshold", "webhook_style",
-		"timezone", "rootwatch_notified.json", "password_session_account",
+		"webhook_payout_here", "timezone", "rootwatch_notified.json", "password_session_account",
 		"password_signin.lock", "wallet_stats.db",
 	}
 	for _, name := range stateNames {

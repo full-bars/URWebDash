@@ -246,7 +246,7 @@ func migrateLegacyState() {
 		filepath.Join(st, ".urnetwork"),
 		filepath.Dir(st), // Docker pre-v0.0.14 root (e.g. /data)
 	}
-	files := []string{"discord_webhook", "spike_threshold", "webhook_style", "payout_notified.json"}
+	files := []string{"discord_webhook", "spike_threshold", "webhook_style", "webhook_payout_here", "payout_notified.json"}
 	for _, src := range candidates {
 		for _, f := range files {
 			sp := filepath.Join(src, f)
@@ -1155,6 +1155,7 @@ func serveHTTP(port string) {
 	mux.HandleFunc("/api/webhook-test", handleWebhookTest)
 	mux.HandleFunc("/api/spike-threshold", handleSpikeThreshold)
 	mux.HandleFunc("/api/webhook-style", handleWebhookStyle)
+	mux.HandleFunc("/api/webhook-payout-here", handleWebhookPayoutHere)
 	mux.HandleFunc("/api/epochs", handleEpochs(db, token))
 	mux.HandleFunc("/api/pending-payout", handlePendingPayout(token))
 	leaderboard := newLeaderboardClient(coordBaseURL, token)
@@ -1537,7 +1538,14 @@ func deliverPayoutAlert(content string) error {
 	if url == "" {
 		return nil
 	}
-	b, _ := json.Marshal(map[string]string{"content": content})
+	tag := webhookPayoutHere()
+	if tag {
+		content = "@here " + content
+	}
+	b, _ := json.Marshal(map[string]any{
+		"content":          content,
+		"allowed_mentions": allowedMentions(tag),
+	})
 	if status, err := sendDiscordWebhookJSON(url, string(b)); err != nil {
 		return errors.New(webhookFailureText(status, err))
 	}
@@ -1835,8 +1843,7 @@ func formatSpikeAlert(style string, span time.Duration, deltaGB, totalGB float64
 				"footer": map[string]any{"text": fmt.Sprintf("URWebDash · spike threshold %.2f GB", float64(spikeThreshold())/1e9)},
 			}},
 		}
-		b, _ := json.Marshal(body)
-		return string(b)
+		return marshalWebhookBody(body, false)
 	case "hero-card":
 		body := map[string]any{
 			"embeds": []map[string]any{{
@@ -1847,8 +1854,7 @@ func formatSpikeAlert(style string, span time.Duration, deltaGB, totalGB float64
 				"timestamp":   now.UTC().Format(time.RFC3339),
 			}},
 		}
-		b, _ := json.Marshal(body)
-		return string(b)
+		return marshalWebhookBody(body, false)
 	case "story":
 		body := map[string]any{
 			"embeds": []map[string]any{{
@@ -1857,8 +1863,7 @@ func formatSpikeAlert(style string, span time.Duration, deltaGB, totalGB float64
 				"color":       12810666,
 			}},
 		}
-		b, _ := json.Marshal(body)
-		return string(b)
+		return marshalWebhookBody(body, false)
 	case "ascii-table":
 		leftCell := fmt.Sprintf("%s Delta", spanLabel(span))
 		content := fmt.Sprintf(
@@ -1874,8 +1879,7 @@ func formatSpikeAlert(style string, span time.Duration, deltaGB, totalGB float64
 			"Week so far", fmt.Sprintf("%.2f GB", totalGB),
 			"Counted through", alertClock(now),
 		)
-		b, _ := json.Marshal(map[string]string{"content": content})
-		return string(b)
+		return marshalWebhookBody(map[string]any{"content": content}, false)
 	case "plain-lines":
 		content := fmt.Sprintf(
 			"🛫 **Traffic Spike**\n"+
@@ -1886,8 +1890,7 @@ func formatSpikeAlert(style string, span time.Duration, deltaGB, totalGB float64
 			totalGB,
 			alertClock(now),
 		)
-		b, _ := json.Marshal(map[string]string{"content": content})
-		return string(b)
+		return marshalWebhookBody(map[string]any{"content": content}, false)
 	case "quote":
 		content := fmt.Sprintf(
 			"🛫 **Traffic spike**\n"+
@@ -1898,8 +1901,7 @@ func formatSpikeAlert(style string, span time.Duration, deltaGB, totalGB float64
 			totalGB,
 			alertClock(now),
 		)
-		b, _ := json.Marshal(map[string]string{"content": content})
-		return string(b)
+		return marshalWebhookBody(map[string]any{"content": content}, false)
 	case "bullets":
 		content := fmt.Sprintf(
 			"**🛫 Traffic spike · +%.2f GB**\n"+
@@ -1911,8 +1913,7 @@ func formatSpikeAlert(style string, span time.Duration, deltaGB, totalGB float64
 			totalGB,
 			alertClock(now),
 		)
-		b, _ := json.Marshal(map[string]string{"content": content})
-		return string(b)
+		return marshalWebhookBody(map[string]any{"content": content}, false)
 	case "local-clock":
 		unix := now.UTC().Unix()
 		content := fmt.Sprintf(
@@ -1921,8 +1922,7 @@ func formatSpikeAlert(style string, span time.Duration, deltaGB, totalGB float64
 			deltaGB, spanLabel(span), totalGB,
 			unix, unix,
 		)
-		b, _ := json.Marshal(map[string]string{"content": content})
-		return string(b)
+		return marshalWebhookBody(map[string]any{"content": content}, false)
 	case "ansi":
 		e := "\x1b["
 		r0Label := (spanLabel(span) + " delta          ")[:10]
@@ -1941,8 +1941,7 @@ func formatSpikeAlert(style string, span time.Duration, deltaGB, totalGB float64
 			e, r2Label, e, r2Val, e,
 		)
 		content := fmt.Sprintf("🛫 **Traffic Spike**\n```ansi\n%s\n```", ansiBody)
-		b, _ := json.Marshal(map[string]string{"content": content})
-		return string(b)
+		return marshalWebhookBody(map[string]any{"content": content}, false)
 	default: // "box-table"
 		leftCell := fmt.Sprintf("%s Delta", spanLabel(span))
 		content := fmt.Sprintf(
@@ -1959,8 +1958,7 @@ func formatSpikeAlert(style string, span time.Duration, deltaGB, totalGB float64
 			"Week so far", fmt.Sprintf("%.2f GB", totalGB),
 			"Counted through", alertClock(now),
 		)
-		b, _ := json.Marshal(map[string]string{"content": content})
-		return string(b)
+		return marshalWebhookBody(map[string]any{"content": content}, false)
 	}
 }
 
@@ -2049,8 +2047,7 @@ func maskWebhookURL(u string) string {
 // (with its secret token), so API handlers must not echo it to clients.
 /* a variable so a test can capture the message instead of posting it */
 var sendDiscordWebhook = func(url, content string) (int, error) {
-	body, _ := json.Marshal(map[string]string{"content": content})
-	return sendDiscordWebhookJSON(url, string(body))
+	return sendDiscordWebhookJSON(url, contentWebhookBody(content))
 }
 
 /*
@@ -2075,8 +2072,7 @@ var sendDiscordWebhookJSON = func(url, body string) (int, error) {
 // asynchronously so a slow Discord round-trip never blocks the poller. It
 // logs and gives up when no URL is configured.
 func sendDiscordNotification(content string) {
-	b, _ := json.Marshal(map[string]string{"content": content})
-	sendDiscordNotificationJSON(string(b))
+	sendDiscordNotificationJSON(contentWebhookBody(content))
 }
 
 // sendDiscordNotificationJSON posts JSON body to the resolved webhook URL
@@ -2098,6 +2094,64 @@ func postDiscordNotification(url, body string, out io.Writer) {
 	}
 }
 
+// allowedMentions builds the allowed_mentions object for a webhook message.
+// An empty parse list blocks every mention in the text. "everyone" lets
+// @here and @everyone ping.
+func allowedMentions(allowEveryone bool) map[string]any {
+	parse := []string{}
+	if allowEveryone {
+		parse = []string{"everyone"}
+	}
+	return map[string]any{"parse": parse}
+}
+
+// marshalWebhookBody adds allowed_mentions to a webhook body and encodes it.
+// Every message states its mention policy, so no message pings by mistake.
+func marshalWebhookBody(body map[string]any, allowEveryone bool) string {
+	body["allowed_mentions"] = allowedMentions(allowEveryone)
+	b, _ := json.Marshal(body)
+	return string(b)
+}
+
+// contentWebhookBody builds a plain text webhook message with mentions
+// disabled, so a mention written into the text cannot ping.
+func contentWebhookBody(content string) string {
+	return marshalWebhookBody(map[string]any{"content": content}, false)
+}
+
+// applyTestMention prepares a test-send body. Discord takes a mention from
+// the message content, so with the payout @here switch on the test adds @here
+// to content (creating one when the format is an embed) and allows everyone,
+// which lets the operator check the ping. With the switch off the body gets
+// an empty allowed_mentions parse list and cannot ping.
+func applyTestMention(body string) string {
+	allow := webhookPayoutHere()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(body), &m); err != nil || m == nil {
+		content := body
+		if allow {
+			content = "@here " + content
+		}
+		return marshalWebhookBody(map[string]any{"content": content}, allow)
+	}
+	if allow {
+		content, _ := m["content"].(string)
+		switch {
+		case content == "":
+			content = "@here"
+		case !strings.HasPrefix(content, "@here"):
+			content = "@here " + content
+		}
+		m["content"] = content
+	}
+	m["allowed_mentions"] = allowedMentions(allow)
+	b, err := json.Marshal(m)
+	if err != nil {
+		return body
+	}
+	return string(b)
+}
+
 // webhookFailureText describes a failed webhook post for logs and terminal
 // output. A transport error can embed the webhook URL and its secret token,
 // so it is replaced by a generic message. An HTTP error response keeps its
@@ -2116,7 +2170,7 @@ func runTestWebhook(url string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "no webhook URL configured")
 		return 1
 	}
-	if status, err := sendDiscordWebhookJSON(url, sampleAlertBody("")); err != nil {
+	if status, err := sendDiscordWebhookJSON(url, applyTestMention(sampleAlertBody(""))); err != nil {
 		fmt.Fprintln(stderr, webhookFailureText(status, err))
 		return 1
 	}
@@ -2344,6 +2398,7 @@ func handleWebhookTest(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	body = applyTestMention(body)
 	status, err := sendDiscordWebhookJSON(url, body)
 	if err != nil {
 		if status == 0 {
@@ -2417,6 +2472,98 @@ func handleSpikeThreshold(w http.ResponseWriter, r *http.Request) {
 		}
 		fmt.Printf("[webhook] spike threshold saved to %s (%.2f GB)\n", path, req.ThresholdGB)
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "configured": true, "threshold_gb": req.ThresholdGB, "window": windowWords(statsInterval())})
+	default:
+		http.Error(w, "method not allowed", 405)
+	}
+}
+
+// webhookPayoutHerePath is the file that stores the payout @here switch
+// (0600). It sits next to the webhook URL and style, so the switch belongs to
+// the configured webhook and is read on every send.
+func webhookPayoutHerePath() string {
+	return filepath.Join(stateDir(), "webhook_payout_here")
+}
+
+// parseSwitchValue reads a stored on/off value.
+func parseSwitchValue(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "1", "true", "on", "yes":
+		return true
+	}
+	return false
+}
+
+// webhookPayoutHere reports whether payout alerts tag @here. Off by default;
+// a WEBHOOK_PAYOUT_HERE env var wins over the saved file.
+func webhookPayoutHere() bool {
+	if s := strings.TrimSpace(os.Getenv("WEBHOOK_PAYOUT_HERE")); s != "" {
+		return parseSwitchValue(s)
+	}
+	b, err := os.ReadFile(webhookPayoutHerePath())
+	if err != nil {
+		return false
+	}
+	return parseSwitchValue(string(b))
+}
+
+// webhookPayoutHereSource names where the switch value came from.
+func webhookPayoutHereSource() string {
+	if strings.TrimSpace(os.Getenv("WEBHOOK_PAYOUT_HERE")) != "" {
+		return "env"
+	}
+	if _, err := os.Stat(webhookPayoutHerePath()); err == nil {
+		return "file"
+	}
+	return ""
+}
+
+// handleWebhookPayoutHere gets or sets the "tag @here on payout alerts"
+// switch. POSTs go through webhookCSRFCheck so a cross-site request cannot
+// change the mention policy.
+func handleWebhookPayoutHere(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	switch r.Method {
+	case "GET":
+		json.NewEncoder(w).Encode(map[string]any{
+			"ok":          true,
+			"payout_here": webhookPayoutHere(),
+			"source":      webhookPayoutHereSource(),
+		})
+	case "POST":
+		if !webhookCSRFCheck(w, r) {
+			return
+		}
+		var req struct {
+			PayoutHere *bool `json:"payout_here"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req); err != nil {
+			jsonError(w, "invalid request body")
+			return
+		}
+		if req.PayoutHere == nil {
+			jsonError(w, "payout_here must be true or false")
+			return
+		}
+		path := webhookPayoutHerePath()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			jsonError(w, err.Error())
+			return
+		}
+		val := "0"
+		if *req.PayoutHere {
+			val = "1"
+		}
+		if err := writeFileAtomic(path, []byte(val+"\n"), 0600); err != nil {
+			jsonError(w, err.Error())
+			return
+		}
+		fmt.Printf("[webhook] payout @here saved to %s (%s)\n", path, val)
+		json.NewEncoder(w).Encode(map[string]any{
+			"ok":          true,
+			"payout_here": webhookPayoutHere(),
+			"saved":       *req.PayoutHere,
+			"source":      webhookPayoutHereSource(),
+		})
 	default:
 		http.Error(w, "method not allowed", 405)
 	}
