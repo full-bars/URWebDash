@@ -235,6 +235,11 @@ for (const id of Object.keys(window.URTHEMES)) {
   D = JSON.parse(JSON.stringify(full));
   const out = window.URTHEMES[id].render(D);
   if (/NaN|undefined/.test(out)) throw Error(id + ': rendered NaN or undefined');
+  if (/14,?400 blocks/.test(out)) throw Error(id + ': hardcoded 14400-block finalize phase with equal geometry');
+  if (id === 'legacy' || id === 'console') {
+    if (!/same block as commit/.test(out)) throw Error(id + ': equal finalize not named in the phase copy');
+  }
+  if (id === 'urnetwork' && !/finalizes with commit/.test(out)) throw Error(id + ': equal finalize not named in the footer');
   if (id === 'orbit') {
     for (const m of out.matchAll(/stroke-dasharray="([^"]+)"/g)) {
       for (const n of m[1].trim().split(/\s+/)) {

@@ -1741,12 +1741,12 @@ window.URTHEMES = window.URTHEMES || {};
         '<div class="panel"><div class="chart-title">Earning Window \u00b7 Epoch ' + D.epoch.n + '</div>' +
           '<div class="track"><i style="width:' + EP_W(D) + '%"></i><span>' + EP_PCT(D) + '</span></div>' +
           '<div class="marks"><span>block ' + f(D.epoch.startBlock) + ' (open)</span><span>' + EP_N(D, D.epoch.leftBlocks) + ' blocks left</span><span>block ' + f(D.epoch.earningEndBlock) + ' (closes)</span></div>' +
-          '<div class="note">Points accrue only during the earning window. The root commits about four hours after it closes, and the epoch becomes claimable roughly two days after that \u2014 while epoch ' + D.epoch.nextEpoch + ' is already earning.</div>' +
+          '<div class="note">Points accrue only during the earning window. The root commits ' + (EP_DUR(EP_COMMIT_BLOCKS(D),D) || 'about four hours') + ' after it closes' + (EP_FINALIZE_BLOCKS(D) > 0 ? ', and the epoch becomes claimable roughly ' + EP_DUR(EP_FINALIZE_BLOCKS(D),D) + ' after that' : ', and the epoch finalizes at the same block') + ' \u2014 while epoch ' + D.epoch.nextEpoch + ' is already earning.</div>' +
         '</div>' +
         '<div class="phases">' +
           '<div class="phase now"><div class="n">Phase 1 \u00b7 now</div><div class="w">Earning</div><div class="d">' + f(D.epoch.tBlocks) + ' blocks \u00b7 ~7 days</div></div>' +
-          '<div class="phase"><div class="n">Phase 2</div><div class="w">Commit</div><div class="d">1,200 blocks \u00b7 ~4h</div></div>' +
-          '<div class="phase"><div class="n">Phase 3</div><div class="w">Finalize</div><div class="d">14,400 blocks \u00b7 ~2d</div></div>' +
+          '<div class="phase"><div class="n">Phase 2</div><div class="w">Commit</div><div class="d">' + EP_COMMIT_COPY(D) + '</div></div>' +
+          '<div class="phase"><div class="n">Phase 3</div><div class="w">Finalize</div><div class="d">' + EP_FINALIZE_COPY(D) + '</div></div>' +
         '</div>' +
         '<div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">' +
           '<div class="card"><div class="label">Wallet</div><div class="value mono green" style="font-size:14px">' + short(D.wallet.coldkey) + '</div><div class="sub">consent ' + D.wallet.scope + ' \u00b7 epoch ' + D.wallet.fromEpoch + ' \u2192 ' + f(D.wallet.throughEpoch) + '</div></div>' +
@@ -1781,6 +1781,32 @@ function EPK(D){ return !(D && D.epoch) || D.epoch.headKnown !== false; }
 function EP_PCT(D){ return EPK(D) ? D.epoch.pct.toFixed(1) + '%' : '—'; }
 function EP_N(D, v){ return EPK(D) ? DS_FMT(v) : '—'; }
 function EP_W(D){ return EPK(D) ? D.epoch.pct : 0; }
+/* Phase lengths from the geometry, so the copy stays right when the finalize
+   offset equals the commit deadline: there is then no separate finalize wait. */
+function EP_COMMIT_BLOCKS(D){
+  var e=D&&D.epoch;
+  return e&&isFinite(e.commitBlock)&&isFinite(e.earningEndBlock)?Math.max(0,e.commitBlock-e.earningEndBlock):null;
+}
+function EP_FINALIZE_BLOCKS(D){
+  var e=D&&D.epoch;
+  return e&&isFinite(e.finalizeBlock)&&isFinite(e.commitBlock)?Math.max(0,e.finalizeBlock-e.commitBlock):null;
+}
+function EP_DUR(blocks, D){
+  if(blocks==null) return '';
+  if(blocks<=0) return 'now';
+  var secs=blocks*((D&&D.epoch&&D.epoch.blockSeconds)||12);
+  var d=Math.floor(secs/86400), h=Math.floor((secs%86400)/3600), m=Math.floor((secs%3600)/60);
+  return '~'+(d>0?d+'d':h>0?h+'h':m+'m');
+}
+function EP_COMMIT_COPY(D){
+  var b=EP_COMMIT_BLOCKS(D);
+  return b==null?'':DS_FMT(b)+' blocks · '+EP_DUR(b,D);
+}
+function EP_FINALIZE_COPY(D){
+  var b=EP_FINALIZE_BLOCKS(D);
+  if(b===0) return 'same block as commit';
+  return b==null?'':DS_FMT(b)+' blocks · '+EP_DUR(b,D);
+}
 
 /* ---------------------------------------------------------------- hero ---- */
 window.URTHEMES['hero'] = {
@@ -1923,8 +1949,8 @@ window.URTHEMES['console'] = {
           '</div></div>' +
         '<div class="panel"><h2>Epoch cycle <span>9 days end to end</span></h2>' +
           '<div class="phase now"><b>earning</b><span>' + DS_FMT(D.epoch.tBlocks) + ' blocks · points accrue</span><span>now</span></div>' +
-          '<div class="phase"><b>commit</b><span>1200 blocks · root posted</span><span>' + D.epoch.commitIn + '</span></div>' +
-          '<div class="phase"><b>finalize</b><span>14400 blocks · vault entitlement</span><span>' + D.epoch.finalizeIn + '</span></div>' +
+          '<div class="phase"><b>commit</b><span>' + EP_COMMIT_COPY(D) + ' · root posted</span><span>' + D.epoch.commitIn + '</span></div>' +
+          '<div class="phase"><b>finalize</b><span>' + EP_FINALIZE_COPY(D) + ' · vault entitlement</span><span>' + D.epoch.finalizeIn + '</span></div>' +
           '<div class="muted" style="margin-top:9px">Epoch ' + D.epoch.n + ' pays from ' + D.alpha.firstPayingEpoch + '; this epoch reads "' + D.alpha.thisEpoch + '".</div></div>' +
         '<div class="panel"><h2>Account <span>wallet attached</span></h2><div class="kv">' +
           '<div class="k">coldkey</div><div class="v g">' + DS_SHORT(D.wallet.coldkey) + '</div>' +
@@ -2065,7 +2091,7 @@ window.URTHEMES['urnetwork'] = {
           '<div class="line"><span class="k">Last USDC</span><span class="v">' + D.legacy.last + '</span></div>' +
         '</div>' +
       '</div>' +
-      '<div class="foot"><span>points accrue 7 days · root commits ~4h after close · claimable ~2d after</span><span>consent is not retroactive</span></div>' +
+      '<div class="foot"><span>points accrue ' + DS_FMT(D.epoch.tBlocks) + ' blocks · root commits ' + EP_DUR(EP_COMMIT_BLOCKS(D),D) + ' after close · ' + (EP_FINALIZE_BLOCKS(D) > 0 ? 'claimable ' + EP_DUR(EP_FINALIZE_BLOCKS(D),D) + ' after' : 'finalizes with commit') + '</span><span>consent is not retroactive</span></div>' +
       '</div>';
   }
 };
