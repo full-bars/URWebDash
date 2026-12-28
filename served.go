@@ -82,6 +82,9 @@ type servedInterval struct {
 	Kind        string  `json:"kind"`
 	Bytes       *int64  `json:"bytes"`       // nil unless Kind is "interval"
 	BytesPerSec float64 `json:"bytesPerSec"` // 0 unless Kind is "interval"
+	// Estimated marks the filled rollover tail. The total bytes are exact,
+	// taken from the closed epoch, and the split over time is an estimate.
+	Estimated bool `json:"estimated,omitempty"`
 }
 
 func ensureServedSchema(db *sql.DB) error {
@@ -307,6 +310,21 @@ func servedMeasured(from, to, block, bytes int64) servedInterval {
 	return iv
 }
 
+// servedRolloverNewEpoch reports whether cur's block opens a later epoch than
+// prev's. A block epoch that names its own epoch settles it. Rows stored
+// before block_epoch was kept fall back to the closed epoch's end: the epoch
+// must finish before the new block does, or it spans both blocks and its
+// figure holds the new block's bytes too.
+func servedRolloverNewEpoch(prev, cur servedSample) bool {
+	if prev.Epoch == nil {
+		return false
+	}
+	if cur.BlockEpoch > 0 {
+		return cur.BlockEpoch != *prev.Epoch
+	}
+	return prev.EpochEndMillis != nil && *prev.EpochEndMillis < cur.BlockEndMillis
+}
+
 // servedRolloverFill measures the tail that the block change at samples[i]
 // left open, when the server's epoch figure proves it. Before the reset the
 // old block's counter and the open epoch's counter agree, so the epoch figure
@@ -314,43 +332,56 @@ func servedMeasured(from, to, block, bytes int64) servedInterval {
 // the last old-block reading to the new block start. The new block's own
 // figure from its start to the first new-block reading follows as a second
 // interval when that reading lands after the start. A block gap wider than
-// one week, a pair whose two counters did not agree, and a partial epoch
-// figure stay unknown.
+// one week, a block change that stays in the same epoch, a pair whose two
+// counters did not agree, a new-block reading whose as-of sits before its
+// block start, and a partial epoch figure stay unknown.
 func servedRolloverFill(samples []servedSample, i int) ([]servedInterval, bool) {
 	prev, cur := samples[i-1], samples[i]
 	if cur.BlockNumber != prev.BlockNumber+1 ||
-		cur.BlockStartMillis <= 0 || cur.BlockStartMillis <= prev.AsOfMillis {
+		cur.BlockStartMillis <= 0 || cur.BlockStartMillis <= prev.AsOfMillis ||
+		cur.AsOfMillis < cur.BlockStartMillis || !servedRolloverNewEpoch(prev, cur) {
 		return nil, false
 	}
-	if prev.Epoch == nil || prev.EpochBytes == nil || *prev.EpochBytes != prev.BlockBytes {
+	if prev.EpochBytes == nil || *prev.EpochBytes != prev.BlockBytes {
 		return nil, false
 	}
-	final, ok := servedRolloverFinal(samples[i:], *prev.Epoch, cur.BlockStartMillis)
+	final, ok, _ := servedRolloverFinal(samples[i:], *prev.Epoch, cur.BlockStartMillis)
 	if !ok || final < prev.BlockBytes {
 		return nil, false
 	}
-	out := []servedInterval{
-		servedMeasured(prev.AsOfMillis, cur.BlockStartMillis, prev.BlockNumber, final-prev.BlockBytes),
-	}
+	tail := servedMeasured(prev.AsOfMillis, cur.BlockStartMillis, prev.BlockNumber, final-prev.BlockBytes)
+	tail.Estimated = true
+	out := []servedInterval{tail}
 	if cur.AsOfMillis > cur.BlockStartMillis {
 		out = append(out, servedMeasured(cur.BlockStartMillis, cur.AsOfMillis, cur.BlockNumber, cur.BlockBytes))
 	}
 	return out, true
 }
 
+// servedRolloverSettleMillis is how far past a reset a reading without
+// epoch_as_of_millis must sit before its figure is taken as final.
+const servedRolloverSettleMillis = int64(4 * time.Hour / time.Millisecond)
+
 // servedRolloverFinal finds the closed epoch's figure counted through the
 // reset at blockStart. The first reading whose epoch as-of time reached the
-// reset has it. Rows stored before that time was kept have no as-of, so the
-// highest figure of that epoch reported after the reset stands in. A figure
-// whose as-of time sits before the reset is still partial and gives nothing.
-func servedRolloverFinal(from []servedSample, epoch, blockStart int64) (int64, bool) {
-	var highest int64
-	hasHighest := false
+// reset has it, and the closed epoch means no later reading can raise it.
+// Rows stored before that time was kept have no as-of, so their highest
+// figure at or after the reset stands in only once a later reading shows the
+// epoch closed or the row sits at least the settle window past the reset. A
+// figure whose as-of time sits before the reset is still partial and gives
+// nothing, and a row without epoch_as_of_millis never overrides a row that
+// carries an explicit partial as-of. The proven result reports whether the
+// figure cannot grow with later readings, so a lookahead can skip its query.
+func servedRolloverFinal(from []servedSample, epoch, blockStart int64) (final int64, ok, proven bool) {
+	var highest, settledHighest int64
+	hasHighest, hasSettled, sawPartial := false, false, false
+	closed := false
 	for _, s := range from {
 		if s.Epoch == nil {
 			continue
 		}
 		if *s.Epoch != epoch {
+			closed = true
 			break
 		}
 		if s.EpochBytes == nil {
@@ -358,15 +389,32 @@ func servedRolloverFinal(from []servedSample, epoch, blockStart int64) (int64, b
 		}
 		if s.EpochAsOfMillis != nil {
 			if *s.EpochAsOfMillis >= blockStart {
-				return *s.EpochBytes, true
+				return *s.EpochBytes, true, true
 			}
+			sawPartial = true
 			continue
 		}
-		if s.AsOfMillis >= blockStart && (!hasHighest || *s.EpochBytes > highest) {
+		if s.AsOfMillis < blockStart {
+			continue
+		}
+		if !hasHighest || *s.EpochBytes > highest {
 			highest, hasHighest = *s.EpochBytes, true
 		}
+		if s.AsOfMillis >= blockStart+servedRolloverSettleMillis &&
+			(!hasSettled || *s.EpochBytes > settledHighest) {
+			settledHighest, hasSettled = *s.EpochBytes, true
+		}
 	}
-	return highest, hasHighest
+	if sawPartial {
+		return 0, false, false
+	}
+	if closed && hasHighest {
+		return highest, true, true
+	}
+	if hasSettled {
+		return settledHighest, true, false
+	}
+	return 0, false, false
 }
 
 // servedWindow is the traffic between an earlier sample and the newest one.
@@ -1001,10 +1049,11 @@ func servedDaysLookahead(db *sql.DB, samples []servedSample) ([]servedSample, er
 	prev, cur := samples[change-1], samples[change]
 	if cur.BlockNumber != prev.BlockNumber+1 ||
 		cur.BlockStartMillis <= 0 || cur.BlockStartMillis <= prev.AsOfMillis ||
-		prev.Epoch == nil || prev.EpochBytes == nil || *prev.EpochBytes != prev.BlockBytes {
+		cur.AsOfMillis < cur.BlockStartMillis || !servedRolloverNewEpoch(prev, cur) ||
+		prev.EpochBytes == nil || *prev.EpochBytes != prev.BlockBytes {
 		return samples, nil
 	}
-	if _, ok := servedRolloverFinal(samples[change:], *prev.Epoch, cur.BlockStartMillis); ok {
+	if _, ok, proven := servedRolloverFinal(samples[change:], *prev.Epoch, cur.BlockStartMillis); ok && proven {
 		return samples, nil
 	}
 	rows, err := db.Query(`SELECT `+servedSampleColumns+` FROM block_samples

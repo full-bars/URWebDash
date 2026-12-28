@@ -2087,6 +2087,11 @@ func sendDiscordNotificationJSON(body string) {
 		fmt.Println("[webhook] DISCORD_WEBHOOK_URL not set and no webhook file in state dir")
 		return
 	}
+	notifySendJSON(url, body)
+}
+
+/* a variable so a test can see an async webhook send without sleeping */
+var notifySendJSON = func(url, body string) {
 	go postDiscordNotification(url, body, os.Stdout)
 }
 
