@@ -631,13 +631,15 @@ assert(html.includes('>+12.00 GB<'), 'the newest card shows its figure: '+html.s
 assert(html.includes('>12.0 h counted<'), 'the newest card says how much of the day is counted');
 assert((html.match(/>whole day counted</g)||[]).length===6, 'the six full days say whole day counted: '+(html.match(/>whole day counted</g)||[]).length);
 
-/* paging back: Latest appears after the arrows and before Daily history, and
+/* paging back: Latest appears at the left end of the control group, so the
+   right-anchored arrows and Daily history never move under the pointer, and
    the paging position is kept across a rebuild */
 window.__srvdPage=1;
 html=servedPanelHTML(D,false);
 assert(html.includes('data-sv="day-latest" onclick="svLatest()">Latest<'), 'Latest appears after paging back');
-assert(idx('data-sv="day-newer"')<idx('data-sv="day-latest"'), 'Latest sits after the arrows');
-assert(idx('data-sv="day-latest"')<idx('data-sv="day-history"'), 'Latest sits before Daily history');
+assert(idx('data-sv="day-latest"')<idx('data-sv="daytotal"'), 'Latest sits at the left of the controls, left of the arrows');
+assert(idx('data-sv="day-older"')<idx('data-sv="day-newer"'), 'older then newer');
+assert(idx('data-sv="day-newer"')<idx('data-sv="day-history"'), 'arrows sit left of Daily history');
 assert(html.includes('data-sv="day-newer" aria-label="Newer week" onclick="svNewer()">'), 'newer is enabled away from the newest week');
 assert(window.__srvdPage===1, 'the paging position survives a rebuild');
 const again=servedPanelHTML(D,false);
@@ -649,6 +651,52 @@ html=servedPanelHTML(D,false);
 assert(!html.includes('data-sv="daytotal"'), 'no total while the older page loads');
 assert(html.includes('>Loading…<'), 'cards say Loading while the older page loads: '+html.slice(idx('srvd-days'), idx('srvd-days')+400));
 assert(html.includes('>Latest<'), 'Latest stays available while paging');
+window.__srvdPage=0;
+`)
+}
+
+// The day row is right anchored by margin-left:auto on the control group, so
+// an element inserted at the group's left end extends it leftward and leaves
+// every element to its right where it was. When Latest sat between the arrows
+// and Daily history its width pushed both arrows left, and a second click at
+// the previous-week arrow's spot landed on Latest and jumped back to the
+// newest week. Latest belongs before the total, left of everything that
+// holds still.
+func TestDailyHistoryLatestKeepsArrowsStill(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	runNode(t, node, `const assert=(b,m)=>{ if(!b) throw Error(m); };
+const window={};
+const fetch=()=>new Promise(()=>{});
+let clockChoice='24h';
+`+dailyPanelJS(t)+`
+const H=3600e3;
+const L=(y,m,d,h)=>{ const x=new Date(y,m,d,h||0,0,0,0); return x.getTime(); };
+const ivs=[];
+let t=L(2026,0,5,12);
+const end=L(2026,0,20,12);
+while(t<end){ ivs.push({kind:'interval',fromMillis:t,toMillis:t+H,bytes:1e9,bytesPerSec:1}); t+=H; }
+const D={epochs:[],served:{block:{asOfMillis:end,blockStartMillis:L(2026,0,18),blockNumber:1,blockEpoch:1,blockBytes:1},
+  intervals:ivs,weeks:[],last24h:null,total:null,pending:null,unlisted:[]}};
+
+const order=html=>{
+  const ctl=html.slice(html.indexOf('class="srvd-dhctl"'), html.indexOf('Daily history'));
+  return (ctl.match(/data-sv="[a-z-]+"/g)||[]);
+};
+window.__srvdPage=0;
+const p0=order(servedPanelHTML(D,false));
+assert(p0.join()==='data-sv="daytotal",data-sv="day-older",data-sv="day-newer",data-sv="day-history"', 'newest week controls: '+p0.join());
+
+window.__srvdPage=1;
+const p1=order(servedPanelHTML(D,false));
+assert(p1[0]==='data-sv="day-latest"', 'Latest must lead the control group so the arrows never shift: '+p1.join());
+assert(p1.join()==='data-sv="day-latest",data-sv="daytotal",data-sv="day-older",data-sv="day-newer",data-sv="day-history"', 'paged controls: '+p1.join());
+/* everything the pointer can land on after the click must sit right of Latest */
+for(const held of ['daytotal','day-older','day-newer','day-history']){
+  assert(p1.indexOf('data-sv="'+held+'"')>0, held+' must keep its place right of Latest: '+p1.join());
+}
 window.__srvdPage=0;
 `)
 }

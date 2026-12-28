@@ -4642,7 +4642,12 @@ function svDayTotalText(days){
 }
 
 /* The row above the day cards: the label, the total of the cards shown, the
-   week arrows, Latest after paging back, and Daily history. */
+   week arrows, Daily history, and Latest after paging back.
+   The control group is right anchored (margin-left:auto), so Latest sits at
+   its left end: adding it there extends the group leftward and the arrows
+   and Daily history keep their places under the pointer. Between the arrows
+   and Daily history its width pushed the arrows left, and a second click at
+   the previous-week arrow hit Latest and jumped back to the newest week. */
 function svDaysRowHTML(days, tz){
   const label='<span class="srvd-k">Per day ('+tz+', by the time the server counted it)</span>';
   if(!days||!days.length) return '<div class="srvd-dhrow">'+label+'</div>';
@@ -4653,7 +4658,7 @@ function svDaysRowHTML(days, tz){
   const newer='<button type="button" class="btn btn-sm" data-sv="day-newer" aria-label="Newer week" onclick="svNewer()"'+(page>0?'':' disabled')+'>\u203a</button>';
   const latest=page>0?'<button type="button" class="btn btn-sm" data-sv="day-latest" onclick="svLatest()">Latest</button>':'';
   const history='<button type="button" class="btn btn-sm primary" data-sv="day-history" onclick="svDhOpen()">Daily history</button>';
-  return '<div class="srvd-dhrow">'+label+'<span class="srvd-dhctl">'+total+older+newer+latest+history+'</span></div>';
+  return '<div class="srvd-dhrow">'+label+'<span class="srvd-dhctl">'+latest+total+older+newer+history+'</span></div>';
 }
 
 /* ---- daily history: paging and the month dialog ---- */
