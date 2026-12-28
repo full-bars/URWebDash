@@ -464,6 +464,11 @@ main{flex:1;padding:26px 30px;max-width:100%;min-width:0}
   .la-c-tx .la-tx-link{display:inline-block;max-width:15ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;overflow-wrap:normal}
 }
 
+/* The Webhook tab's notice for a missing webhook: alerts are off. */
+.wh-off{padding:12px 16px;border:1px solid var(--line);border-left:4px solid var(--accent2);border-radius:calc(var(--radius) * .6);background:var(--panel);color:var(--text);font-size:14px;line-height:1.5;margin:0 0 14px}
+.wh-off strong{color:var(--head)}
+.wh-off[hidden]{display:none}
+
 /* Sources status page */
 .src-banner{padding:12px 16px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:calc(var(--radius) * .6);background:var(--panel);color:var(--text);font-size:14px;line-height:1.5;margin:0 0 14px}
 .src-banner strong{color:var(--head)}
@@ -1473,6 +1478,7 @@ const SN25_SYMBOL="\u200e\u05D0"; // LRM keeps the symbol after numbers in left-
       <p>Discord notifications &mdash; alerting threshold and message format</p>
       <div class="sub">Alert settings and the format picker live here, not on the stats pages.</div></div>
     </div>
+    <div class="wh-off" id="wh-off" role="status" aria-live="polite" hidden><strong>Alerts are off.</strong> No webhook is saved, so no Discord notifications are sent. Paste a Discord webhook URL below and press Save to turn them on.</div>
     <div class="cards">
       <div class="card"><div class="label">Webhook URL</div>
         <div class="sub" id="wh-state" style="margin:6px 0">checking&hellip;</div>
@@ -10107,6 +10113,9 @@ async function loadWebhook(){
     const res=await fetch('/api/webhook',{cache:'no-store'});
     const d=await res.json().catch(()=>({}));
     whConfigured=!!(d&&d.configured);
+    /* the plain-words notice on the tab when nothing is saved and no alert can be sent */
+    const off=document.getElementById('wh-off');
+    if(off) off.hidden=whConfigured;
     if(st){
       st.innerHTML=whConfigured
         ? '<span class="text-green">&#10003; Configured</span> &middot; '+
@@ -10119,6 +10128,8 @@ async function loadWebhook(){
       : 'paste a Discord webhook URL to start alerts';
   }catch(e){
     whConfigured=false;
+    const off=document.getElementById('wh-off');
+    if(off) off.hidden=true;
     if(st) st.textContent='Could not read the saved webhook: '+(e.message||'request failed');
   }
 }
