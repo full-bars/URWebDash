@@ -268,7 +268,7 @@ func TestServedSpikeSkipsAGapPastThreePollWindows(t *testing.T) {
 	}
 }
 
-func TestServedSpikeQuietPastThreeWindowsAndTheSixHourCeiling(t *testing.T) {
+func TestServedSpikeQuietPastThreePollWindows(t *testing.T) {
 	srv, closeSrv := newSpikeCountServer()
 	defer closeSrv()
 	t.Setenv("DISCORD_WEBHOOK_URL", srv.URL)
@@ -285,15 +285,16 @@ func TestServedSpikeQuietPastThreeWindowsAndTheSixHourCeiling(t *testing.T) {
 		t.Errorf("40h gap: %d alerts, want none", srv.count())
 	}
 
-	// default window: six hours is the ceiling; 7 hours stays quiet.
+	// default window: three hourly polls is the ceiling; four hours is a gap
+	// fill, not a live burst.
 	t.Setenv("STATS_INTERVAL", "")
 	db2 := servedTestDB(t)
 	storeServedSample(db2, blockAt(2, 10*gb, servedT0), nil, servedT0)
-	storeServedSample(db2, blockAt(2, 30*gb, servedT0.Add(7*time.Hour)), nil, servedT0)
-	checkServedSpike(db2, servedT0.Add(7*time.Hour).UnixMilli(), servedT0)
+	storeServedSample(db2, blockAt(2, 30*gb, servedT0.Add(4*time.Hour)), nil, servedT0)
+	checkServedSpike(db2, servedT0.Add(4*time.Hour).UnixMilli(), servedT0)
 	time.Sleep(60 * time.Millisecond)
 	if srv.count() != 0 {
-		t.Errorf("default window, 7h gap: %d alerts, want none", srv.count())
+		t.Errorf("default window, 4h gap: %d alerts, want none", srv.count())
 	}
 }
 

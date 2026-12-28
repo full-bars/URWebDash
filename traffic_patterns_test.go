@@ -21,7 +21,7 @@ const iv=(from,to,bytes,kind='interval')=>({fromMillis:from,toMillis:to,bytes,ki
 let b=tpBuckets([iv(start+1800000,start+5400000,3600)],start+7200000);
 check(Math.abs(b.hours[0].bytes-1800)<1e-8 && Math.abs(b.hours[1].bytes-1800)<1e-8,'split at hour');
 check(b.hours[0].ms===1800000 && b.hours[1].ms===1800000,'coverage');
-b=tpBuckets([iv(start,start+3600000,0),iv(start+3600000,start+7200000,100,'rollover'),iv(start,start+14400000,100)],start+14400000);
+b=tpBuckets([iv(start,start+3600000,0),iv(start+3600000,start+7200000,100,'rollover'),iv(start,start+25*3600000,100)],start+14400000);
 check(b.hours[0].ms===3600000 && b.hours[1].ms===0,'zero, gaps and long intervals');
 check(tpCoverage([iv(start,start+3600000,50)],start,start+3600000).bytes===50,'complete interval');
 check(tpCoverage([iv(start+10000,start+3600000,50)],start,start+3600000)===null,'gap rejected');

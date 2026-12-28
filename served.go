@@ -84,6 +84,9 @@ type servedInterval struct {
 	BytesPerSec float64 `json:"bytesPerSec"` // 0 unless Kind is "interval"
 	// Estimated marks the filled rollover tail. The total bytes are exact,
 	// taken from the closed epoch, and the split over time is an estimate.
+	// The hourly views also spread a plain interval longer than the measured
+	// poll window as an estimate, up to a day, when a later reading gives the
+	// exact total on the other side.
 	Estimated bool `json:"estimated,omitempty"`
 }
 
@@ -1176,15 +1179,14 @@ func checkServedSpike(db *sql.DB, asOf int64, now time.Time) {
 		return
 	}
 	span := time.Duration(iv[0].ToMillis-iv[0].FromMillis) * time.Millisecond
-	/* the guard has to scale with the poll window: a longer STATS_INTERVAL
-	   puts consecutive samples further apart, so a fixed ceiling would skip
-	   every live interval at once. A gap past three poll windows is a
-	   backfill lump, not a live burst. */
-	liveSpan := backfillSkipSpan()
-	if w := 3 * statsInterval(); w > liveSpan {
-		liveSpan = w
-	}
-	if span <= 0 || span > liveSpan {
+	/* only a live poll window can be a spike. A gap past three poll windows
+	   is a backfill lump the hourly views spread as an estimate, so it never
+	   alerts; at the default hourly cadence that is anything over three
+	   hours, the longest interval those views count as measured. The guard
+	   has to scale with the poll window: a longer STATS_INTERVAL puts
+	   consecutive samples further apart, so a fixed ceiling would skip every
+	   live interval at once. */
+	if span <= 0 || span > 3*statsInterval() {
 		return
 	}
 	scaled := float64(*iv[0].Bytes) * float64(servedSpikeWindow()) / float64(span)

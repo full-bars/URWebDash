@@ -29,8 +29,8 @@ assert(chart.includes('srvd-bar2'),'filled tail must draw as a measured bar');
 assert(chart.includes('srvd-bar2 srvd-est'),'filled tail bar must be marked estimated');
 assert(chart.includes('67.10 GB'),'filled tail bytes missing from the chart: '+chart);
 assert(chart.includes('12-26 12:14 → 12-26 16:00'),'filled tail span missing: '+chart);
-assert(chart.includes('Estimated rollover tail (average rate)'),'estimated legend missing: '+chart);
-assert(chart.includes('estimated: average over the rollover tail'),'estimated bar tooltip missing: '+chart);
+assert(chart.includes('Estimated fill (average rate)'),'estimated legend missing: '+chart);
+assert(chart.includes('estimated: average over a gap'),'estimated bar tooltip missing: '+chart);
 assert(chart.includes('no data for this period (new week, not measured)'),'unfilled rollover must stay a gap');
 
 /* the 3h 46m window credits its bytes to the day it ends in (PST) */
@@ -50,17 +50,19 @@ const tailDay=b.days.find(d=>d.start===dayStart);
 assert(tailDay&&tailDay.estMs===to-from,'tail day estMs '+JSON.stringify(tailDay));
 assert(tailDay.estSpanMs===to-from,'tail day estSpanMs '+tailDay.estSpanMs);
 
-/* a plain interval longer than three hours stays excluded */
+/* a plain interval longer than three hours is a gap fill, spread as an estimate */
 const plain=tpBuckets([{kind:'interval',fromMillis:from,toMillis:to,bytes:67.1e9,bytesPerSec:1}],to);
-assert(plain.hours.every(h=>h.ms===0),'a plain 3h46m interval must not fill an hourly bucket');
+assert(Math.abs(plain.hours.reduce((s,h)=>s+h.estMs,0)-(to-from))<1,'a plain 3h46m gap must fill its hours as an estimate: '+JSON.stringify(plain.hours));
+assert(plain.hours.every(h=>h.ms===0||h.estMs===h.ms),'every filled hour is marked estimated');
 
-/* an estimated tail longer than six hours stays excluded */
-const huge=tpBuckets([{kind:'interval',fromMillis:from-3*3600e3,toMillis:to,bytes:67.1e9,bytesPerSec:1,estimated:true}],to);
-assert(huge.hours.every(h=>h.ms===0),'an estimated tail over six hours must stay out');
+/* a gap past a day stays excluded, estimated or not */
+const huge=tpBuckets([{kind:'interval',fromMillis:from-21*3600e3,toMillis:to,bytes:67.1e9,bytesPerSec:1,estimated:true}],to);
+assert(huge.hours.every(h=>h.ms===0),'an estimated fill over 24 hours must stay out');
 
 const cov=tpCoverage([tail],from,from+3600e3);
 assert(cov&&cov.estimated===true&&cov.estMs===3600e3,'estimated hour coverage: '+JSON.stringify(cov));
-assert(tpCoverage([{kind:'interval',fromMillis:from,toMillis:to,bytes:67.1e9}],from,from+3600e3)===null,'plain long window is not covered');
+const covPlain=tpCoverage([{kind:'interval',fromMillis:from,toMillis:to,bytes:67.1e9}],from,from+3600e3);
+assert(covPlain&&covPlain.estimated===true&&covPlain.estMs===3600e3,'a plain gap hour is covered as an estimate: '+JSON.stringify(covPlain));
 `
 	runNode(t, node, code)
 }
@@ -76,7 +78,7 @@ const minute=60000, start=Date.UTC(2030,0,2);
 const tail={kind:"interval",fromMillis:start,toMillis:start+226*minute,bytes:67.1e9,bytesPerSec:67.1e9/(226*60),estimated:true};
 const roll={kind:"rollover",fromMillis:start+226*minute,toMillis:start+256*minute,bytes:null,bytesPerSec:0};
 const html=servedPanelHTML({epochs:[],served:{block:{blockStartMillis:start,asOfMillis:start+256*minute,blockNumber:1,blockEpoch:1,blockBytes:1},intervals:[tail,roll]}},false);
-assert(html.includes("Estimated hourly rate: exact total from closed epoch averaged over 3h 46m"),"estimate note for the filled tail");
+assert(html.includes("Estimated hourly rate: exact total averaged over 3h 46m"),"estimate note for the filled tail");
 assert(html.includes("67.10 GB"),"filled tail bytes missing");
 assert((html.match(/new week, not measured/g)||[]).length===1,"only the unfilled rollover says not measured");
 `)
@@ -109,15 +111,15 @@ assert(Math.abs(b.hours[13].estMs-H)<1&&Math.abs(b.hours[13].estSpanMs-4.5*H)<1,
 
 const heat=tpHeatmap(b);
 assert(heat.includes('tp-est'),'heatmap marks the estimated cells');
-assert(heat.includes('Estimated (rollover average)'),'heatmap estimates legend missing');
-assert(heat.includes('~10.00 GB/hour estimated (average of 4h 30m rollover tail, 60 minutes)'),'fully estimated cell tooltip missing');
-assert(heat.includes('~5.50 GB/hour (30 min measured, 30 min estimated from rollover tail)'),'mixed cell tooltip missing');
-assert(heat.includes('Hatched cells include an estimate from the rollover tail.'),'heatmap note missing');
+assert(heat.includes('Estimated (gap average)'),'heatmap estimates legend missing');
+assert(heat.includes('~10.00 GB/hour estimated (average over 4h 30m, 60 minutes)'),'fully estimated cell tooltip missing');
+assert(heat.includes('~5.50 GB/hour (30 min measured, 30 min estimated)'),'mixed cell tooltip missing');
+assert(heat.includes('Hatched cells include an estimate spread over a gap.'),'heatmap note missing');
 
 const clock=tpClock(b);
-assert(clock.includes('1.0 h estimated from rollover'),'clock estimated hours missing');
+assert(clock.includes('1.0 h estimated'),'clock estimated hours missing');
 assert(!clock.includes('tp-sw tp-est'),'clock legend must not show a swatch no wedge uses');
-assert(clock.includes('Hours with a rollover estimate say so on hover or focus.'),'clock estimate note missing');
+assert(clock.includes('Hours that include an estimate say so on hover or focus.'),'clock estimate note missing');
 
 const covMixed=tpCoverage(ivs,D0+11*H,D0+12*H);
 assert(covMixed&&covMixed.estimated===true&&covMixed.estMs===1800e3&&Math.abs(covMixed.bytes-5.5e9)<1,'mixed hour coverage: '+JSON.stringify(covMixed));
@@ -128,7 +130,7 @@ const rec=tpRecords(ivs,b,[]);
 assert(rec.includes('<span>Fastest measured interval</span><strong>1.00 GB/hour</strong>'),'fastest interval stays measured: '+rec);
 assert(!rec.includes('10.00 GB/hour'),'the estimated tail must not compete as the fastest interval');
 assert(rec.includes('<span>Busiest complete day</span><strong>64.50 GB</strong>'),'busiest complete day counts the tail: '+rec);
-assert(rec.includes('includes 4.5 h estimated from rollover'),'busiest day estimate note missing: '+rec);
+assert(rec.includes('includes 4.5 h estimated'),'busiest day estimate note missing: '+rec);
 
 const week=7*86400e3, prev=D0-week;
 const curIvs=[];
@@ -139,11 +141,11 @@ for(let h=0;h<12;h++) prevIvs.push(iv(prev+h*H,prev+(h+1)*H,1e9));
 const all=[...prevIvs,...curIvs];
 const cmp=tpComparison(all,D0+12*H,D0);
 assert(cmp.includes('30.00 GB')&&cmp.includes('12.00 GB')&&cmp.includes('150.0% ahead'),'comparison numbers: '+cmp);
-assert(cmp.includes('includes 2.0 h estimated from rollover'),'comparison summary estimate note missing: '+cmp);
-assert(cmp.includes('this week: 30.00 GB in 12.0 matched hours, includes 2.0 h estimated from rollover'),'comparison day tooltip estimate note missing: '+cmp);
+assert(cmp.includes('includes 2.0 h estimated'),'comparison summary estimate note missing: '+cmp);
+assert(cmp.includes('this week: 30.00 GB in 12.0 matched hours, includes 2.0 h estimated'),'comparison day tooltip estimate note missing: '+cmp);
 window.__tpMode='pace';
 const pace=tpComparison(all,D0+12*H,D0);
-assert(pace.includes('includes 1.0 h estimated from rollover'),'pace hour tooltip estimate note missing: '+pace);
+assert(pace.includes('includes 1.0 h estimated'),'pace hour tooltip estimate note missing: '+pace);
 window.__tpMode=undefined;
 `)
 }
@@ -171,14 +173,14 @@ prevIvs.push(iv(prev+11*H,prev+12*H,10e9,{estimated:true}));
 const all=[...prevIvs,...curIvs];
 const cmp=tpComparison(all,D0+12*H,D0);
 assert(cmp.includes('this week 30.00 GB, last week 21.00 GB'),'summary numbers: '+cmp);
-assert(cmp.includes('includes 2.0 h estimated from rollover'),'shared estimate must use the longer week, not the sum: '+cmp);
+assert(cmp.includes('includes 2.0 h estimated'),'shared estimate must use the longer week, not the sum: '+cmp);
 assert(!cmp.includes('3.0 h estimated'),'estimated hours were double counted: '+cmp);
-assert(cmp.includes('last week: 21.00 GB in 12.0 matched hours, includes 1.0 h estimated from rollover'),'last week bar keeps its own estimate: '+cmp);
-assert(cmp.includes('this week: 30.00 GB in 12.0 matched hours, includes 2.0 h estimated from rollover'),'this week bar keeps its own estimate: '+cmp);
+assert(cmp.includes('last week: 21.00 GB in 12.0 matched hours, includes 1.0 h estimated'),'last week bar keeps its own estimate: '+cmp);
+assert(cmp.includes('this week: 30.00 GB in 12.0 matched hours, includes 2.0 h estimated'),'this week bar keeps its own estimate: '+cmp);
 window.__tpMode='pace';
 const pace=tpComparison(all,D0+12*H,D0);
-assert(pace.includes('same 11.0 matched hours, includes 1.0 h estimated from rollover'),'matched hour 10 estimate: '+pace);
-assert(pace.includes('same 12.0 matched hours, includes 1.0 h estimated from rollover'),'matched hour 11 estimate: '+pace);
+assert(pace.includes('same 11.0 matched hours, includes 1.0 h estimated'),'matched hour 10 estimate: '+pace);
+assert(pace.includes('same 12.0 matched hours, includes 1.0 h estimated'),'matched hour 11 estimate: '+pace);
 assert(!pace.includes('same 11.0 matched hours, includes 2.0 h'),'hour 10 sums both weeks estimates');
 assert(!pace.includes('same 12.0 matched hours, includes 2.0 h'),'hour 11 sums both weeks estimates');
 window.__tpMode=undefined;

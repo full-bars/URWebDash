@@ -4421,6 +4421,16 @@ function svLength(ms){
   return hours?hours+'h '+String(rest).padStart(2,'0')+'m':minutes+'m';
 }
 function svLong(i){ return i.toMillis-i.fromMillis>90*60000; }
+/* A gap whose total is known on both sides is filled from those totals and
+   spread evenly over its hours: the closed epoch's figure for a rollover tail
+   (estimated in the payload), or a same-block gap longer than the measured
+   poll window. Three hours is the longest interval counted as measured and a
+   fill reaches up to 24 hours; a longer gap stays out of the hourly views. */
+const SV_MEASURED_MS=3*3600e3, SV_FILL_MS=24*3600e3;
+function svEstimate(i){
+  const d=i.toMillis-i.fromMillis;
+  return i.estimated===true||(i.kind==='interval'&&d>SV_MEASURED_MS&&d<=SV_FILL_MS);
+}
 function svPerHour(i){
   const ms=i.toMillis-i.fromMillis;
   return Number.isFinite(ms)&&ms>0&&Number.isFinite(i.bytes)?(i.bytes*3600000/ms/1e9).toFixed(2)+' GB/h':'—';
@@ -4861,8 +4871,8 @@ function svChart(ivs,win){
     const left=pct(Math.max(i.fromMillis,from)), width=Math.max(.3,pct(i.toMillis)-left-.25);
     const tip=svTime(i.fromMillis)+' → '+svTime(i.toMillis)+': ', ti=k===pts.length-1?'0':'-1';
     if(i.kind==='interval'){
-      const est=i.estimated===true;
-      const t=tip+svBytes(i.bytes)+', '+svRate(i.bytesPerSec)+(est?' (estimated: average over the rollover tail)':'');
+      const est=svEstimate(i);
+      const t=tip+svBytes(i.bytes)+', '+svRate(i.bytesPerSec)+(est?' (estimated: average over a gap)':'');
       bars+='<div class="srvd-bar2'+(est?' srvd-est':'')+'" style="left:'+left.toFixed(2)+'%;width:'+width.toFixed(2)+'%;height:'+Math.max(1,i.bytesPerSec/max*100).toFixed(1)+'%" tabindex="'+ti+'" aria-label="'+t+'" data-tip="'+t+'"></div>';
     } else {
       const t=tip+'no data for this period ('+(i.kind==='rollover'?'new week, not measured':'revised by the server')+')';
@@ -4871,7 +4881,7 @@ function svChart(ivs,win){
     }
   });
   const grid=[0,.5,1].map(f=>'<div class="srvd-gridline" style="bottom:'+(f*100)+'%"><span>'+(f?svRate(max*f):'0')+'</span></div>').join('');
-  const legend='<div class="srvd-legend"><span><i class="srvd-sw"></i>Transfer rate per measured interval (bar height, per second)</span>'+(pts.some(i=>i.kind==='interval'&&i.estimated===true)?'<span><i class="srvd-sw srvd-sw-est"></i>Estimated rollover tail (average rate)</span>':'')+(gaps?'<span><i class="srvd-sw srvd-sw-gap"></i>Not measured</span>':'')+'</div>';
+  const legend='<div class="srvd-legend"><span><i class="srvd-sw"></i>Transfer rate per measured interval (bar height, per second)</span>'+(pts.some(i=>i.kind==='interval'&&svEstimate(i))?'<span><i class="srvd-sw srvd-sw-est"></i>Estimated fill (average rate)</span>':'')+(gaps?'<span><i class="srvd-sw srvd-sw-gap"></i>Not measured</span>':'')+'</div>';
   return legend+'<div class="srvd-chart" role="group" aria-label="Transfer rate per measured interval. Use the arrow keys to move between bars." data-ctgroup>'+grid+bars+'</div><div class="srvd-axis"><span>'+svTime(from)+'</span><span>Interval time, '+svTz()+'</span><span>'+svTime(to)+'</span></div>';
 }
 
@@ -4925,14 +4935,16 @@ function svEpochOfWeek(startMillis){
 }
 function svSetWin(w){ window.__srvdWin=w; svFill(); }
 
-/* Traffic patterns use measured intervals and the filled rollover tail. Long
-   gaps and server revisions are excluded. An estimated rollover tail may be up
-   to six hours long. Bytes are apportioned uniformly within each interval. */
+/* Traffic patterns use measured intervals and the filled gaps: a rollover
+   tail from the closed epoch, or a same-block gap with a known total on both
+   sides. A fill is spread evenly over its hours as an estimate and may be up
+   to 24 hours long. Server revisions and longer gaps are excluded. Bytes are
+   apportioned uniformly within each interval. */
 function tpBuckets(ivs, end){
   const start=end-7*86400e3, hours=Array.from({length:24},()=>({bytes:0,ms:0,estMs:0,estSpanMs:0})), days={};
   for(let day=svDayStart(start);day<end;day=svDayStart(svNextDay(day))) days[String(day)]={start:day,bytes:0,ms:0,estMs:0,estSpanMs:0,hours:Array.from({length:24},()=>({bytes:0,ms:0,estMs:0,estSpanMs:0}))};
   for(const i of ivs){
-    const duration=i.toMillis-i.fromMillis, est=i.estimated===true, cap=(est?6:3)*3600e3;
+    const duration=i.toMillis-i.fromMillis, est=svEstimate(i), cap=est?SV_FILL_MS:SV_MEASURED_MS;
     if(i.kind!=='interval'||!Number.isFinite(i.bytes)||i.bytes<0||duration<=0||duration>cap) continue;
     let t=Math.max(start,i.fromMillis), stop=Math.min(end,i.toMillis);
     while(t<stop){
@@ -4960,10 +4972,10 @@ function tpCoverage(ivs,start,end){
   for(const i of ivs){
     if(i.toMillis<=start||i.fromMillis>=end) continue;
     const len=i.toMillis-i.fromMillis, from=Math.max(start,i.fromMillis), to=Math.min(end,i.toMillis);
-    const cap=(i.estimated===true?6:3)*3600e3;
+    const est=svEstimate(i), cap=est?SV_FILL_MS:SV_MEASURED_MS;
     if(i.kind!=='interval'||!Number.isFinite(i.bytes)||i.bytes<0||len<=0||len>cap||from>cursor+1000||from<cursor-1000) return null;
     sum+=i.bytes*(to-from)/len; cursor=to;
-    if(i.estimated===true) estMs+=to-from;
+    if(est) estMs+=to-from;
     points.push([(to-start)/(end-start),sum]);
   }
   return cursor>=end-1000?{bytes:sum,points,estimated:estMs>0,estMs}:null;
@@ -4974,13 +4986,13 @@ function tpClock(data){
   const max=Math.max(...valid), best=values.indexOf(max), p=(r,a)=>`${150+r*Math.cos(a)},${150+r*Math.sin(a)}`;
   let wedges='';
   values.forEach((v,h)=>{const a=(h*15-88.5)*Math.PI/180,b=((h+1)*15-91.5)*Math.PI/180,r=v===null?91:91+35*(max?v/max:0), x=data.hours[h];
-    const est=x.estMs>0?', '+(x.estMs/3600e3).toFixed(1)+' h estimated from rollover':'';
+    const est=x.estMs>0?', '+(x.estMs/3600e3).toFixed(1)+' h estimated':'';
     const label=tpHour(h)+' - '+tpHour((h+1)%24)+': '+(v===null?'no measured data':svBytes(v*3600)+'/hour average, '+(x.ms/3600e3).toFixed(1)+' hours measured'+est);
     wedges+=`<path d="M${p(62,a)} L${p(r,a)} A${r},${r} 0 0 1 ${p(r,b)} L${p(62,b)} A62,62 0 0 0 ${p(62,a)} Z" class="${v===null?'tp-missing':h===best?'tp-best':'tp-wedge'}" tabindex="0" aria-label="${label}" data-tip="${v===null?label.replace('no measured data','no data for this period'):label}"></path>`;
   });
   const hasEst=data.hours.some(x=>x.estMs>0);
   const legend=`<div class="tp-legend"><span><i class="tp-sw tp-wedge"></i>Rate by local hour (wedge length)</span><span><i class="tp-sw"></i>Busiest hour</span><span><i class="tp-sw tp-missing"></i>No measurements</span></div>`;
-  return legend+`<svg class="tp-clock" viewBox="-12 -12 324 324" role="group" aria-label="Average measured traffic by local hour">${wedges}<text x="150" y="139" text-anchor="middle">Busiest</text><text class="tp-clock-strong" x="150" y="161" text-anchor="middle">${tpHour(best)}</text><text x="150" y="5" text-anchor="middle">${tpHour(0)}</text><text x="300" y="154" text-anchor="end">${tpHour(6)}</text><text x="150" y="302" text-anchor="middle">${tpHour(12)}</text><text x="0" y="154">${tpHour(18)}</text></svg><p>Average rate by local hour over the last 7 days. Outlined hours have no measurements. Hover or focus an hour for coverage.${hasEst?' Hours with a rollover estimate say so on hover or focus.':''}</p>`;
+  return legend+`<svg class="tp-clock" viewBox="-12 -12 324 324" role="group" aria-label="Average measured traffic by local hour">${wedges}<text x="150" y="139" text-anchor="middle">Busiest</text><text class="tp-clock-strong" x="150" y="161" text-anchor="middle">${tpHour(best)}</text><text x="150" y="5" text-anchor="middle">${tpHour(0)}</text><text x="300" y="154" text-anchor="end">${tpHour(6)}</text><text x="150" y="302" text-anchor="middle">${tpHour(12)}</text><text x="0" y="154">${tpHour(18)}</text></svg><p>Average rate by local hour over the last 7 days. Outlined hours have no measurements. Hover or focus an hour for coverage.${hasEst?' Hours that include an estimate say so on hover or focus.':''}</p>`;
 }
 /* Daily pace bars. A local day adds to both bars only for hours measured in both weeks. */
 function tpSetMode(m){ window.__tpMode=m; svFill(); }
@@ -5048,7 +5060,7 @@ function tpPaceSvg(hours,measured){
     if(!open){ dc+=`M${xa.toFixed(1)} ${yAt(cc).toFixed(1)}`; dp+=`M${xa.toFixed(1)} ${yAt(cp).toFixed(1)}`; open=true; }
     cc+=h.cur; cp+=h.prev;
     dc+=`H${xb.toFixed(1)}V${yAt(cc).toFixed(1)}`; dp+=`H${xb.toFixed(1)}V${yAt(cp).toFixed(1)}`;
-    const tip=`After ${(m/3600e3).toFixed(1)} matched hours (hour ending ${svTime(h.end)}): this week ${tpExactBytes(cc)}, last week ${tpExactBytes(cp)} in the same ${(m/3600e3).toFixed(1)} matched hours`+(h.estMs>0?', includes '+(h.estMs/3600e3).toFixed(1)+' h estimated from rollover':'');
+    const tip=`After ${(m/3600e3).toFixed(1)} matched hours (hour ending ${svTime(h.end)}): this week ${tpExactBytes(cc)}, last week ${tpExactBytes(cp)} in the same ${(m/3600e3).toFixed(1)} matched hours`+(h.estMs>0?', includes '+(h.estMs/3600e3).toFixed(1)+' h estimated':'');
     marks+=`<rect class="tp-pace-hour" x="${xa.toFixed(1)}" y="${Y1}" width="${Math.max(.5,xb-xa).toFixed(1)}" height="${Y0-Y1}" tabindex="-1" aria-label="${tip}" data-tip="${tip}"></rect>`;
   });
   /* the last mark is the one tab stop of the group */
@@ -5067,7 +5079,7 @@ function tpComparison(ivs,end,blockStart){
   const mode=window.__tpMode==='delta'||window.__tpMode==='pace'?window.__tpMode:'bytes', delta=mode==='delta', pace=mode==='pace', n=days.length, w=360/n, bw=Math.min(22,Math.max(3,w*.32));
   const max=Math.max(1,...days.flatMap(d=>delta?[Math.abs(d.cur-d.prev)]:[d.cur,d.prev]));
   const rect=(cls,x,y,h,title)=>`<rect class="${cls}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" tabindex="0" aria-label="${title}" data-tip="${title}"></rect>`;
-  const estNote=m=>m>0?', includes '+(m/3600e3).toFixed(1)+' h estimated from rollover':'';
+  const estNote=m=>m>0?', includes '+(m/3600e3).toFixed(1)+' h estimated':'';
   const bars=days.map((d,i)=>{
     const cx=20+i*w+w/2, label=new Date(d.start).toLocaleDateString(undefined,{weekday:'short'}), hrs=(d.ms/3600e3).toFixed(1), note=estNote(d.estMs);
     let g;
@@ -5088,15 +5100,15 @@ function tpComparison(ivs,end,blockStart){
   const note=pace?'Each line is a running total. It rises only in hours measured in both weeks, so missing hours add nothing. Hover or focus the chart, then use the arrow keys, to read each hour.':delta?'Bars above the line show local days where this week served more than the same hours last week. Pink bars below the line show days where it served less.':'Local days. Each pair of bars counts only the hours measured in both weeks. Hover or focus a bar for its value.';
   const cap=pace?'Cumulative pace: bytes served so far, this week and last week, over the same matched hours.':delta?'Bar height: difference in bytes served per local day. The line is no difference.':'Bar height: bytes served per local day, in matched hours.';
   const chart=pace?tpPaceSvg(hours,measured):`<svg class="tp-comparison" data-mode="${delta?'delta':'bytes'}" viewBox="0 0 400 162" role="group" aria-label="${delta?'Difference in served traffic per local day, this week minus last week, in hours measured in both weeks':'Served traffic per local day this week and last week, in hours measured in both weeks'}"><path d="${delta?'M20 75H380':'M20 135H380'}" stroke="var(--line)" fill="none"/>${bars}</svg>`;
-  return `<div class="tp-cmp-bar" role="group" aria-label="Comparison view"><span class="tp-cmp-label">View:</span>${btn('bytes','Served per day')}${btn('delta','Difference vs last week')}${btn('pace','Cumulative pace')}</div><div class="tp-legend">${legend}${pace?'':'<span><i class="tp-sw tp-missing"></i>No matched hours</span>'}</div><p class="tp-cap">${cap}</p>${chart}<p>Week starts ${sd.toLocaleDateString(undefined,{weekday:'short'})} ${localClockTime(sd)} (server week). ${note}</p><p>Matched hours: this week ${svBytes(current)}, last week ${svBytes(previous)}${lead}${estMs>0?' · includes '+(estMs/3600e3).toFixed(1)+' h estimated from rollover':''}</p><p>${(measured/3600e3).toFixed(1)} of ${(elapsed/3600e3).toFixed(1)} hours matched. Both ${pace?'lines':'bars'} omit periods missing from either week.</p>`;
+  return `<div class="tp-cmp-bar" role="group" aria-label="Comparison view"><span class="tp-cmp-label">View:</span>${btn('bytes','Served per day')}${btn('delta','Difference vs last week')}${btn('pace','Cumulative pace')}</div><div class="tp-legend">${legend}${pace?'':'<span><i class="tp-sw tp-missing"></i>No matched hours</span>'}</div><p class="tp-cap">${cap}</p>${chart}<p>Week starts ${sd.toLocaleDateString(undefined,{weekday:'short'})} ${localClockTime(sd)} (server week). ${note}</p><p>Matched hours: this week ${svBytes(current)}, last week ${svBytes(previous)}${lead}${estMs>0?' · includes '+(estMs/3600e3).toFixed(1)+' h estimated':''}</p><p>${(measured/3600e3).toFixed(1)} of ${(elapsed/3600e3).toFixed(1)} hours matched. Both ${pace?'lines':'bars'} omit periods missing from either week.</p>`;
 }
 function tpRecords(ivs,data,weeks){
-  const valid=ivs.filter(i=>i.kind==='interval'&&i.estimated!==true&&Number.isFinite(i.bytes)&&i.bytes>=0&&i.toMillis>i.fromMillis&&i.toMillis-i.fromMillis<=3*3600e3);
+  const valid=ivs.filter(i=>i.kind==='interval'&&!svEstimate(i)&&Number.isFinite(i.bytes)&&i.bytes>=0&&i.toMillis>i.fromMillis&&i.toMillis-i.fromMillis<=SV_MEASURED_MS);
   const best=valid.reduce((a,i)=>!a||i.bytes/(i.toMillis-i.fromMillis)>a.bytes/(a.toMillis-a.fromMillis)?i:a,null);
   const days=data.days.filter(d=>d.ms>=svDayStart(svNextDay(d.start))-d.start-1000), day=days.reduce((a,d)=>!a||d.bytes>a.bytes?d:a,null);
   const completed=(weeks||[]).filter(w=>!w.partial&&Number.isFinite(w.bytes));const week=completed.reduce((a,w)=>!a||w.bytes>a.bytes?w:a,null);
   const item=(label,value,caption)=>`<div class="tp-record"><span>${label}</span><strong>${value}</strong><small>${caption}</small></div>`;
-  const dayNote=day&&day.estMs>0?' · includes '+(day.estMs/3600e3).toFixed(1)+' h estimated from rollover':'';
+  const dayNote=day&&day.estMs>0?' · includes '+(day.estMs/3600e3).toFixed(1)+' h estimated':'';
   return item('Fastest measured interval',best?svBytes(best.bytes*3600e3/(best.toMillis-best.fromMillis))+'/hour':'—',best?svTime(best.fromMillis)+' - '+svTime(best.toMillis):'No measured intervals')+
     item('Busiest complete day',day?svBytes(day.bytes):'—',day?new Date(day.start).toLocaleDateString()+dayNote:'No fully measured day in the last 7 days')+
     item('Best completed week',week?svBytes(week.bytes):'—',week?'Week of '+new Date(week.startMillis).toLocaleDateString():'No completed weeks');
@@ -5112,14 +5124,14 @@ function tpHeatmap(data){
       const v=x.ms?x.bytes/(x.ms/1000):null, est=x.estMs>0, allEst=est&&x.estMs>=x.ms-1000;
       let label=new Date(day.start).toLocaleDateString()+' '+tpHour(h)+': ';
       if(v===null) label+='no data for this period';
-      else if(allEst) label+='~'+svBytes(v*3600)+'/hour estimated (average of '+svLength(x.estSpanMs)+' rollover tail, '+(x.ms/60000).toFixed(0)+' minutes)';
-      else if(est) label+='~'+svBytes(v*3600)+'/hour ('+((x.ms-x.estMs)/60000).toFixed(0)+' min measured, '+(x.estMs/60000).toFixed(0)+' min estimated from rollover tail)';
+      else if(allEst) label+='~'+svBytes(v*3600)+'/hour estimated (average over '+svLength(x.estSpanMs)+', '+(x.ms/60000).toFixed(0)+' minutes)';
+      else if(est) label+='~'+svBytes(v*3600)+'/hour ('+((x.ms-x.estMs)/60000).toFixed(0)+' min measured, '+(x.estMs/60000).toFixed(0)+' min estimated)';
       else label+=svBytes(v*3600)+'/hour average; '+(x.ms/60000).toFixed(0)+' minutes measured';
       rows+=`<div class="tp-cell ${v===null?'tp-empty':''}${est?' tp-est':''}" style="--strength:${v===null?0:(max?Math.max(.15,v/max):.15)}" tabindex="0" aria-label="${label}" data-tip="${label}"></div>`;
     });
   }
-  const legend=`<div class="tp-legend"><span><i class="tp-sw tp-heat-lo"></i>Lower rate</span><span><i class="tp-sw"></i>Higher rate</span>${hasEst?'<span><i class="tp-sw tp-est"></i>Estimated (rollover average)</span>':''}<span><i class="tp-sw tp-missing"></i>No measurements</span></div>`;
-  return legend+`<div class="tp-heat-scroll"><div class="tp-heat" role="group" aria-label="Rate by local day and hour">${rows}</div></div><p>Local dates and hours. Brighter cells show higher average rates.${hasEst?' Hatched cells include an estimate from the rollover tail.':''} Outlined cells have no measurements; partial hours show their coverage on hover or focus.</p>`;
+  const legend=`<div class="tp-legend"><span><i class="tp-sw tp-heat-lo"></i>Lower rate</span><span><i class="tp-sw"></i>Higher rate</span>${hasEst?'<span><i class="tp-sw tp-est"></i>Estimated (gap average)</span>':''}<span><i class="tp-sw tp-missing"></i>No measurements</span></div>`;
+  return legend+`<div class="tp-heat-scroll"><div class="tp-heat" role="group" aria-label="Rate by local day and hour">${rows}</div></div><p>Local dates and hours. Brighter cells show higher average rates.${hasEst?' Hatched cells include an estimate spread over a gap.':''} Outlined cells have no measurements; partial hours show their coverage on hover or focus.</p>`;
 }
 function tpPanels(ivs,weeks,end,blockStart){
   const data=tpBuckets(ivs,end);
@@ -5151,17 +5163,17 @@ function servedPanelHTML(D,withCards){
     return '<div class="srvd-card"><div class="srvd-k">'+label+'</div><div class="srvd-v" data-sv="day'+i+'">'+(d.bytes==null?'—':'+'+svBytes(d.bytes))+'</div><div class="srvd-s">'+sub+'</div></div>';
   }).join('');
   const displayed=ivs.slice(-24).reverse();
-  const histories=displayed.map((i,n)=>i.kind==='interval'&&i.estimated!==true?ivs.slice(0,ivs.length-n).filter(x=>x.kind==='interval'&&x.estimated!==true&&!svLong(x)).slice(-12).map(x=>x.bytesPerSec):[]);
+  const histories=displayed.map((i,n)=>i.kind==='interval'&&!svEstimate(i)&&!svLong(i)?ivs.slice(0,ivs.length-n).filter(x=>x.kind==='interval'&&!svEstimate(x)&&!svLong(x)).slice(-12).map(x=>x.bytesPerSec):[]);
   const maxRate=histories.reduce((m,rates)=>rates.reduce((max,rate)=>Math.max(max,rate),m),0);
   const rows=displayed.map((i,n)=>{
     const span=svTime(i.fromMillis)+' → '+svTime(i.toMillis);
     const fresh=window.__srvdPrevAsOf&&i.toMillis>window.__srvdPrevAsOf?' class="ep-row-new"':'';
     if(i.kind==='interval'){
       const rates=histories[n];
-      const long=svLong(i), length=svLength(i.toMillis-i.fromMillis), est=i.estimated===true;
+      const long=svLong(i), length=svLength(i.toMillis-i.fromMillis), est=svEstimate(i);
       const spark=long||est?'':svSparkline(rates,maxRate);
       const strip=spark?'<span class="srvd-spark" aria-hidden="true" title="'+rates.map(r=>r+' B/s').join(', ')+'">'+spark+'</span>':'';
-      const note=est?'Estimated hourly rate: exact total from closed epoch averaged over '+length:'Long window: this is an average over '+length;
+      const note=est?'Estimated hourly rate: exact total averaged over '+length:'Long window: this is an average over '+length;
       return '<tr class="'+(long?'srvd-long ':'')+(fresh?'ep-row-new':'')+'"><td>'+span+(long?' <span class="srvd-long-mark" aria-label="Long window">⚠</span>':'')+'</td><td class="r">'+length+'</td><td class="r">'+svBytes(i.bytes)+'</td><td class="r">'+svPerHour(i)+'</td><td class="r dim'+(spark?' srvd-rate':'')+'">'+svRate(i.bytesPerSec)+strip+'</td></tr>'+((long||est)?'<tr class="srvd-long-note"><td colspan="5">'+note+'</td></tr>':'');
     }
     return '<tr'+fresh+'><td>'+span+'</td><td class="dim" colspan="4">'+(i.kind==='rollover'?'new week, not measured':'revised by the server')+'</td></tr>';
