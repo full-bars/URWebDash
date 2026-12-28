@@ -316,8 +316,8 @@ func servedMeasured(from, to, block, bytes int64) servedInterval {
 // servedRolloverNewEpoch reports whether cur's block opens a later epoch than
 // prev's. A block epoch that names its own epoch settles it. Rows stored
 // before block_epoch was kept fall back to the closed epoch's end: the epoch
-// must finish before the new block does, or it spans both blocks and its
-// figure holds the new block's bytes too.
+// must finish at or before the new block starts, or it spans both blocks and
+// its figure can hold the new block's bytes too.
 func servedRolloverNewEpoch(prev, cur servedSample) bool {
 	if prev.Epoch == nil {
 		return false
@@ -325,7 +325,8 @@ func servedRolloverNewEpoch(prev, cur servedSample) bool {
 	if cur.BlockEpoch > 0 {
 		return cur.BlockEpoch != *prev.Epoch
 	}
-	return prev.EpochEndMillis != nil && *prev.EpochEndMillis < cur.BlockEndMillis
+	return cur.BlockStartMillis > 0 && prev.EpochEndMillis != nil &&
+		*prev.EpochEndMillis > 0 && *prev.EpochEndMillis <= cur.BlockStartMillis
 }
 
 // servedRolloverFill measures the tail that the block change at samples[i]

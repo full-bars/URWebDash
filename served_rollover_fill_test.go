@@ -228,6 +228,50 @@ func TestServedRolloverStaysUnknownWithoutProof(t *testing.T) {
 	rollover("new-block as-of before the block start", []servedSample{rollS2(), earlyCur}, rollS2At.UnixMilli(), rollReset.Add(-10*time.Minute).UnixMilli())
 }
 
+// Rows stored before block_epoch was kept give only the epoch end as the
+// boundary. An epoch that ends after the reset spans both blocks, so its
+// counter can include the new block's bytes; the rollover stays unknown.
+func TestServedRolloverLegacyEpochEndAfterResetStaysUnknown(t *testing.T) {
+	prev := rollS2()
+	prev.BlockEpoch = 0
+	end := rollReset.Add(24 * time.Hour).UnixMilli()
+	prev.EpochEndMillis = &end
+	cur := rollS4()
+	cur.BlockEpoch = 0
+
+	got := servedIntervals([]servedSample{prev, cur})
+	if len(got) != 1 || got[0].Kind != servedKindRollover || got[0].Bytes != nil ||
+		got[0].FromMillis != rollS2At.UnixMilli() || got[0].ToMillis != rollS4At.UnixMilli() {
+		t.Fatalf("intervals = %+v, want one unmeasured rollover", got)
+	}
+}
+
+// An epoch that ends at or before the reset excludes new-block bytes, so the
+// legacy row still fills.
+func TestServedRolloverLegacyEpochEndAtResetFills(t *testing.T) {
+	prev := rollS2()
+	prev.BlockEpoch = 0
+	end := rollReset.UnixMilli()
+	prev.EpochEndMillis = &end
+	cur := rollS4()
+	cur.BlockEpoch = 0
+
+	got := servedIntervals([]servedSample{prev, cur})
+	if len(got) != 2 {
+		t.Fatalf("intervals = %d, want 2: %+v", len(got), got)
+	}
+	tail := got[0]
+	if tail.Kind != servedKindInterval || tail.Bytes == nil || *tail.Bytes != rollTailBytes ||
+		tail.FromMillis != rollS2At.UnixMilli() || tail.ToMillis != rollReset.UnixMilli() || !tail.Estimated {
+		t.Fatalf("tail = %+v, want the estimated %d byte tail", tail, rollTailBytes)
+	}
+	head := got[1]
+	if head.Kind != servedKindInterval || head.Bytes == nil || *head.Bytes != rollNewBytes ||
+		head.FromMillis != rollReset.UnixMilli() || head.ToMillis != rollS4At.UnixMilli() {
+		t.Fatalf("head = %+v, want the new block head", head)
+	}
+}
+
 // checkServedSpike must not alert on a filled rollover tail. The tail alone is
 // one measured interval far over the threshold, and only the block change
 // guard keeps it quiet.
