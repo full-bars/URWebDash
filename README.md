@@ -38,6 +38,7 @@ Self-hosted wallet and payout stats dashboard for [URnetwork](https://ur.io) pro
 - Live quote from the chain (`bittensor-rpc`): the dashboard keeps two WebSockets open to distinct public Bittensor RPC endpoints and alternates reads of the runtime's SN25 alpha price in TAO, converted to USD with the CoinGecko TAO rate. It polls every 30 seconds while idle and every 5 seconds while Markets is visible. Endpoints are ranked by health and cached `system_health` latency. When either endpoint fails or is rate limited, the other answers on the same refresh, and a replacement connects in the background. A rate-limited endpoint rests for its `Retry-After`, else 60 seconds, and a failing one for 5 minutes. When no endpoint answers, the GeckoTerminal quote is used. Each quote is drawn as a live tail after the last stored interval and is not stored as a candle. The quote readout and the Markets CSV name the endpoint, for example `Source: bittensor-rpc (openTensor archive)` or `Source: taostats-rpc`. `PRICE_RPC=off` turns it off
 - Optional Discord notifications on new/completed payments and traffic spikes — configured from the dashboard's 🔔 Webhook section or the `DISCORD_WEBHOOK_URL` env var. The poller (`urwebdash run`) sends payout alerts and tries each alert up to five times
 - Configurable webhook notification layouts (10 formats, defaulting to an iOS-safe Discord rich embed) persisted via `GET/POST /api/webhook-style` or the `WEBHOOK_STYLE` env var. Choosing a style on the Webhook page previews it; **Use this style** applies it
+- Payout alerts can tag `@here` through a checkbox on the Webhook page (`GET`/`POST /api/webhook-payout-here`) or `WEBHOOK_PAYOUT_HERE`. The switch is off by default and saved to `~/.urwebdash/webhook_payout_here`. It applies to new and completed payout alerts. Discord reads a mention from the message text, so the payout alert puts `@here` in the content and sends `allowed_mentions` with `everyone`. Traffic spike alerts and every other message send an empty `allowed_mentions` parse list, so they cannot ping. The Send test alert button and `urwebdash testwebhook` follow the switch
 - Live block progression: the active theme card (blocks done, remaining blocks, epoch percentage) advances on every 12-second chain block without a page refresh
 - Real-time dashboard poller (`GET /api/dash-data`) returning live epoch geometry, wallet balances, all-time points, alpha status, prices, and traffic metrics; the frontend polls every 15 seconds to sync open tabs
 - Dynamic price trend percentage on the Bittensor price chart that recalculates per active timeframe (1H, 24H, 7D, 30D)
@@ -566,11 +567,12 @@ Environment variables:
 | `URNETWORK_API_KEY_FILE` | *(unset)* | Path to a file holding a long-lived API key, for example a Docker secret at `/run/secrets/urnet_key`. Read in place: never copied into the data folder, exported or logged. When it is the selected source, a set but missing, unreadable or malformed file is an error with no fallback; a higher-priority credential wins without reading it (the Docker entrypoint warns). The container/service user must be able to read it |
 | `USER_AUTH_FILE` | *(unset)* | Path to a file holding the account email or phone for password sign-in. Set both files or neither. A password is the most sensitive credential (full account access, works on the website); an API key is the better choice |
 | `PASSWORD_FILE` | *(unset)* | Path to a file holding the account password for password sign-in, only with `USER_AUTH_FILE`. The dashboard stores only the returned session token (`~/.urwebdash/password_session_token`, mode 0600; Docker `/data/.urwebdash/password_session_token`) and never the password or user name |
-| `URWEBDASH_HOME` | `~/.urwebdash` | Directory for dashboard-owned state: webhook URL, spike threshold, webhook style, timezone and the payout dedup store. `STATS_DB` overrides the database path inside it |
+| `URWEBDASH_HOME` | `~/.urwebdash` | Directory for dashboard-owned state: webhook URL, spike threshold, webhook style, payout mention switch, timezone and the payout dedup store. `STATS_DB` overrides the database path inside it |
 | `STATS_DB` | `~/.urwebdash/wallet_stats.db` | SQLite database path |
 | `DISCORD_WEBHOOK_URL` | *(unset)* | Webhook for alerts, or `~/.urwebdash/discord_webhook` file (Docker: `/data/.urwebdash/discord_webhook`). Get one: Server Settings -> Integrations -> Webhooks. Also configurable in the dashboard under 🔔 Webhook; the env var wins if both are set |
 | `SPIKE_THRESHOLD` | `1GB` | Traffic delta per poll window (`STATS_INTERVAL`, one hour by default) that triggers an alert. An interval of another length is scaled to one window before it is compared. Accepts `500M`, `0.5G`, `1.5GB`, plain bytes |
 | `WEBHOOK_STYLE` | `embed` | Webhook notification layout (`embed`, `hero-card`, `ascii-table`, `plain-lines`, `bullets`, `local-clock`, `story`, `quote`, `ansi`, `box-table`). Saved choice in `~/.urwebdash/webhook_style` wins only when this is unset |
+| `WEBHOOK_PAYOUT_HERE` | *(unset)* | Set to `1` to tag `@here` on new and completed payout alerts. The saved switch in `~/.urwebdash/webhook_payout_here` is used while this is unset |
 | `PAYOUT_NOTIFY_STORE` | `~/.urwebdash/payout_notified.json` | Notification dedup store |
 | `HOST` | `127.0.0.1` | Listen address. Inside Docker set `0.0.0.0`; exposure is controlled by the port mapping |
 | `EPOCH_FIRST_V2` | `4` | First SN25 epoch that settled under the v2 payout model. Epochs at or after it are labelled `v2`, earlier ones `v1` |
@@ -736,6 +738,8 @@ Each endpoint caches the upstream answer for five minutes. Add `refresh=1` to fe
 | `GET /api/pending-payout` | Account-scoped pending payout data from the URnetwork relay; returns an error if the response is incomplete or unreadable |
 | `GET /api/webhook-style` | Active webhook notification layout |
 | `POST /api/webhook-style` | Persist a new webhook notification layout |
+| `GET /api/webhook-payout-here` | Saved payout `@here` switch and the value in force |
+| `POST /api/webhook-payout-here` | Persist the payout `@here` switch |
 
 Troubleshooting:
 

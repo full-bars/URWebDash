@@ -134,7 +134,7 @@ add_candidate() {
 
 STATE_FILES=(
   wallet_stats.db wallet_stats.db-shm wallet_stats.db-wal wallet_stats.db-journal
-  payout_notified.json discord_webhook spike_threshold webhook_style timezone
+  payout_notified.json discord_webhook spike_threshold webhook_style webhook_payout_here timezone
   rootwatch_notified.json
   password_session_token password_session_account password_signin.json password_signin.lock
   api_key
