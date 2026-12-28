@@ -86,7 +86,7 @@ func TestPayoutAlertMentionsFollowTheSwitch(t *testing.T) {
 				if strings.Contains(p.Content, "@here") || strings.Contains(p.Content, "@everyone") {
 					t.Fatalf("content = %q, must not carry a mention", p.Content)
 				}
-				if len(p.AllowedMentions.Parse) != 0 {
+				if p.AllowedMentions.Parse == nil || len(p.AllowedMentions.Parse) != 0 {
 					t.Fatalf("allowed_mentions.parse = %v, want an empty list", p.AllowedMentions.Parse)
 				}
 			}
@@ -107,7 +107,7 @@ func TestSpikeAlertsNeverAllowMentions(t *testing.T) {
 			t.Fatalf("%s carries a mention: %s", style, body)
 		}
 		p := decodeSentWebhook(t, body)
-		if p.AllowedMentions == nil || len(p.AllowedMentions.Parse) != 0 {
+		if p.AllowedMentions == nil || p.AllowedMentions.Parse == nil || len(p.AllowedMentions.Parse) != 0 {
 			t.Fatalf("%s allowed_mentions = %+v, want an empty parse list", style, p.AllowedMentions)
 		}
 	}
@@ -122,7 +122,7 @@ func TestOtherWebhookMessagesDisableMentions(t *testing.T) {
 	if p.Content != "⚠️ @here root missed" {
 		t.Fatalf("content = %q, want the original text", p.Content)
 	}
-	if p.AllowedMentions == nil || len(p.AllowedMentions.Parse) != 0 {
+	if p.AllowedMentions == nil || p.AllowedMentions.Parse == nil || len(p.AllowedMentions.Parse) != 0 {
 		t.Fatalf("allowed_mentions = %+v, want an empty parse list", p.AllowedMentions)
 	}
 }
@@ -174,7 +174,7 @@ func TestWebhookTestHonorsPayoutHereSwitch(t *testing.T) {
 					if strings.Contains(*got, "@here") || strings.Contains(*got, "@everyone") {
 						t.Fatalf("test alert carries a mention with the switch off: %q", *got)
 					}
-					if len(p.AllowedMentions.Parse) != 0 {
+					if p.AllowedMentions.Parse == nil || len(p.AllowedMentions.Parse) != 0 {
 						t.Fatalf("allowed_mentions.parse = %v, want an empty list", p.AllowedMentions.Parse)
 					}
 				}
@@ -219,7 +219,7 @@ func TestRunTestWebhookHonorsPayoutHereSwitch(t *testing.T) {
 				if strings.Contains(*got, "@here") || strings.Contains(*got, "@everyone") {
 					t.Fatalf("test alert carries a mention with the switch off: %q", *got)
 				}
-				if len(p.AllowedMentions.Parse) != 0 {
+				if p.AllowedMentions.Parse == nil || len(p.AllowedMentions.Parse) != 0 {
 					t.Fatalf("allowed_mentions.parse = %v, want an empty list", p.AllowedMentions.Parse)
 				}
 			}
@@ -371,7 +371,7 @@ func TestWebhookTestMentionOnPreviewPayloads(t *testing.T) {
 				if len(p.AllowedMentions.Parse) != 1 || p.AllowedMentions.Parse[0] != "everyone" {
 					t.Fatalf("allowed_mentions.parse = %v, want [everyone]", p.AllowedMentions.Parse)
 				}
-			} else if len(p.AllowedMentions.Parse) != 0 {
+			} else if p.AllowedMentions.Parse == nil || len(p.AllowedMentions.Parse) != 0 {
 				t.Fatalf("allowed_mentions.parse = %v, want an empty list", p.AllowedMentions.Parse)
 			}
 		})
@@ -383,7 +383,7 @@ func TestContentWebhookBodyDisablesMentions(t *testing.T) {
 	if p.Content != "@here poller outage" {
 		t.Fatalf("content = %q, want the original text", p.Content)
 	}
-	if p.AllowedMentions == nil || len(p.AllowedMentions.Parse) != 0 {
+	if p.AllowedMentions == nil || p.AllowedMentions.Parse == nil || len(p.AllowedMentions.Parse) != 0 {
 		t.Fatalf("allowed_mentions = %+v, want an empty parse list", p.AllowedMentions)
 	}
 }

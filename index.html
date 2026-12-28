@@ -10085,23 +10085,27 @@ async function loadWebhook(){
 
 /* the payout @here switch is saved next to the webhook URL, so it applies to
    the configured webhook. it stays off until the operator turns it on. */
+// whPayoutHereSeq counts loads and saves, so a slow load cannot undo a later save
 async function loadPayoutHere(){
   const cb=document.getElementById('wh-payout-here');
   if(!cb) return;
+  const seq=globalThis.whPayoutHereSeq=(globalThis.whPayoutHereSeq||0)+1;
   try{
     const res=await fetch('/api/webhook-payout-here',{cache:'no-store'});
     const d=await res.json().catch(()=>({}));
-    if(res.ok&&d&&typeof d.payout_here==='boolean') cb.checked=d.payout_here;
+    if(seq===globalThis.whPayoutHereSeq&&res.ok&&d&&typeof d.payout_here==='boolean') cb.checked=d.payout_here;
   }catch(_){}
 }
 async function whSavePayoutHere(cb){
   const want=!!cb.checked;
+  globalThis.whPayoutHereSeq=(globalThis.whPayoutHereSeq||0)+1;
   cb.disabled=true;
   try{
     const res=await fetch('/api/webhook-payout-here',{method:'POST',
       headers:{'Content-Type':'application/json'}, body:JSON.stringify({payout_here:want})});
     const data=await res.json().catch(()=>({}));
     if(!res.ok||data.error) throw new Error(data.error||('HTTP '+res.status));
+    globalThis.whPayoutHereSeq=(globalThis.whPayoutHereSeq||0)+1; // drop a load that started during the save
     cb.checked=!!data.payout_here;
     const note=document.getElementById('wh-note');
     if(note) note.textContent=(data.payout_here!==want)
