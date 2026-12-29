@@ -731,6 +731,7 @@ text-transform:uppercase;padding:5px 14px;border-radius:999px;cursor:pointer;fon
 .srvd .tp-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:18px}.srvd .tp-wide{grid-column:1/-1}.srvd .tp-comparison{width:100%;max-height:250px;overflow:visible}.srvd .tp-current,.srvd .tp-ahead{fill:var(--accent)}.srvd .tp-previous{fill:var(--muted);opacity:.65}.srvd .tp-behind{fill:var(--tp-pink)}.srvd .tp-gap{fill:none;stroke:var(--muted);stroke-dasharray:3 3;opacity:.6}.srvd .tp-comparison rect:focus{outline:2px solid var(--head)}.srvd .tp-cmp-bar{display:flex;flex-wrap:wrap;gap:4px}.srvd .tp-legend{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--muted);font-size:12px;margin:8px 0 4px}.srvd .tp-sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px;background:var(--accent)}.srvd .tp-sw.tp-previous{background:var(--muted)}.srvd .tp-sw.tp-behind{background:var(--tp-pink)}.srvd .tp-cmp-label{align-self:center;color:var(--muted);font-size:12px;margin-right:4px}.srvd .tp-pace-line{fill:none;stroke-width:2}.srvd .tp-pace-cur{stroke:var(--accent)}.srvd .tp-pace-prev{stroke:var(--muted);stroke-dasharray:5 3}.srvd .tp-pace-grid,.srvd .tp-pace-tick{stroke:var(--line);fill:none}.srvd .tp-pace-break{stroke:var(--muted);stroke-dasharray:1 3;fill:none}.srvd .tp-pace-hour,.srvd .tp-pace-gap{fill:transparent}.srvd .tp-card p.tp-pace-axis{color:var(--head);font-size:12px;margin:4px 0}.srvd .tp-sw.tp-sw-line{height:2px;width:14px;border-radius:0;vertical-align:3px}.srvd .tp-sw.tp-sw-line.tp-previous{background:repeating-linear-gradient(90deg,var(--muted) 0 5px,transparent 5px 8px)}.srvd .tp-sw.tp-sw-break{width:2px;height:12px;border-radius:0;background:repeating-linear-gradient(180deg,var(--muted) 0 1px,transparent 1px 4px)}
 .srvd .tp-record{padding:12px 0;border-bottom:1px solid var(--line)}.srvd .tp-record span,.srvd .tp-record small{display:block;color:var(--muted);font-size:12px}.srvd .tp-record strong{display:block;color:var(--head);font-size:20px;margin:4px 0}
 .srvd .tp-heat-scroll{overflow-x:auto}.srvd .tp-heat{display:grid;grid-template-columns:70px repeat(24,minmax(16px,1fr));min-width:600px;gap:3px;align-items:center;color:var(--muted);font-size:10px}.srvd .tp-heat>span{text-align:center;white-space:nowrap}.srvd .tp-cell{height:21px;border-radius:3px;background:var(--accent);opacity:var(--strength)}.srvd .tp-cell.tp-empty{opacity:1;background:transparent;border:1px solid var(--line)}.srvd .tp-cell.tp-est{background:repeating-linear-gradient(45deg,var(--accent) 0 3px,transparent 3px 6px);box-shadow:inset 0 0 0 1px var(--accent)}
+@media(min-width:821px){.srvd .tp-grid.tp-race-row{grid-template-columns:minmax(0,3fr) minmax(0,1fr)}}
 @media(max-width:820px){.srvd .tp-grid{grid-template-columns:1fr}.srvd .tp-wide{grid-column:auto}}
 
 #theme-mount .wallet-extra{white-space:normal}
@@ -1017,6 +1018,17 @@ input[type=color]::-webkit-color-swatch{border:none;border-radius:50%}
   body:has(.mirror-page.active){display:flex;flex-direction:column;height:100dvh;min-height:0;overflow:hidden}body:has(.mirror-page.active) main{height:auto;min-height:0;padding:8px}
 }
  .remote-doc{max-width:1000px;padding:22px;line-height:1.6;overflow-wrap:anywhere}.remote-doc h1,.remote-doc h2,.remote-doc h3{color:var(--head);margin:1.3em 0 .45em}.remote-doc h1{font-size:1.5em}.remote-doc h2{font-size:1.2em;border-top:1px solid var(--line);padding-top:1em}.remote-doc a{color:var(--accent)}.remote-doc blockquote{border-left:3px solid var(--accent);padding-left:14px;margin-left:0;color:var(--muted)}.remote-doc pre{overflow:auto;padding:12px;background:var(--panel2)}.remote-doc table{border-collapse:collapse;display:block;overflow-x:auto}.remote-doc td,.remote-doc th{border:1px solid var(--line);padding:6px}.remote-meta{color:var(--muted);margin-bottom:1em}.remote-doc code{font-family:var(--mono)}
+.srvd .srvd-dhrow .srvd-k{font-size:13px;color:var(--head)}
+.srvd .srvd-dhrow .btn{font-size:13px;padding:5px 12px;min-width:36px}
+.srvd .srvd-dhtotal{font-size:14px;color:var(--head);font-weight:600;margin-right:8px}
+.srvd .srvd-days{grid-template-columns:repeat(auto-fit,minmax(135px,1fr))}
+.srvd .srvd-days .srvd-k{font-size:12px}
+.srvd .srvd-days .srvd-v{font-size:19px}
+.srvd .srvd-days .srvd-s{font-size:12px}
+dialog.svdh{width:min(660px,96vw)}
+.svdh-wrap,.svdh-day{font-size:15px}
+.svdh-day{min-height:58px}
+.svdh-wd{font-size:12px}
 </style>
 <style></style>
 </head>
@@ -4674,12 +4686,12 @@ function svDays(ivs){
   }
   if(src.loading||src.failed){
     const out=svDayGroups([], starts);
-    out.forEach(d=>{ d.today=d.start===endDay; d.loading=!!src.loading; d.failed=!!src.failed; });
+    out.forEach(d=>{ d.today=page===0&&d.start===endDay; d.loading=!!src.loading; d.failed=!!src.failed; });
     out.canOlder=true;
     return out;
   }
   const out=svDayGroups(src.intervals, starts);
-  out.forEach((d,i)=>{ d.today=i===0; });
+  out.forEach((d,i)=>{ d.today=page===0&&i===0; });
   const meta=src.meta||{};
   out.canOlder=!(meta.firstAsOf&&out[out.length-1].start<=svDayStart(meta.firstAsOf));
   return out;
@@ -4933,6 +4945,21 @@ function svChart(ivs,win){
 /* Served per week: one bar per Sunday-to-Sunday week, the whole history. The
    weeks before the switch come from the old counter, the later ones from the
    server, and the running week is lighter. */
+function svBuckets(weeks,win,blk){
+  const n={'12w':12,'26w':26}[win]||(weeks||[]).length, w=(weeks||[]).slice(-n);
+  if(!w.length) return '<div class="srvd-sub">No weekly history yet.</div>';
+  const max=Math.max(1,...w.map(x=>x.bytes)), W=svW(), cw=W/w.length, H=170, step=Math.max(1,Math.ceil(62/cw));
+  const g=w.map((x,i)=>{const bw=cw*.78, l=i*cw+cw*.11, t=bw*.07, h=H*x.bytes/max, y=200-h, prev=i?w[i-1].bytes:null, up=prev===null||x.bytes>=prev;
+    const day=new Date(x.startMillis).toLocaleDateString(undefined,{month:'short',day:'numeric'}), tip='Week of '+day+': '+svBytes(x.bytes)+(x.partial?' so far':'');
+    const shape=`M${l} 20 L${l+t} 200 H${l+bw-t} L${l+bw} 20`;
+    let o=`<g data-tip="${tip}" tabindex="0" aria-label="${tip}"><clipPath id="bk${i}"><path d="${shape}Z"/></clipPath><rect x="${l}" y="20" width="${bw}" height="180" fill="transparent"/><g clip-path="url(#bk${i})"><path d="M${l} ${y} q${bw/4} -5 ${bw/2} 0 t${bw/2} 0 V200 H${l}Z" style="fill:var(--${up?'accent':'muted'});opacity:${x.partial?.55:1}"/></g><path d="${shape}" fill="none" style="stroke:var(--line)" stroke-width="1.5"/>`;
+    if(prev!==null){const py=200-H*prev/max;o+=`<path d="M${l-2} ${py}h${bw+4}" stroke-dasharray="3 3" style="stroke:var(--head)"/>`;}
+    const ep=blk&&blk.blockEpoch!=null?blk.blockEpoch-Math.round((blk.blockStartMillis-x.startMillis)/6048e5):null;
+    if(!((w.length-1-i)%step)){const line=(dy,t,c)=>`<text x="${l+bw/2}" y="${dy}" text-anchor="middle" style="fill:var(--${c});font-size:12px">${t}</text>`;
+      o+=line(218,day,'muted')+line(235,svBytes(x.bytes),'head')+(ep!=null&&ep>=0?line(252,'epoch '+ep,'muted'):'');}
+    return o+'</g>';}).join('');
+  return `<div class="srvd-legend"><span>One bucket per week. The dashed line is the week before. Green beat it, grey fell short. The faded bucket is still filling.</span></div><svg viewBox="0 0 ${W} 258" style="width:100%;display:block">${g}</svg>`;
+}
 function svWeeksChart(weeks,win){
   if(!weeks||!weeks.length) return '<div class="srvd-sub">No weekly history yet.</div>';
   const n={'12w':12,'26w':26}[win];
@@ -5178,9 +5205,18 @@ function tpHeatmap(data){
   const legend=`<div class="tp-legend"><span><i class="tp-sw tp-heat-lo"></i>Lower rate</span><span><i class="tp-sw"></i>Higher rate</span>${hasEst?'<span><i class="tp-sw tp-est"></i>Estimated (gap average)</span>':''}<span><i class="tp-sw tp-missing"></i>No measurements</span></div>`;
   return legend+`<div class="tp-heat-scroll"><div class="tp-heat" role="group" aria-label="Rate by local day and hour">${rows}</div></div><p>Local dates and hours. Brighter cells show higher average rates.${hasEst?' Hatched cells include an estimate spread over a gap.':''} Outlined cells have no measurements; partial hours show their coverage on hover or focus.</p>`;
 }
+function tpRace(ivs,end,blockStart){
+  const s0=tpWeekStart(end,blockStart), wk=7*864e5;
+  const weeks=[4,3,2,1,0].map(k=>{const a=s0-k*wk;let tot=0;const p=[[0,0]];for(const i of ivs){if(i.kind==='interval'&&Number.isFinite(i.bytes)&&i.bytes>=0&&i.toMillis>a&&i.toMillis<=a+wk){tot+=i.bytes;p.push([(i.toMillis-a)/3600e3,tot]);}}return {a,k,p,tot};}).filter(w=>w.p.length>2);
+  if(!weeks.length) return '<p>No measured intervals yet.</p>';
+  const max=Math.max(1,...weeks.map(w=>w.tot)), W=Math.max(360,Math.round((svW()-12)*(typeof innerWidth!=='number'||innerWidth>820?.75:1)-30)), H=250, x=h=>14+h*(W-80)/168, y=v=>(H-34)-(H-54)*v/max;
+  const lines=weeks.map(w=>{const e=w.p[w.p.length-1],d=new Date(w.a).toLocaleDateString(undefined,{month:'short',day:'numeric'});return `<polyline fill="none" points="${w.p.map(q=>x(q[0]).toFixed(1)+','+y(q[1]).toFixed(1)).join(' ')}" style="stroke:${w.k?'var(--muted)':'var(--accent)'};stroke-width:${w.k?1.5:3.5};opacity:${w.k?.7:1}" data-tip="Week of ${d}: ${svBytes(w.tot)}"></polyline><text x="${x(e[0])+4}" y="${y(e[1])+3}" style="font-size:13px;fill:var(--head)">${d}</text>`;}).join('');
+  const days=[0,1,2,3,4,5,6,7].map(d=>`<text x="${x(d*24)}" y="${H-10}" text-anchor="middle">day ${d}</text>`).join('');
+  return `<p class="tp-cap">Running total served since each week began. The bright line is this week. Higher means ahead. Days along the bottom.</p>${svSvg(H,`<path d="M14 ${H-34}H${W-66}" style="stroke:var(--line)" stroke-dasharray="4 4"/>${lines}${days}`,W)}`;
+}
 function tpPanels(ivs,weeks,end,blockStart){
   const data=tpBuckets(ivs,end);
-  return {clock:`<section class="tp-card tp-clock-card"><h3>When traffic flows</h3>${tpClock(data)}</section>`, rest:`<div class="tp-grid"><section class="tp-card"><h3>This week vs. last week</h3>${tpComparison(ivs,end,blockStart)}</section><section class="tp-card"><h3>Traffic records</h3><p>Based on available history</p>${tpRecords(ivs,data,weeks)}</section><section class="tp-card tp-wide"><h3>Traffic by day &amp; hour</h3>${tpHeatmap(data)}</section></div>`};
+  return {clock:`<section class="tp-card tp-clock-card"><h3>When traffic flows</h3>${tpClock(data)}</section>`, rest:`<div class="tp-grid tp-race-row"><section class="tp-card"><h3>This week vs. earlier weeks</h3>${svToggle('race',()=>tpRace(ivs,end,blockStart),()=>tpComparison(ivs,end,blockStart))}</section><section class="tp-card"><h3>Traffic records</h3><p>${ivs.length?'All history since '+new Date(Math.min(...ivs.map(i=>i.fromMillis))).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'No history yet'}</p>${tpRecords(ivs,data,weeks)}</section><section class="tp-card tp-wide"><h3>Traffic by day &amp; hour</h3>${svToggle('heat',()=>tpClocks(data),()=>tpHeatmap(data))}</section></div>`};
 }
 
 function servedPanelHTML(D,withCards){
@@ -5231,10 +5267,10 @@ function servedPanelHTML(D,withCards){
   const btn=(w,t)=>'<button class="btn btn-sm'+(win===w?' active':'')+'" onclick="svSetWin(\''+w+'\')">'+t+'</button>';
   return '<section class="srvd">'+head+'<div class="srvd-sub">Counted through '+svTime(b.asOfMillis)+' '+tz+' ('+svAgo(b.asOfMillis)+'). The server reports served bytes with a delay, so the newest figure is not live.</div>'+
     (withCards?'<div class="srvd-cards">'+cards+'</div>':'')+
-    svDaysRowHTML(days,tz)+'<div class="srvd-days">'+dayCards+'</div>'+
-    '<div class="srvd-head"><div class="srvd-k">Served per week</div><div style="display:flex;gap:4px">'+wbtn('12w','12W')+wbtn('26w','26W')+wbtn('all','ALL')+'</div></div>'+svWeeksChart(S.weeks,wwin)+
-    '<div class="srvd-head" style="margin-top:16px"><div class="srvd-k">Transfer rate</div><div style="display:flex;gap:4px">'+btn('24h','24H')+btn('7d','7D')+btn('all','ALL')+'</div></div>'+svChart(ivs,win)+
-    '<div class="srvd-grid" style="margin-top:14px"><div>'+table+'</div><div><div class="srvd-k" style="margin-bottom:6px">Finalized epochs</div>'+epTable+patterns.clock+'</div></div>'+patterns.rest+'</section>';
+    svDaysRowHTML(days,tz)+svToggle('days',()=>svTypical(svSpread(days,ivs)),()=>'<div class="srvd-days">'+dayCards+'</div>')+
+    '<div class="srvd-head"><div class="srvd-k">Served per week</div><div style="display:flex;gap:4px">'+wbtn('12w','12W')+wbtn('26w','26W')+wbtn('all','ALL')+'</div></div>'+svToggle('weeks',()=>svBuckets(S.weeks,wwin,S.block),()=>svWeeksChart(S.weeks,wwin))+
+    '<div class="srvd-head" style="margin-top:16px"><div class="srvd-k">Transfer rate</div><div style="display:flex;gap:4px">'+btn('24h','24H')+btn('7d','7D')+btn('all','ALL')+'</div></div>'+svToggle('rate',()=>svPulse(ivs,win),()=>svChart(ivs,win))+
+    '<div class="srvd-grid" style="margin-top:14px"><div>'+table+'</div><div><div class="srvd-k" style="margin-bottom:6px">Finalized epochs</div>'+epTable+patterns.clock+'</div></div>'+patterns.rest+svLifetime(S.weeks)+'</section>';
 }
 
 /* The three figures that lead the Data Stats tab. */
@@ -5316,6 +5352,63 @@ function pageVisible(el){
 }
 
 /* Fill every served slot and pop the figures that changed since the last fill. */
+function svSw(k,v){ try{localStorage.setItem('svsw_'+k,v)}catch(e){} window['__sw_'+k]=v; svFill(); }
+function svToggle(k,fresh,classic){
+  let v=window['__sw_'+k]; if(!v){try{v=localStorage.getItem('svsw_'+k)}catch(e){}}
+  const c=v==='classic', b=(val,t)=>`<button class="btn btn-sm${(val==='classic')===c?' active':''}" onclick="svSw('${k}','${val}')">${t}</button>`;
+  return `<div style="display:flex;gap:4px;justify-content:flex-end;margin:4px 0">${b('new','New')}${b('classic','Classic')}</div>`+(c?classic():fresh());
+}
+const svW=()=>{const e=document.querySelector('#served-ds');return Math.max(600,e&&e.clientWidth?e.clientWidth-34:1100)};
+const svSvg=(h,body,w=svW())=>`<svg viewBox="0 0 ${w} ${h}" style="width:100%;display:block;font-size:13px;fill:var(--muted)">${body}</svg>`;
+function svPulse(ivs,win){
+  const span={'24h':864e5,'7d':7*864e5}[win], end=Math.max(0,...ivs.map(i=>i.toMillis));
+  const L=ivs.filter(i=>i.kind==='interval'&&i.bytesPerSec>=0&&(!span||i.toMillis>end-span));
+  if(L.length<6) L.splice(0,L.length,...ivs.filter(i=>i.kind==='interval'&&i.bytesPerSec>=0).slice(-24));
+  if(!L.length) return '<div class="srvd-sub">No measured intervals yet.</div>';
+  const usual=L.map(i=>i.bytesPerSec).sort((a,b)=>a-b)[L.length>>1], den=usual||1, vs=L.map(i=>i.bytesPerSec);
+  const spread=Math.max(.1,...vs.map(v=>Math.abs(v-usual)/den)), W=svW(), X0=90, w=(W-X0-50)/L.length;
+  const y=v=>130-(v-usual)/den/spread*88, u=y(usual), rate=v=>svBytes(v)+'/s';
+  const grid=[usual*(1+spread),usual,usual*(1-spread)].map(v=>`<path d="M${X0} ${y(v)}H${W}" style="stroke:var(--line)" stroke-dasharray="4 4"/><text x="0" y="${y(v)+4}">${rate(v)}</text>`).join('');
+  let p=`M${X0} ${u}`; L.forEach((i,k)=>{const x=X0+k*w;p+=L.length>60?` L${x+w*.5} ${y(i.bytesPerSec)}`:` L${x+w*.15} ${u} L${x+w*.5} ${y(i.bytesPerSec)} L${x+w*.85} ${u}`;});
+  const hi=vs.indexOf(Math.max(...vs)), lo=vs.indexOf(Math.min(...vs)), last=L.length-1;
+  const tag=(k,t)=>{const x=Math.min(W-90,Math.max(X0+60,X0+(k+.5)*w)),v=vs[k],below=v<usual;return `<circle cx="${X0+(k+.5)*w}" cy="${y(v)}" r="4" style="fill:var(--accent)"/><text x="${x}" y="${y(v)+(below?18:-10)}" text-anchor="middle" style="fill:var(--head);font-weight:600">${t} ${rate(v)}</text>`;};
+  const names=new Map(); for(const [k,t] of [[last,'Latest'],[hi,'Fastest'],[lo,'Slowest']]) names.set(k,names.has(k)?names.get(k)+', '+t.toLowerCase():t);
+  const tags=[...names].map(([k,t])=>tag(k,t)).join('');
+  const step=Math.max(1,Math.ceil(L.length/8)), times=L.map((i,k)=>k%step?'':`<text x="${X0+(k+.5)*w}" y="256" text-anchor="middle">${svTime(i.toMillis)}</text>`).join('');
+  const hits=L.map((i,k)=>`<rect x="${X0+k*w}" y="0" width="${w}" height="240" fill="transparent" data-tip="${svTime(i.toMillis)}: ${rate(i.bytesPerSec)}"></rect>`).join('');
+  return `<div class="srvd-sub">The middle line is your usual speed. Up is faster, down is slower.</div>`+svSvg(262,`${grid}<path d="${p} L${W-50} ${u}" fill="none" style="stroke:var(--accent)" stroke-width="2.5"/>${times}${hits}${tags}`,W);
+}
+function svSpread(days,ivs){
+  const out=days.map(d=>({...d}));
+  for(const i of ivs){ if(!(i.toMillis-i.fromMillis>36*36e5)||!(i.bytes>0)) continue;
+    const end=out.find(d=>i.toMillis>d.start&&i.toMillis<=svNextDay(d.start)); if(end&&end.bytes!=null) end.bytes=Math.max(0,end.bytes-i.bytes);
+    for(const d of out){const o=Math.min(i.toMillis,svNextDay(d.start))-Math.max(i.fromMillis,d.start); if(o>0){d.bytes=(d.bytes||0)+i.bytes*o/(i.toMillis-i.fromMillis); d.est=true;}}
+  }
+  return out;
+}
+function svTypical(days){
+  const L=days.filter(d=>d.bytes!=null), all=L.filter(d=>!d.today&&!d.est).map(d=>d.bytes).sort((a,b)=>a-b), typ=all[all.length>>1]||0, mx=Math.max(1,typ,...L.map(d=>d.bytes));
+  const W=svW(), BW=W-270, rows=days.map((d,k)=>{const y=k*48+24,label=new Date(d.start).toLocaleDateString(undefined,{weekday:'short',month:'numeric',day:'numeric'});
+    if(d.bytes==null) return `<text x="0" y="${y+5}" style="font-size:16px">${label}</text><text x="130" y="${y+4}">no samples</text>`;
+    const w=d.bytes/mx*(BW-200),col=d.bytes>=typ?'var(--accent)':'var(--muted)', fade=d.est?';opacity:.45':'';
+    return `<text x="0" y="${y+5}" style="font-size:16px">${label}</text><path d="M130 ${y}h${w}" style="stroke:${col}${fade}" stroke-width="18" stroke-linecap="butt"/><circle cx="${130+w}" cy="${y}" r="12" style="fill:${col}${fade}"/><text x="${144+w}" y="${y+6}" style="fill:var(--head);font-weight:600;font-size:17px">${d.est?'about ':''}${svBytes(d.bytes)}${d.est?' (spread over a gap)':d.today?' so far':''}</text>`;}).join('');
+  return svSvg(days.length*48+24,rows+`<path d="M${130+typ/mx*(BW-200)} 0V${days.length*48}" style="stroke:var(--head)" stroke-dasharray="3 4"/><text x="${130+typ/mx*(BW-200)}" y="${days.length*48+18}" text-anchor="middle">typical day</text>`,W);
+}
+function tpClocks(data){
+  const L=data.days.slice(-7), rate=x=>x.ms?x.bytes/(x.ms/1000):null, mx=Math.max(1,...L.flatMap(d=>d.hours.map(h=>rate(h)||0))), W=svW()-30, w=W/L.length;
+  return svSvg(172,L.map((d,k)=>{const cx=k*w+w/2,cy=78;const label=new Date(d.start).toLocaleDateString(undefined,{weekday:'short',month:'numeric',day:'numeric'});
+    const ticks=d.hours.map((h,i)=>{const v=rate(h),a=i/24*2*Math.PI-Math.PI/2,fit=Math.min(1,(w/2-4)/72), r=fit*(v==null?26:22+50*v/mx);return `<path d="M${cx+22*fit*Math.cos(a)} ${cy+22*fit*Math.sin(a)}L${cx+r*Math.cos(a)} ${cy+r*Math.sin(a)}" style="stroke:var(--${v==null?'line':'accent'})" stroke-width="4" data-tip="${label} ${tpHour(i)}: ${v==null?'no measurements':svBytes(v)+'/s'}"/>`;}).join('');
+    return ticks+`<text x="${cx}" y="168" text-anchor="middle">${label}</text>`;}).join(''),W);
+}
+function svLifetime(weeks){
+  const all=weeks||[]; if(all.length<2) return '';
+  const T=all.reduce((a,w)=>a+w.bytes,0), den=T||1, W=all.slice(-26), tw=W.reduce((a,w)=>a+w.bytes,0)||1; let r=14,rings='';
+  W.forEach((w,k)=>{const t=Math.max(1,w.bytes/tw*170);rings+=`<circle cx="220" cy="220" r="${r+t/2}" fill="none" style="stroke:var(--accent);opacity:${k%2?1:.55}" stroke-width="${t}" data-tip="Week of ${new Date(w.startMillis).toLocaleDateString()}: ${svBytes(w.bytes)}"/>`;r+=t+1;});
+  let c=0; const pts=all.map((w,k)=>{c+=w.bytes;return [k*600/(all.length-1),380-330*c/den,c,w];});
+  let flags=''; for(let m=1e13;m<=T;m+=1e13){const q=pts.find(p=>p[2]>=m);flags+=`<circle cx="${q[0]}" cy="${q[1]}" r="5" style="fill:var(--head)"/><text x="${q[0]-8}" y="${q[1]-8}" text-anchor="end">${m/1e12} TB · ${new Date(q[3].startMillis).toLocaleDateString(undefined,{month:'short',day:'numeric'})}</text>`;}
+  const svg=(vb,b)=>`<svg viewBox="${vb}" style="width:100%;font-size:13px;fill:var(--muted)">${b}</svg>`;
+  return `<div class="tp-grid"><section class="tp-card"><h3>Tree rings: the last 26 weeks</h3>${svg('-10 -10 460 460',rings).replace('width:100%;','width:100%;max-height:300px;')}<p>A thick ring was a good week. The outer ring is this week.</p></section><section class="tp-card"><h3>The climb: ${svBytes(T)}</h3>${svg('0 0 610 390',`<polygon points="0,380 ${pts.map(p=>p[0]+','+p[1]).join(' ')} 600,380" style="fill:var(--accent);opacity:.25"/><polyline points="${pts.map(p=>p[0]+','+p[1]).join(' ')}" fill="none" style="stroke:var(--accent)" stroke-width="3"/>${flags}`).replace('width:100%;','width:100%;max-height:300px;')}<p>A flag at every 10 TB.</p></section></div>`;
+}
 function svFill(){
   const slots=document.querySelectorAll('[data-srvd-slot]');
   if(!slots.length) return;

@@ -18,8 +18,8 @@ Self-hosted wallet and payout stats dashboard for [URnetwork](https://ur.io) pro
 - Pending SN25 alpha (א) appears on Data Stats and Payout Report when the combined pending amount is positive. The cards show its value in the selected currency when a price is available. They disappear if the data is unreadable or more than 30 minutes old; Hide balances masks both amounts. The existing URnetwork session (`JWT_PATH`) is used; no separate setting is needed.
 - Legacy Payouts is the last item in the sidebar.
 
-- Served bytes from the server's per-epoch figures, which arrive about hourly and two to three hours behind live traffic: total served, this week, the open epoch, last 24 hours, a weekly chart and a transfer rate chart, with byte counts auto-scaled between GB and TB. The old paid and unpaid counters stopped moving when USDC payouts ended and stay as an archive
-- Traffic patterns from sampled served-byte intervals: a local-hour clock, day-and-hour heatmap, matched week comparison, and records. Bytes are spread evenly across each measured interval. A gap or interval longer than three hours is spread evenly as an estimate and marked as one, up to 24 hours. Longer gaps are excluded. Comparisons use up to 15 days of history (subject to the sample cap).
+- Served bytes from the server's per-epoch figures, which arrive about hourly and two to three hours behind live traffic: total served, this week, the open epoch, last 24 hours, daily bars against a typical day, weekly buckets and a transfer rate graph, with byte counts auto-scaled between GB and TB. The old paid and unpaid counters stopped moving when USDC payouts ended and stay as an archive
+- Traffic patterns from sampled served-byte intervals: one clock per day, a race between this week and earlier weeks, and all-time records. Bytes are spread evenly across each measured interval. A gap or interval longer than three hours is spread evenly as an estimate and marked as one, up to 24 hours. Longer gaps are excluded. They use up to one year of history. Readings older than 15 days are thinned to one per half hour. A New / Classic switch brings back the earlier view of each replaced graph.
 - Traffic-scaled Bittensor hero animation with bright streaks and reduced-motion support
 - Mainnet Notices and Outages pages: the original ur.xyz/mainnet and ur.io/outages pages in a sandboxed frame. The dashboard fetches them on demand, keeps a copy in the state directory for 30 minutes and marks an old copy when a refresh fails. Links open the original site, except outage reports, which stay in the frame
 - Release notice with install-specific update commands and checksum-verified binary updates
@@ -664,8 +664,8 @@ USDC payouts ended, with figures that keep counting:
 | Served this week, Open epoch | The running week and the finished weeks of the open epoch |
 | Last 24 hours | Newest sample against one a day earlier in the same week |
 | Per day | Bytes per local calendar day, with the hours counted. Recent days show a 7-day total, and the arrows move one week at a time. **Daily history** opens a calendar of earlier months, as far back as this install has saved readings |
-| Served per week | One bar per week for the whole history. Weeks before the switch come from the old counter and later weeks from the server |
-| Transfer rate | Bytes per second for each measured interval |
+| Served per week | One bucket per week for the whole history, labelled with its dates, amount and epoch. Weeks before the switch come from the old counter and later weeks from the server |
+| Transfer rate | Bytes per second for each measured interval, with the usual, fastest, slowest and latest readings named |
 
 The join point is found from the data. The old counter and the server's weekly figures count the
 same bytes, so the join is the latest week where the counter's growth matches that week's
@@ -687,7 +687,7 @@ says which time the traffic is counted through.
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/served` | Newest sample, up to 15 days of intervals (subject to a 5,000-sample cap), the total, the weekly series, the closed epoch that is not finalized yet (`pending`) and older epochs the coordinator never listed (`unlisted`, last running figure each) |
+| `GET /api/served` | Newest sample, up to one year of intervals (one per half hour beyond 15 days, 20,000-sample cap), the total, the weekly series, the closed epoch that is not finalized yet (`pending`) and older epochs the coordinator never listed (`unlisted`, last running figure each) |
 | `GET /api/served/days?start=&end=` | Saved intervals for one range of at most 35 days, for the Daily history calendar. `start` and `end` are Unix milliseconds |
 | `GET /api/alert-sample` | The latest real interval, for the alert examples |
 | `GET`, `POST /api/timezone` | The zone alerts are written in. The page sets it |

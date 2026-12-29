@@ -44,7 +44,7 @@ func TestIndexHTML_GraphLabels(t *testing.T) {
 		}
 	}
 	tp := funcBody(t, indexHTML, "function tpPanels(")
-	for _, w := range []string{`<h3>When traffic flows</h3>`, `<h3>This week vs. last week</h3>`, `<h3>Traffic by day &amp; hour</h3>`} {
+	for _, w := range []string{`<h3>When traffic flows</h3>`, `<h3>This week vs. earlier weeks</h3>`, `<h3>Traffic by day &amp; hour</h3>`} {
 		if !strings.Contains(tp, w) {
 			t.Errorf("traffic panels: missing chart title %q", w)
 		}

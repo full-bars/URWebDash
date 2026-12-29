@@ -6,6 +6,7 @@ func TestServedIntervalRows(t *testing.T) {
 	node, code := freshnessHarness(t)
 	runNode(t, node, code+funcBody(t, indexHTML, "function servedPanelHTML(")+`
 const window={};
+const svToggle=(k,a,b)=>b(), svLifetime=()=>"";
 const svDays=()=>[], svDaysRowHTML=()=>"", svWeeksChart=()=>"", svChart=()=>"", tpPanels=()=>({clock:"",rest:""}), EP_PENDING=()=>null;
 const minute=60000, start=Date.UTC(2030,0,2);
 const iv=(from,mins,bytes,rate)=>({kind:"interval",fromMillis:start+from*minute,toMillis:start+(from+mins)*minute,bytes,bytesPerSec:rate});

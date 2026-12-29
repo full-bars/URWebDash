@@ -909,18 +909,29 @@ func servedLast24h(db *sql.DB, newest servedSample) (*servedWindow, error) {
 // of time, not a count, so a shorter STATS_INTERVAL does not shorten it. The
 // cap only bounds the payload for a very short interval.
 const (
-	servedHistoryDays = 15
-	servedSamplesCap  = 5000
+	servedHistoryDays = 365
+	// samples older than servedRawDays are thinned to one per half hour, so a
+	// short STATS_INTERVAL still covers the whole year within the cap
+	servedRawDays    = 15
+	servedSamplesCap = 20000
 )
 
 // readServedSamplesSince returns the samples of the last days before the newest
 // one, oldest first, at most limit of them (the newest ones when over).
 func readServedSamplesSince(db *sql.DB, days, limit int) ([]servedSample, error) {
+	var newest int64
+	if err := db.QueryRow(`SELECT COALESCE(MAX(as_of_millis), 0) FROM block_samples`).Scan(&newest); err != nil {
+		return nil, err
+	}
+	day := int64(24 * time.Hour / time.Millisecond)
 	rows, err := db.Query(`SELECT `+servedSampleColumns+` FROM (
 		SELECT * FROM block_samples
-		WHERE as_of_millis >= (SELECT COALESCE(MAX(as_of_millis), 0) FROM block_samples) - ?
+		WHERE as_of_millis >= ?
+		AND (as_of_millis >= ? OR as_of_millis IN (
+			SELECT MIN(as_of_millis) FROM block_samples
+			GROUP BY block_number, as_of_millis / ?))
 		ORDER BY as_of_millis DESC LIMIT ?) ORDER BY as_of_millis ASC`,
-		int64(days)*int64(24*time.Hour/time.Millisecond), limit)
+		newest-int64(days)*day, newest-servedRawDays*day, int64(30*time.Minute/time.Millisecond), limit)
 	if err != nil {
 		return nil, err
 	}

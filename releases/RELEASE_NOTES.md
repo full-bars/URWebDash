@@ -1,3 +1,27 @@
+# v0.0.41
+
+This release redraws the served bytes graphs and keeps a longer history.
+
+### Dashboard
+
+- The daily graph shows each day against a typical day.
+- The weekly graph shows one bucket per week, with its dates, amount and epoch.
+- The speed graph names the usual, fastest, slowest and latest readings.
+- A race graph compares this week with earlier weeks. The traffic records sit beside it and cover all saved history.
+- The day-and-hour view shows one clock per day.
+- Click **Classic** on a graph to see the earlier view. The browser saves your choice.
+- The daily history row and calendar use larger text.
+
+### History
+
+- The interval views reach back up to one year. Before, the limit was 15 days.
+- Readings older than 15 days are thinned to one per half hour.
+- A span of more than 36 hours between readings is spread across its days and marked as an estimate.
+
+### Upgrade notes
+
+- No settings or data changes are needed.
+
 # v0.0.40
 
 This release adds a payout `@here` switch for Discord and a notice when no webhook is saved. It also fixes traffic gap fill, the epoch card and a layout overflow.
