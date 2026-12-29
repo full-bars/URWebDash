@@ -224,8 +224,8 @@ func TestServedDaysRefusesTooManySamples(t *testing.T) {
 
 // The one-year payload stays as it is: same constants, same fields.
 func TestServedPayloadShapeUnchanged(t *testing.T) {
-	if servedHistoryDays != 365 || servedSamplesCap != 10000 {
-		t.Fatalf("payload bounds = %d days / %d samples, want 365 / 10000", servedHistoryDays, servedSamplesCap)
+	if servedHistoryDays != 365 || servedSamplesCap != 20000 {
+		t.Fatalf("payload bounds = %d days / %d samples, want 365 / 20000", servedHistoryDays, servedSamplesCap)
 	}
 	db := servedTestDB(t)
 	storeServedSample(db, blockAt(1, 10*gb, servedT0), nil, servedT0)

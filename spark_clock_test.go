@@ -36,7 +36,8 @@ func TestSparklineRows(t *testing.T) {
 		t.Skip("node not installed")
 	}
 	code := sliceBetween(t, indexHTML, "function EPR(", "/* The three figures that lead")
-	runNode(t, node, `const window={}; let D; let clockChoice='auto';`+funcBody(t, indexHTML, "function clockFormat(")+code+`
+	runNode(t, node, `const svToggle=(k,a,b)=>b(), svLifetime=()=>"";
+const window={}; let D; let clockChoice='auto';`+funcBody(t, indexHTML, "function clockFormat(")+code+`
 const ivs=[{kind:'interval',bytesPerSec:0},{kind:'rollover',bytesPerSec:999},{kind:'interval',bytesPerSec:5},{kind:'revised',bytesPerSec:999},{kind:'interval',bytesPerSec:10}].map((x,i)=>({...x,bytes:100,fromMillis:1893456000000+i*3600000,toMillis:1893459600000+i*3600000}));
 D={served:{block:{asOfMillis:1893474000000,blockStartMillis:1893456000000},intervals:ivs}};
 const html=servedPanelHTML(D,false); const table=html.split('Counted between (')[1].split('</table>')[0];

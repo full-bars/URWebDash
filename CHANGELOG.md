@@ -11,7 +11,7 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ### Changed
 
-- The transfer rate ALL view and the other interval views reach back up to one year instead of 15 days.
+- The transfer rate ALL view and the other interval views reach back up to one year instead of 15 days. Readings older than 15 days are thinned to one per half hour.
 - The daily history row and calendar use larger text.
 - A span of more than 36 hours between readings is spread across its days in the new daily bars and marked as an estimate.
 
