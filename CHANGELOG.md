@@ -4,6 +4,17 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ## Unreleased
 
+### Added
+
+- New graphs on the served bytes panel: daily bars against a typical day, one bucket per week with the amount and epoch, a labelled speed pulse, a race between this week and earlier weeks, one small clock per day, and lifetime tree rings with a climb chart.
+- A New / Classic switch keeps the earlier view of each replaced graph. The choice is saved in the browser.
+
+### Changed
+
+- The transfer rate ALL view and the other interval views reach back up to one year instead of 15 days.
+- The daily history row and calendar use larger text.
+- A span of more than 36 hours between readings is spread across its days in the new daily bars and marked as an estimate.
+
 ## v0.0.40 - 2026-12-28
 
 ### Added

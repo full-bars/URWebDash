@@ -73,6 +73,7 @@ func TestServedPanelShowsFilledRolloverTail(t *testing.T) {
 	node, code := freshnessHarness(t)
 	runNode(t, node, code+funcBody(t, indexHTML, "function servedPanelHTML(")+`
 const window={};
+const svToggle=(k,a,b)=>b(), svLifetime=()=>"";
 const svDays=()=>[], svDaysRowHTML=()=>"", svWeeksChart=()=>"", svChart=()=>"", tpPanels=()=>({clock:"",rest:""}), EP_PENDING=()=>null;
 const minute=60000, start=Date.UTC(2030,0,2);
 const tail={kind:"interval",fromMillis:start,toMillis:start+226*minute,bytes:67.1e9,bytesPerSec:67.1e9/(226*60),estimated:true};

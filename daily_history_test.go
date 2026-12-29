@@ -20,7 +20,8 @@ func dailyHistoryJS(t *testing.T) string {
 // clock formatter its label helpers call.
 func dailyPanelJS(t *testing.T) string {
 	t.Helper()
-	return funcBody(t, indexHTML, "function clockFormat(") +
+	return "const svToggle=(k,a,b)=>b(), svLifetime=()=>\"\";\n" +
+		funcBody(t, indexHTML, "function clockFormat(") +
 		sliceBetween(t, indexHTML, "function EPR(", "/* The three figures that lead")
 }
 

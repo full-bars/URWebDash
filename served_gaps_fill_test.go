@@ -121,6 +121,7 @@ func TestServedPanelMarksSameBlockGapEstimated(t *testing.T) {
 	node, code := freshnessHarness(t)
 	runNode(t, node, code+funcBody(t, indexHTML, "function svChart(")+funcBody(t, indexHTML, "function servedPanelHTML(")+`
 const window={};
+const svToggle=(k,a,b)=>b(), svLifetime=()=>"";
 const svDays=()=>[], svDaysRowHTML=()=>"", svWeeksChart=()=>"", tpPanels=()=>({clock:"",rest:""}), EP_PENDING=()=>null;
 const minute=60000, start=Date.UTC(2030,0,2);
 const gap={kind:"interval",fromMillis:start,toMillis:start+300*minute,bytes:50e9,bytesPerSec:50e9/18000};
