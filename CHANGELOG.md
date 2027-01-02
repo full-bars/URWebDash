@@ -4,6 +4,8 @@ All notable changes. Format loosely follows Keep a Changelog.
 
 ## Unreleased
 
+## v0.0.41 - 2027-01-02
+
 ### Added
 
 - New graphs on the served bytes panel: daily bars against a typical day, one bucket per week with the amount and epoch, a labelled speed pulse, a race between this week and earlier weeks, one small clock per day, and lifetime tree rings with a climb chart.
