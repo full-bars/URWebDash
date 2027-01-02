@@ -5371,9 +5371,12 @@ function svPulse(ivs,win){
   const grid=[usual*(1+spread),usual,usual*(1-spread)].map(v=>`<path d="M${X0} ${y(v)}H${W}" style="stroke:var(--line)" stroke-dasharray="4 4"/><text x="0" y="${y(v)+4}">${rate(v)}</text>`).join('');
   let p=`M${X0} ${u}`; L.forEach((i,k)=>{const x=X0+k*w;p+=L.length>60?` L${x+w*.5} ${y(i.bytesPerSec)}`:` L${x+w*.15} ${u} L${x+w*.5} ${y(i.bytesPerSec)} L${x+w*.85} ${u}`;});
   const hi=vs.indexOf(Math.max(...vs)), lo=vs.indexOf(Math.min(...vs)), last=L.length-1;
-  const tag=(k,t)=>{const x=Math.min(W-90,Math.max(X0+60,X0+(k+.5)*w)),v=vs[k],below=v<usual;return `<circle cx="${X0+(k+.5)*w}" cy="${y(v)}" r="4" style="fill:var(--accent)"/><text x="${x}" y="${y(v)+(below?18:-10)}" text-anchor="middle" style="fill:var(--head);font-weight:600">${t} ${rate(v)}</text>`;};
   const names=new Map(); for(const [k,t] of [[last,'Latest'],[hi,'Fastest'],[lo,'Slowest']]) names.set(k,names.has(k)?names.get(k)+', '+t.toLowerCase():t);
-  const tags=[...names].map(([k,t])=>tag(k,t)).join('');
+  /* labels sit over their dots; two on the same line that would collide slide apart sideways, the dots stay put */
+  const marks=[...names].map(([k,t])=>{const v=vs[k],below=v<usual,text=`${t} ${rate(v)}`,half=text.length*3.8,dot=X0+(k+.5)*w;return {dot,text,half,cy:y(v),ty:y(v)+(below?18:-10),x:Math.min(W-half-4,Math.max(X0+half,dot))};}).sort((a,b)=>a.dot-b.dot);
+  const hit=(a,b)=>Math.abs(a.ty-b.ty)<17&&b.x-a.x<a.half+b.half+10;
+  for(let n=marks.length-2;n>=0;n--) for(let m=n+1;m<marks.length;m++) if(hit(marks[n],marks[m])) marks[n].x=marks[m].x-marks[m].half-marks[n].half-10;
+  const tags=marks.map(m=>`<circle cx="${m.dot}" cy="${m.cy}" r="4" style="fill:var(--accent)"/><text x="${m.x}" y="${m.ty}" text-anchor="middle" style="fill:var(--head);font-weight:600">${m.text}</text>`).join('');
   const step=Math.max(1,Math.ceil(L.length/8)), times=L.map((i,k)=>k%step?'':`<text x="${X0+(k+.5)*w}" y="256" text-anchor="middle">${svTime(i.toMillis)}</text>`).join('');
   const hits=L.map((i,k)=>`<rect x="${X0+k*w}" y="0" width="${w}" height="240" fill="transparent" data-tip="${svTime(i.toMillis)}: ${rate(i.bytesPerSec)}"></rect>`).join('');
   return `<div class="srvd-sub">The middle line is your usual speed. Up is faster, down is slower.</div>`+svSvg(262,`${grid}<path d="${p} L${W-50} ${u}" fill="none" style="stroke:var(--accent)" stroke-width="2.5"/>${times}${hits}${tags}`,W);
